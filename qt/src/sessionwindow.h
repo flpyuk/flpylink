@@ -5,6 +5,7 @@
 #include "profilemodel.h"
 
 class QTabWidget;
+class QMenu;
 class SshSessionPage;
 class SftpSessionPage;
 
@@ -38,8 +39,16 @@ private slots:
     void zoomInCurrent();
     void zoomOutCurrent();
     void toggleFullscreen();
+    void sftpOpenCurrent();
+    void sftpUploadFiles();
+    void sftpUploadFolder();
+    void sftpDownloadSelected();
+    void sftpCreateFolder();
+    void sftpRenameSelected();
+    void sftpDeleteSelected();
 
 private:
     QString m_registryKey;
     QTabWidget *m_tabs = nullptr;
+    QMenu *m_fileMenu = nullptr;
 };

@@ -106,3 +106,11 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - Uses a fixed-pitch Hack terminal font and keeps the BreezeModified dark color scheme.
 - Removes the KIO automatic UI delegate from SFTP jobs; saved Remmina credentials are supplied directly and failures stay inside the session tab.
 - Adds a page-level SFTP smoke test so the actual SftpSessionPage authentication path can be verified.
+
+## 0.11 SFTP file-manager milestone
+
+- SFTP opens the remote account home directory by default and shows `~/` in the location bar.
+- Back/forward/up/home navigation is available; mouse Back/Forward side buttons work over the SFTP page.
+- SFTP has a File menu, upload toolbar button, and context menu for open/download/upload/new-folder/rename/delete/refresh.
+- Double-clicking a remote file downloads it through Remmina's authenticated KIO path to a local cache, then opens the local copy, avoiding a second SFTP authentication prompt from external file managers.
+- Remote delete is permanent and always asks for confirmation.

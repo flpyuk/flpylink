@@ -99,6 +99,7 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &SessionWindow::closeTab);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         updateWindowTitle();
+        if (m_fileMenu) m_fileMenu->setEnabled(currentSftpPage() != nullptr);
         if (auto *page = currentSshPage())
             page->setFocus();
     });
@@ -151,6 +152,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile)
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("folder-remote")),
                                      tr("SFTP %1").arg(profile.name));
     m_tabs->setCurrentIndex(index);
+    if (m_fileMenu) m_fileMenu->setEnabled(true);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &SftpSessionPage::statusChanged, this,
             [this, page](const QString &status) {
@@ -191,6 +193,27 @@ void SessionWindow::updateWindowTitle()
 void SessionWindow::setupMenus()
 {
     menuBar()->setNativeMenuBar(true);
+    m_fileMenu = menuBar()->addMenu(tr("文件(&F)"));
+    connect(m_fileMenu->addAction(QIcon::fromTheme("document-open"), tr("打开")),
+            &QAction::triggered, this, &SessionWindow::sftpOpenCurrent);
+    m_fileMenu->addSeparator();
+    connect(m_fileMenu->addAction(QIcon::fromTheme("document-send"), tr("上传文件…")),
+            &QAction::triggered, this, &SessionWindow::sftpUploadFiles);
+    connect(m_fileMenu->addAction(QIcon::fromTheme("folder-new"), tr("上传文件夹…")),
+            &QAction::triggered, this, &SessionWindow::sftpUploadFolder);
+    connect(m_fileMenu->addAction(QIcon::fromTheme("document-save"), tr("下载到…")),
+            &QAction::triggered, this, &SessionWindow::sftpDownloadSelected);
+    m_fileMenu->addSeparator();
+    connect(m_fileMenu->addAction(QIcon::fromTheme("folder-new"), tr("新建文件夹…")),
+            &QAction::triggered, this, &SessionWindow::sftpCreateFolder);
+    connect(m_fileMenu->addAction(QIcon::fromTheme("edit-rename"), tr("重命名…")),
+            &QAction::triggered, this, &SessionWindow::sftpRenameSelected);
+    connect(m_fileMenu->addAction(QIcon::fromTheme("edit-delete"), tr("删除")),
+            &QAction::triggered, this, &SessionWindow::sftpDeleteSelected);
+    m_fileMenu->addSeparator();
+    connect(m_fileMenu->addAction(QIcon::fromTheme("view-refresh"), tr("刷新")),
+            &QAction::triggered, this, &SessionWindow::reconnectCurrent);
+    m_fileMenu->setEnabled(false);
     auto *sessionMenu = menuBar()->addMenu(tr("会话(&S)"));
     auto *reconnect = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
     reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
@@ -298,4 +321,47 @@ void SessionWindow::zoomOutCurrent()
 void SessionWindow::toggleFullscreen()
 {
     isFullScreen() ? showNormal() : showFullScreen();
+}
+
+void SessionWindow::sftpOpenCurrent()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->openSelectedItem();
+#endif
+}
+void SessionWindow::sftpUploadFiles()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->uploadFiles();
+#endif
+}
+void SessionWindow::sftpUploadFolder()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->uploadFolder();
+#endif
+}
+void SessionWindow::sftpDownloadSelected()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->downloadSelected();
+#endif
+}
+void SessionWindow::sftpCreateFolder()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->createFolder();
+#endif
+}
+void SessionWindow::sftpRenameSelected()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->renameSelected();
+#endif
+}
+void SessionWindow::sftpDeleteSelected()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->deleteSelected();
+#endif
 }

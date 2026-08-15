@@ -11,6 +11,7 @@ class QLabel;
 class QLineEdit;
 class QStandardItemModel;
 class QTableView;
+class QMenu;
 
 class SftpSessionPage final : public QWidget {
     Q_OBJECT
@@ -20,15 +21,33 @@ public:
     QString displayName() const;
     const RemminaProfile &profile() const { return m_profile; }
     void refresh();
+    void goHome();
+    void goForward();
+    void uploadFiles();
+    void uploadFolder();
+    void downloadSelected();
+    void openSelectedItem();
+    void createFolder();
+    void renameSelected();
+    void deleteSelected();
 
 signals:
     void statusChanged(const QString &status);
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     void setupUi();
     void loadUrl(const QUrl &url, bool addHistory = true);
     void goBack();
     void goUp();
     void openSelected(const QModelIndex &index);
+    void openRemoteFile(const QUrl &url);
+    void showContextMenu(const QPoint &pos);
+    QList<QUrl> selectedRemoteUrls() const;
+    QUrl selectedRemoteUrl() const;
+    QUrl childUrl(const QString &name) const;
+    void setStatus(const QString &status);
     void uploadUrls(const QList<QUrl> &urls, const QUrl &destination = {});
     void updateActions();
     QUrl authenticatedUrl(const QUrl &url) const;
@@ -38,12 +57,17 @@ private:
     RemminaProfile m_profile;
     QUrl m_currentUrl;
     QVector<QUrl> m_history;
+    QVector<QUrl> m_forwardHistory;
+    QUrl m_homeUrl;
     QLineEdit *m_address = nullptr;
     QTableView *m_view = nullptr;
     QStandardItemModel *m_model = nullptr;
     QLabel *m_status = nullptr;
     QAction *m_backAction = nullptr;
     QAction *m_upAction = nullptr;
+    QAction *m_forwardAction = nullptr;
+    QAction *m_homeAction = nullptr;
+    QAction *m_uploadAction = nullptr;
     QAction *m_refreshAction = nullptr;
     mutable QByteArray m_cachedPassword;
     mutable bool m_passwordLoaded = false;

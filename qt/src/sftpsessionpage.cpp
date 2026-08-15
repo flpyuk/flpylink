@@ -1,27 +1,38 @@
 #include "sftpsessionpage.h"
 
 #include <KIO/CopyJob>
+#include <KIO/DeleteJob>
+#include <KIO/FileCopyJob>
+#include <KIO/MkdirJob>
 #include <KIO/ListJob>
 #include <KIO/UDSEntry>
 #include <KJob>
 
 #include <QAbstractItemView>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QMenu>
+#include <QMouseEvent>
 #include <QMimeData>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QStandardPaths>
+#include <QInputDialog>
 #include <QSet>
 #include <QStandardItem>
 #include <QStandardItemModel>
@@ -131,7 +142,9 @@ void SftpSessionPage::setupUi()
     root->addWidget(toolbar);
 
     m_backAction = toolbar->addAction(QIcon::fromTheme("go-previous"), tr("后退"));
+    m_forwardAction = toolbar->addAction(QIcon::fromTheme("go-next"), tr("前进"));
     m_upAction = toolbar->addAction(QIcon::fromTheme("go-up"), tr("上一级"));
+    m_homeAction = toolbar->addAction(QIcon::fromTheme("go-home"), tr("主目录"));
     m_refreshAction = toolbar->addAction(QIcon::fromTheme("view-refresh"), tr("刷新"));
     toolbar->addSeparator();
 
@@ -139,8 +152,8 @@ void SftpSessionPage::setupUi()
     m_address->setClearButtonEnabled(true);
     m_address->setMinimumWidth(360);
     toolbar->addWidget(m_address);
-    auto *dolphinAction = toolbar->addAction(QIcon::fromTheme("system-file-manager"),
-                                              tr("在 Dolphin 中打开"));
+    toolbar->addSeparator();
+    m_uploadAction = toolbar->addAction(QIcon::fromTheme("document-send"), tr("上传文件…"));
 
     auto *model = new RemoteModel(this);
     m_model = model;
@@ -159,6 +172,7 @@ void SftpSessionPage::setupUi()
     m_view->viewport()->setAcceptDrops(true);
     m_view->setDragDropMode(QAbstractItemView::DragDrop);
     m_view->setDefaultDropAction(Qt::CopyAction);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->verticalHeader()->hide();
     m_view->verticalHeader()->setDefaultSectionSize(38);
     m_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -168,21 +182,31 @@ void SftpSessionPage::setupUi()
 
     m_status = new QLabel(tr("可从 Dolphin 拖入文件上传，也可把远端文件拖回 Dolphin"), this);
     m_status->setContentsMargins(8, 4, 8, 4);
+    m_status->installEventFilter(this);
     root->addWidget(m_status);
 
     view->onUrlsDropped = [this](const QList<QUrl> &urls, const QUrl &destination) {
         uploadUrls(urls, destination);
     };
     connect(m_backAction, &QAction::triggered, this, &SftpSessionPage::goBack);
+    connect(m_forwardAction, &QAction::triggered, this, &SftpSessionPage::goForward);
     connect(m_upAction, &QAction::triggered, this, &SftpSessionPage::goUp);
+    connect(m_homeAction, &QAction::triggered, this, &SftpSessionPage::goHome);
     connect(m_refreshAction, &QAction::triggered, this, &SftpSessionPage::refresh);
-    connect(dolphinAction, &QAction::triggered, this, [this] {
-        QDesktopServices::openUrl(m_currentUrl);
-    });
+    connect(m_uploadAction, &QAction::triggered, this, &SftpSessionPage::uploadFiles);
     connect(m_view, &QTableView::doubleClicked, this, &SftpSessionPage::openSelected);
+    connect(m_view, &QWidget::customContextMenuRequested, this, &SftpSessionPage::showContextMenu);
+    m_view->installEventFilter(this);
+    m_view->viewport()->installEventFilter(this);
+    toolbar->installEventFilter(this);
+    m_address->installEventFilter(this);
     connect(m_address, &QLineEdit::returnPressed, this, [this] {
         const QString text = m_address->text().trimmed();
         if (text.isEmpty()) return;
+        if (text == QStringLiteral("~") || text == QStringLiteral("~/")) {
+            goHome();
+            return;
+        }
         QUrl target;
         if (text.startsWith('/')) {
             target = m_currentUrl;
@@ -226,7 +250,6 @@ QUrl SftpSessionPage::profileUrl(const RemminaProfile &profile)
     url.setHost(host);
     if (!profile.username.isEmpty()) url.setUserName(profile.username);
     if (port > 0) url.setPort(port);
-    url.setPath(QStringLiteral("/"));
     return url;
 }
 
@@ -263,27 +286,57 @@ QUrl SftpSessionPage::authenticatedUrl(const QUrl &url) const
     return result;
 }
 
+void SftpSessionPage::setStatus(const QString &status)
+{
+    m_status->setText(status);
+    emit statusChanged(status);
+}
+
+QUrl SftpSessionPage::childUrl(const QString &name) const
+{
+    QUrl child = m_currentUrl;
+    QString path = child.path();
+    if (!path.endsWith('/')) path += '/';
+    child.setPath(path + name);
+    child.setPassword({});
+    return child;
+}
+
 void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
 {
     if (!url.isValid() || url.host().isEmpty()) return;
     QUrl clean = url.adjusted(QUrl::NormalizePathSegments);
     clean.setPassword({});
-    if (clean.path().isEmpty()) clean.setPath(QStringLiteral("/"));
-    if (addHistory && m_currentUrl.isValid() && m_currentUrl != clean)
+    if (addHistory && m_currentUrl.isValid() && m_currentUrl != clean) {
         m_history.append(m_currentUrl);
+        m_forwardHistory.clear();
+    }
 
     m_currentUrl = clean;
-    m_address->setText(m_currentUrl.toDisplayString(QUrl::RemovePassword));
+    m_address->setText(m_homeUrl.isValid() && m_currentUrl == m_homeUrl
+        ? QStringLiteral("~/")
+        : m_currentUrl.toDisplayString(QUrl::RemovePassword));
     m_model->removeRows(0, m_model->rowCount());
-    const QString reading = tr("正在读取 %1 …").arg(m_currentUrl.host());
-    m_status->setText(reading);
-    emit statusChanged(reading);
+    setStatus(tr("正在读取 %1 …").arg(m_currentUrl.host()));
     updateActions();
 
     auto *job = KIO::listDir(
         authenticatedUrl(m_currentUrl), KIO::HideProgressInfo,
         KIO::ListJob::ListFlag::IncludeHidden |
             KIO::ListJob::ListFlag::ExcludeDotAndDotDot);
+
+    connect(job, &KIO::ListJob::redirection, this,
+            [this](KIO::Job *, const QUrl &redirected) {
+        QUrl resolved = redirected.adjusted(QUrl::NormalizePathSegments);
+        resolved.setPassword({});
+        if (m_currentUrl.path().isEmpty() && !m_homeUrl.isValid())
+            m_homeUrl = resolved;
+        m_currentUrl = resolved;
+        m_address->setText(m_homeUrl.isValid() && m_currentUrl == m_homeUrl
+            ? QStringLiteral("~/")
+            : m_currentUrl.toDisplayString(QUrl::RemovePassword));
+        updateActions();
+    });
 
     connect(job, &KIO::ListJob::entries, this,
             [this](KIO::Job *, const KIO::UDSEntryList &entries) {
@@ -293,12 +346,7 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
             if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral(".."))
                 continue;
 
-            QUrl child = m_currentUrl;
-            QString path = child.path();
-            if (!path.endsWith('/')) path += '/';
-            child.setPath(path + name);
-            child.setPassword({});
-
+            const QUrl child = childUrl(name);
             const bool directory = entry.isDir();
             auto *nameItem = new QStandardItem(
                 QIcon::fromTheme(directory ? QStringLiteral("folder")
@@ -318,16 +366,13 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
     });
 
     connect(job, &KJob::result, this, [this](KJob *finished) {
-        QString status;
         if (finished->error()) {
-            status = tr("读取失败：%1").arg(finished->errorText());
-        } else {
-            status = tr("%1 个项目 — 可直接与 Dolphin 双向拖拽")
-                         .arg(m_model->rowCount());
-            m_view->sortByColumn(0, Qt::AscendingOrder);
+            setStatus(tr("读取失败：%1").arg(finished->errorText()));
+            return;
         }
-        m_status->setText(status);
-        emit statusChanged(status);
+        m_view->sortByColumn(0, Qt::AscendingOrder);
+        setStatus(tr("%1 个项目 — 双击文件会由 Remmina 下载后打开")
+                      .arg(m_model->rowCount()));
     });
 }
 
@@ -336,11 +381,27 @@ void SftpSessionPage::refresh()
     loadUrl(m_currentUrl, false);
 }
 
+void SftpSessionPage::goHome()
+{
+    loadUrl(m_homeUrl.isValid() ? m_homeUrl : profileUrl(m_profile));
+}
+
 void SftpSessionPage::goBack()
 {
     if (m_history.isEmpty()) return;
+    if (m_currentUrl.isValid()) m_forwardHistory.append(m_currentUrl);
     const QUrl target = m_history.takeLast();
     loadUrl(target, false);
+    updateActions();
+}
+
+void SftpSessionPage::goForward()
+{
+    if (m_forwardHistory.isEmpty()) return;
+    if (m_currentUrl.isValid()) m_history.append(m_currentUrl);
+    const QUrl target = m_forwardHistory.takeLast();
+    loadUrl(target, false);
+    updateActions();
 }
 
 void SftpSessionPage::goUp()
@@ -354,6 +415,41 @@ void SftpSessionPage::goUp()
     if (target != m_currentUrl) loadUrl(target);
 }
 
+bool SftpSessionPage::eventFilter(QObject *watched, QEvent *event)
+{
+    Q_UNUSED(watched)
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::BackButton) {
+            goBack();
+            return true;
+        }
+        if (mouse->button() == Qt::ForwardButton) {
+            goForward();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+QList<QUrl> SftpSessionPage::selectedRemoteUrls() const
+{
+    QList<QUrl> result;
+    if (!m_view || !m_view->selectionModel()) return result;
+    for (const QModelIndex &index : m_view->selectionModel()->selectedRows(0)) {
+        QUrl url = index.data(UrlRole).toUrl();
+        url.setPassword({});
+        if (url.isValid()) result.append(url);
+    }
+    return result;
+}
+
+QUrl SftpSessionPage::selectedRemoteUrl() const
+{
+    const QList<QUrl> urls = selectedRemoteUrls();
+    return urls.isEmpty() ? QUrl() : urls.constFirst();
+}
+
 void SftpSessionPage::openSelected(const QModelIndex &index)
 {
     const QModelIndex nameIndex = m_model->index(index.row(), 0);
@@ -361,7 +457,159 @@ void SftpSessionPage::openSelected(const QModelIndex &index)
     url.setPassword({});
     if (!url.isValid()) return;
     if (nameIndex.data(DirectoryRole).toBool()) loadUrl(url);
-    else QDesktopServices::openUrl(url);
+    else openRemoteFile(url);
+}
+
+void SftpSessionPage::openSelectedItem()
+{
+    if (!m_view || !m_view->currentIndex().isValid()) return;
+    openSelected(m_view->currentIndex());
+}
+
+void SftpSessionPage::openRemoteFile(const QUrl &url)
+{
+    const QString fileName = QFileInfo(url.path()).fileName();
+    if (fileName.isEmpty()) return;
+    const QByteArray cacheKey = QCryptographicHash::hash(
+        (m_profile.filePath + QLatin1Char('\n') + url.toString(QUrl::RemovePassword)).toUtf8(),
+        QCryptographicHash::Sha256).toHex().left(16);
+    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+        + QStringLiteral("/remote-files/") + QString::fromLatin1(cacheKey);
+    if (!QDir().mkpath(cacheRoot)) {
+        setStatus(tr("无法创建本地缓存目录"));
+        return;
+    }
+    const QString localPath = QDir(cacheRoot).filePath(fileName);
+    auto *job = KIO::file_copy(authenticatedUrl(url), QUrl::fromLocalFile(localPath), -1,
+                               KIO::Overwrite | KIO::HideProgressInfo);
+    setStatus(tr("正在下载并打开 %1 …").arg(fileName));
+    connect(job, &KJob::result, this, [this, localPath, fileName](KJob *finished) {
+        if (finished->error()) {
+            setStatus(tr("打开失败：%1").arg(finished->errorText()));
+            return;
+        }
+        setStatus(tr("已下载 %1，正在打开…").arg(fileName));
+        if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_NO_OPEN")) return;
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(localPath)))
+            setStatus(tr("文件已下载，但没有找到可打开它的本地应用：%1").arg(localPath));
+    });
+}
+
+void SftpSessionPage::uploadFiles()
+{
+    const QStringList files = QFileDialog::getOpenFileNames(this, tr("选择要上传的文件"));
+    QList<QUrl> urls;
+    for (const QString &file : files) urls.append(QUrl::fromLocalFile(file));
+    uploadUrls(urls);
+}
+
+void SftpSessionPage::uploadFolder()
+{
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("选择要上传的文件夹"));
+    if (!folder.isEmpty()) uploadUrls({QUrl::fromLocalFile(folder)});
+}
+
+void SftpSessionPage::downloadSelected()
+{
+    const QList<QUrl> cleanUrls = selectedRemoteUrls();
+    if (cleanUrls.isEmpty()) return;
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("选择下载目录"));
+    if (folder.isEmpty()) return;
+    QList<QUrl> sources;
+    for (const QUrl &url : cleanUrls) sources.append(authenticatedUrl(url));
+    auto *job = KIO::copy(sources, QUrl::fromLocalFile(folder), KIO::HideProgressInfo);
+    setStatus(tr("正在下载 %1 个项目…").arg(sources.size()));
+    connect(job, &KJob::result, this, [this](KJob *finished) {
+        setStatus(finished->error() ? tr("下载失败：%1").arg(finished->errorText())
+                                    : tr("下载完成"));
+    });
+}
+
+void SftpSessionPage::createFolder()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("新建文件夹"), tr("文件夹名称："),
+                                                QLineEdit::Normal, {}, &ok).trimmed();
+    if (!ok || name.isEmpty() || name.contains('/')) return;
+    auto *job = KIO::mkdir(authenticatedUrl(childUrl(name)));
+    setStatus(tr("正在创建文件夹 %1 …").arg(name));
+    connect(job, &KJob::result, this, [this](KJob *finished) {
+        if (finished->error()) setStatus(tr("创建失败：%1").arg(finished->errorText()));
+        else refresh();
+    });
+}
+
+void SftpSessionPage::renameSelected()
+{
+    const QUrl source = selectedRemoteUrl();
+    if (!source.isValid()) return;
+    const QString oldName = QFileInfo(source.path()).fileName();
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("重命名"), tr("新名称："),
+                                                QLineEdit::Normal, oldName, &ok).trimmed();
+    if (!ok || name.isEmpty() || name == oldName || name.contains('/')) return;
+    auto *job = KIO::move(authenticatedUrl(source), authenticatedUrl(childUrl(name)),
+                          KIO::HideProgressInfo);
+    setStatus(tr("正在重命名 %1 …").arg(oldName));
+    connect(job, &KJob::result, this, [this](KJob *finished) {
+        if (finished->error()) setStatus(tr("重命名失败：%1").arg(finished->errorText()));
+        else refresh();
+    });
+}
+
+void SftpSessionPage::deleteSelected()
+{
+    const QList<QUrl> cleanUrls = selectedRemoteUrls();
+    if (cleanUrls.isEmpty()) return;
+    if (QMessageBox::question(this, tr("删除远端项目"),
+        tr("确定永久删除选中的 %1 个远端项目吗？此操作不会进入本地回收站。")
+            .arg(cleanUrls.size()), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    QList<QUrl> urls;
+    for (const QUrl &url : cleanUrls) urls.append(authenticatedUrl(url));
+    auto *job = KIO::del(urls, KIO::HideProgressInfo);
+    setStatus(tr("正在删除 %1 个项目…").arg(urls.size()));
+    connect(job, &KJob::result, this, [this](KJob *finished) {
+        if (finished->error()) setStatus(tr("删除失败：%1").arg(finished->errorText()));
+        else refresh();
+    });
+}
+
+void SftpSessionPage::showContextMenu(const QPoint &pos)
+{
+    const QModelIndex hit = m_view->indexAt(pos);
+    if (hit.isValid() && !m_view->selectionModel()->isSelected(hit)) {
+        m_view->selectionModel()->clearSelection();
+        m_view->selectionModel()->select(hit, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        m_view->setCurrentIndex(hit);
+    }
+    const bool hasSelection = !selectedRemoteUrls().isEmpty();
+    const bool singleSelection = selectedRemoteUrls().size() == 1;
+    QMenu menu(this);
+    QAction *open = menu.addAction(QIcon::fromTheme("document-open"), tr("打开"));
+    open->setEnabled(singleSelection);
+    connect(open, &QAction::triggered, this, &SftpSessionPage::openSelectedItem);
+    QAction *download = menu.addAction(QIcon::fromTheme("document-save"), tr("下载到…"));
+    download->setEnabled(hasSelection);
+    connect(download, &QAction::triggered, this, &SftpSessionPage::downloadSelected);
+    menu.addSeparator();
+    connect(menu.addAction(QIcon::fromTheme("document-send"), tr("上传文件…")),
+            &QAction::triggered, this, &SftpSessionPage::uploadFiles);
+    connect(menu.addAction(QIcon::fromTheme("folder-new"), tr("上传文件夹…")),
+            &QAction::triggered, this, &SftpSessionPage::uploadFolder);
+    connect(menu.addAction(QIcon::fromTheme("folder-new"), tr("新建文件夹…")),
+            &QAction::triggered, this, &SftpSessionPage::createFolder);
+    menu.addSeparator();
+    QAction *rename = menu.addAction(QIcon::fromTheme("edit-rename"), tr("重命名…"));
+    rename->setEnabled(singleSelection);
+    connect(rename, &QAction::triggered, this, &SftpSessionPage::renameSelected);
+    QAction *remove = menu.addAction(QIcon::fromTheme("edit-delete"), tr("删除"));
+    remove->setEnabled(hasSelection);
+    connect(remove, &QAction::triggered, this, &SftpSessionPage::deleteSelected);
+    menu.addSeparator();
+    connect(menu.addAction(QIcon::fromTheme("view-refresh"), tr("刷新")),
+            &QAction::triggered, this, &SftpSessionPage::refresh);
+    menu.exec(m_view->viewport()->mapToGlobal(pos));
 }
 
 void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destination)
@@ -375,24 +623,17 @@ void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destinatio
     QUrl target = destination.isValid() ? destination : m_currentUrl;
     target.setPassword({});
     auto *job = KIO::copy(sources, authenticatedUrl(target), KIO::HideProgressInfo);
-    QString status = tr("正在传输 %1 个项目…").arg(sources.size());
-    m_status->setText(status);
-    emit statusChanged(status);
+    setStatus(tr("正在上传 %1 个项目…").arg(sources.size()));
     connect(job, &KJob::percentChanged, this,
             [this](KJob *, unsigned long percent) {
-        const QString progress = tr("正在传输… %1%").arg(percent);
-        m_status->setText(progress);
-        emit statusChanged(progress);
+        setStatus(tr("正在传输… %1%").arg(percent));
     });
     connect(job, &KJob::result, this, [this](KJob *finished) {
         if (finished->error()) {
-            const QString failed = tr("传输失败：%1").arg(finished->errorText());
-            m_status->setText(failed);
-            emit statusChanged(failed);
+            setStatus(tr("传输失败：%1").arg(finished->errorText()));
             return;
         }
-        m_status->setText(tr("传输完成"));
-        emit statusChanged(tr("传输完成"));
+        setStatus(tr("传输完成"));
         refresh();
     });
 }
@@ -400,7 +641,9 @@ void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destinatio
 void SftpSessionPage::updateActions()
 {
     m_backAction->setEnabled(!m_history.isEmpty());
+    m_forwardAction->setEnabled(!m_forwardHistory.isEmpty());
     const QString path = m_currentUrl.path();
     m_upAction->setEnabled(!path.isEmpty() && path != QStringLiteral("/"));
+    m_homeAction->setEnabled(m_currentUrl.isValid() && (!m_homeUrl.isValid() || m_currentUrl != m_homeUrl));
     m_refreshAction->setEnabled(m_currentUrl.isValid());
 }
