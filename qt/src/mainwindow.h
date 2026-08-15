@@ -17,11 +17,15 @@ class MainWindow final : public QMainWindow {
 
 public:
     explicit MainWindow(QString backend, QWidget *parent = nullptr);
+    void openSftpProfilePath(const QString &path);
 
 private slots:
     void reloadProfiles();
     void connectSelected();
+    void openSftp();
     void editSelected();
+    void duplicateSelected();
+    void deleteSelected();
     void createProfile();
     void openProfileFolder();
     void showAbout();
@@ -31,6 +35,7 @@ private:
     void setupUi();
     void updateGroups();
     void updateStatus();
+    void selectProfilePath(const QString &path);
     const RemminaProfile *selectedProfile() const;
     void launchBackend(const QStringList &arguments) const;
 
@@ -43,5 +48,8 @@ private:
     QLabel *m_menuStatus = nullptr;
 
     QAction *m_connectAction = nullptr;
+    QAction *m_sftpAction = nullptr;
     QAction *m_editAction = nullptr;
+    QAction *m_duplicateAction = nullptr;
+    QAction *m_deleteAction = nullptr;
 };

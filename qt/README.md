@@ -1,22 +1,43 @@
 # Remmina Qt Shell
 
 This directory contains the experimental Qt 6 / KDE frontend for Remmina.
-It is intentionally built as a standalone target so the existing GTK frontend
-and protocol plugins can continue to evolve without destabilizing each other.
+It is built as a standalone target so the mature GTK/protocol implementation
+can keep working while UI pieces are migrated incrementally.
 
-## Current stage
+## Current stage (0.2)
 
-- Reads existing `.remmina` profiles without touching password fields.
-- Provides a Qt Widgets/Breeze main window with groups, search, sorting and actions.
-- Exports a native `QMenuBar`; Plasma Global Menu picks it up automatically.
-- Delegates connect/new/edit operations to an existing Remmina executable.
-
+- Native Qt Widgets/Breeze main window with groups, search and sorting.
+- Native `QMenuBar`, automatically exported to Plasma Global Menu.
+- Qt profile editor for common connection fields.
+- Atomic profile saves with a `.bak` copy before editing existing profiles.
+- Password/passphrase fields are preserved as opaque text and never parsed,
+  displayed or changed by the Qt editor.
+- Duplicate profiles and recoverable removal into `remmina/.trash`.
+- KIO-powered SFTP browser for SSH/SFTP profiles.
+- Dolphin → SFTP drag-and-drop upload, including dropping onto subfolders.
+- SFTP → Dolphin URI drag-out for KDE-native downloads/copies.
+- Actual RDP/SSH desktop sessions still launch through the Remmina backend.
 ## Development
 
 ```bash
-./dev/bootstrap-qt-deps.sh   # no sudo; private project dependencies
+./dev/bootstrap-qt-deps.sh   # no sudo; also prepares private KIO headers
 ./dev/build-qt.sh
 ./dev/run-qt.sh
 ```
 
+Useful entry points:
+
+```bash
+./dev/run-qt.sh --new
+./dev/run-qt.sh --sftp ~/.local/share/remmina/example.remmina
+```
+
 Set `REMMINA_BACKEND=/path/to/remmina` to test another backend build.
+
+## Current limitations
+
+- The remote desktop/session window itself is not Qt yet.
+- Password storage and authentication prompts remain owned by Remmina/KDE.
+- KIO SFTP currently supports direct SSH/SFTP profiles only; Remmina-specific
+  SSH tunnel configuration is detected and refused instead of being bypassed.
+- Protocol-specific advanced editor pages are still being migrated.

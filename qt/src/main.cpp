@@ -5,12 +5,14 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QMetaObject>
+#include <QTimer>
 
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina")));
@@ -23,6 +25,13 @@ int main(int argc, char **argv)
                                      QStringLiteral("Remmina backend executable"),
                                      QStringLiteral("path"));
     parser.addOption(backendOption);
+    QCommandLineOption newOption(QStringLiteral("new"),
+                                 QStringLiteral("Open the Qt profile editor"));
+    parser.addOption(newOption);
+    QCommandLineOption sftpOption(QStringLiteral("sftp"),
+                                  QStringLiteral("Open the KIO SFTP browser for a profile"),
+                                  QStringLiteral("profile"));
+    parser.addOption(sftpOption);
     parser.process(app);
 
     QString backend = parser.value(backendOption);
@@ -31,5 +40,11 @@ int main(int argc, char **argv)
 
     MainWindow window(backend);
     window.show();
+    if (parser.isSet(newOption))
+        QMetaObject::invokeMethod(&window, "createProfile", Qt::QueuedConnection);
+    if (parser.isSet(sftpOption)) {
+        const QString path = parser.value(sftpOption);
+        QTimer::singleShot(0, &window, [&window, path] { window.openSftpProfilePath(path); });
+    }
     return app.exec();
 }

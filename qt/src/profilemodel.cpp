@@ -1,9 +1,9 @@
 #include "profilemodel.h"
+#include "profiledocument.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
-#include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
 
@@ -87,16 +87,20 @@ void ProfileModel::reload()
                 continue;
             seen.insert(canonical);
 
-            QSettings ini(path, QSettings::IniFormat);
-            ini.beginGroup(QStringLiteral("remmina"));
+            ProfileDocument document;
+            if (!document.load(path))
+                continue;
             RemminaProfile profile;
             profile.filePath = path;
-            profile.name = ini.value(QStringLiteral("name"), QFileInfo(path).baseName()).toString();
-            profile.group = ini.value(QStringLiteral("group")).toString();
-            profile.server = ini.value(QStringLiteral("server")).toString();
-            profile.protocol = ini.value(QStringLiteral("protocol")).toString();
+            profile.name = document.value(QStringLiteral("name"));
+            if (profile.name.isEmpty())
+                profile.name = QFileInfo(path).baseName();
+            profile.group = document.value(QStringLiteral("group"));
+            profile.server = document.value(QStringLiteral("server"));
+            profile.protocol = document.value(QStringLiteral("protocol"));
+            profile.username = document.value(QStringLiteral("username"));
+            profile.sshTunnelEnabled = document.value(QStringLiteral("ssh_tunnel_enabled")).toInt() != 0;
             profile.lastUsed = QFileInfo(path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
-            ini.endGroup();
             m_profiles.push_back(std::move(profile));
         }
     }

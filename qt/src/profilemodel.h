@@ -10,6 +10,8 @@ struct RemminaProfile {
     QString group;
     QString server;
     QString protocol;
+    QString username;
+    bool sshTunnelEnabled = false;
     QString lastUsed;
 };
 

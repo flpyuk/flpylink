@@ -1,22 +1,74 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.1.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+include(CTest)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets DBus)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets DBus Network)
 
 qt_add_executable(remmina-qt
     src/main.cpp
     src/mainwindow.cpp
     src/mainwindow.h
+    src/profiledocument.cpp
+    src/profiledocument.h
+    src/profileeditor.cpp
+    src/profileeditor.h
     src/profilemodel.cpp
     src/profilemodel.h
 )
 
 target_link_libraries(remmina-qt PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
 )
 
+set(REMMINA_KIO_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-kio/usr" CACHE PATH
+    "Private KF6/KIO headers used by the experimental SFTP browser")
+option(WITH_KIO_SFTP "Build the Qt/KIO SFTP browser" ON)
+
+if(WITH_KIO_SFTP AND EXISTS "${REMMINA_KIO_DEPS}/include/KF6/KIOCore/KIO/ListJob")
+    find_library(KF6_KIOCORE_LIBRARY NAMES KF6KIOCore
+        PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+    find_library(KF6_COREADDONS_LIBRARY NAMES KF6CoreAddons
+        PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+    if(KF6_KIOCORE_LIBRARY AND KF6_COREADDONS_LIBRARY)
+        target_sources(remmina-qt PRIVATE src/sftpwindow.cpp src/sftpwindow.h)
+        target_include_directories(remmina-qt PRIVATE
+            "${REMMINA_KIO_DEPS}/include/KF6/KIO"
+            "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
+            "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
+        target_link_libraries(remmina-qt PRIVATE
+            "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
+        target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_KIO=1)
+        if(BUILD_TESTING)
+            add_executable(kio-smoke-test tests/kio_smoke_test.cpp)
+            target_include_directories(kio-smoke-test PRIVATE
+                "${REMMINA_KIO_DEPS}/include/KF6/KIO"
+                "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
+                "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
+            target_link_libraries(kio-smoke-test PRIVATE Qt6::Core Qt6::Network
+                "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
+            add_test(NAME kio-copy-list-smoke COMMAND kio-smoke-test)
+        endif()
+        message(STATUS "Qt/KIO SFTP browser enabled")
+    else()
+        message(WARNING "KF6 KIO/CoreAddons libraries missing; SFTP browser disabled")
+    endif()
+else()
+    message(STATUS "Qt/KIO SFTP browser disabled")
+endif()
+
 install(TARGETS remmina-qt RUNTIME DESTINATION bin)
+
+if(BUILD_TESTING)
+    add_executable(profiledocument-test
+        tests/profiledocument_test.cpp
+        src/profiledocument.cpp
+        src/profiledocument.h
+    )
+    target_include_directories(profiledocument-test PRIVATE src)
+    target_link_libraries(profiledocument-test PRIVATE Qt6::Core)
+    add_test(NAME profiledocument-preserves-fields COMMAND profiledocument-test)
+endif()

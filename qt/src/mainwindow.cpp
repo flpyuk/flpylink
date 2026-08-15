@@ -1,5 +1,9 @@
 #include "mainwindow.h"
 #include "profilemodel.h"
+#include "profileeditor.h"
+#ifdef REMMINA_HAVE_KIO
+#include "sftpwindow.h"
+#endif
 
 #include <QAction>
 #include <QApplication>
@@ -7,6 +11,8 @@
 #include <QDBusConnectionInterface>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHeaderView>
@@ -72,8 +78,20 @@ void MainWindow::setupActions()
     m_connectAction->setShortcut(Qt::Key_Return);
     connect(m_connectAction, &QAction::triggered, this, &MainWindow::connectSelected);
 
+    m_sftpAction = new QAction(QIcon::fromTheme("folder-remote"), tr("SFTP 文件"), this);
+    m_sftpAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+    connect(m_sftpAction, &QAction::triggered, this, &MainWindow::openSftp);
+
     m_editAction = new QAction(QIcon::fromTheme("document-edit"), tr("编辑"), this);
     connect(m_editAction, &QAction::triggered, this, &MainWindow::editSelected);
+
+    m_duplicateAction = new QAction(QIcon::fromTheme("edit-copy"), tr("复制连接"), this);
+    m_duplicateAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+    connect(m_duplicateAction, &QAction::triggered, this, &MainWindow::duplicateSelected);
+
+    m_deleteAction = new QAction(QIcon::fromTheme("edit-delete"), tr("移到回收目录"), this);
+    m_deleteAction->setShortcut(QKeySequence::Delete);
+    connect(m_deleteAction, &QAction::triggered, this, &MainWindow::deleteSelected);
 
     auto *refreshAction = new QAction(QIcon::fromTheme("view-refresh"), tr("刷新"), this);
     refreshAction->setShortcut(QKeySequence::Refresh);
@@ -117,7 +135,11 @@ void MainWindow::setupActions()
 
     auto *connectionMenu = menuBar()->addMenu(tr("连接(&C)"));
     connectionMenu->addAction(m_connectAction);
+    connectionMenu->addAction(m_sftpAction);
     connectionMenu->addAction(m_editAction);
+    connectionMenu->addAction(m_duplicateAction);
+    connectionMenu->addSeparator();
+    connectionMenu->addAction(m_deleteAction);
 
     auto *viewMenu = menuBar()->addMenu(tr("视图(&V)"));
     viewMenu->addAction(searchAction);
@@ -133,6 +155,7 @@ void MainWindow::setupActions()
     toolbar->setIconSize(QSize(18, 18));
     toolbar->addAction(newAction);
     toolbar->addAction(m_connectAction);
+    toolbar->addAction(m_sftpAction);
     toolbar->addAction(m_editAction);
     toolbar->addSeparator();
     toolbar->addAction(refreshAction);
@@ -192,7 +215,10 @@ void MainWindow::setupUi()
     m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::ProtocolColumn, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::LastUsedColumn, QHeaderView::ResizeToContents);
     m_table->addAction(m_connectAction);
+    m_table->addAction(m_sftpAction);
     m_table->addAction(m_editAction);
+    m_table->addAction(m_duplicateAction);
+    m_table->addAction(m_deleteAction);
     contentLayout->addWidget(m_table, 1);
     splitter->addWidget(groupsPane);
     splitter->addWidget(contentPane);
@@ -249,9 +275,16 @@ void MainWindow::updateGroups()
 }
 void MainWindow::updateStatus()
 {
-    const bool hasSelection = selectedProfile() != nullptr;
+    const RemminaProfile *profile = selectedProfile();
+    const bool hasSelection = profile != nullptr;
     m_connectAction->setEnabled(hasSelection);
+    const bool sftpCapable = profile &&
+        (profile->protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
+         profile->protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0);
+    m_sftpAction->setEnabled(sftpCapable);
     m_editAction->setEnabled(hasSelection);
+    m_duplicateAction->setEnabled(hasSelection);
+    m_deleteAction->setEnabled(hasSelection);
     statusBar()->showMessage(tr("%1 个连接").arg(m_proxy->rowCount()));
 
     bool globalMenu = false;
@@ -262,6 +295,25 @@ void MainWindow::updateStatus()
     m_menuStatus->setText(globalMenu
         ? tr("KDE 全局菜单：已连接")
         : tr("KDE 全局菜单：未启用"));
+}
+
+void MainWindow::selectProfilePath(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+    m_groups->setCurrentRow(0);
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        const QModelIndex source = m_model->index(row, ProfileModel::NameColumn);
+        if (source.data(Qt::UserRole).toString() != path)
+            continue;
+        const QModelIndex proxy = m_proxy->mapFromSource(source);
+        if (proxy.isValid()) {
+            m_table->selectRow(proxy.row());
+            m_table->scrollTo(proxy, QAbstractItemView::PositionAtCenter);
+        }
+        break;
+    }
+    updateStatus();
 }
 
 const RemminaProfile *MainWindow::selectedProfile() const
@@ -292,15 +344,112 @@ void MainWindow::connectSelected()
         launchBackend({QStringLiteral("-c"), profile->filePath});
 }
 
+void MainWindow::openSftpProfilePath(const QString &path)
+{
+    selectProfilePath(path);
+    const auto *profile = selectedProfile();
+    if (!profile || profile->filePath != path) {
+        QMessageBox::warning(this, tr("找不到连接"),
+                             tr("没有在当前 Remmina 配置目录中找到：%1").arg(path));
+        return;
+    }
+    openSftp();
+}
+
+void MainWindow::openSftp()
+{
+    const auto *profile = selectedProfile();
+    if (!profile)
+        return;
+    if (profile->sshTunnelEnabled) {
+        QMessageBox::information(this, tr("暂不支持此 SFTP 配置"),
+            tr("这个连接启用了 Remmina SSH 隧道。当前 Qt/KIO SFTP 浏览器只支持直接 SFTP，"
+               "因此不会绕过隧道直接连接。普通 Remmina 连接仍可正常使用。"));
+        return;
+    }
+#ifdef REMMINA_HAVE_KIO
+    auto *window = new SftpWindow(*profile, this);
+    window->show();
+    window->raise();
+    window->activateWindow();
+#else
+    QMessageBox::information(this, tr("SFTP 未启用"),
+                             tr("当前构建没有启用 KDE KIO SFTP 支持。"));
+#endif
+}
+
 void MainWindow::editSelected()
 {
-    if (const auto *profile = selectedProfile())
-        launchBackend({QStringLiteral("-e"), profile->filePath});
+    const auto *profile = selectedProfile();
+    if (!profile)
+        return;
+    const QString path = profile->filePath;
+    ProfileEditor editor(path, m_model->groups(), this);
+    if (editor.exec() == QDialog::Accepted) {
+        reloadProfiles();
+        selectProfilePath(editor.savedPath());
+    }
+}
+
+void MainWindow::duplicateSelected()
+{
+    const auto *profile = selectedProfile();
+    if (!profile)
+        return;
+
+    ProfileDocument document;
+    QString error;
+    if (!document.load(profile->filePath, &error)) {
+        QMessageBox::critical(this, tr("复制失败"), error);
+        return;
+    }
+    const QString copyName = profile->name + tr(" 副本");
+    document.setValue(QStringLiteral("name"), copyName);
+    const QString target = ProfileDocument::uniqueProfilePath(copyName, profile->protocol);
+    if (!document.saveAs(target, &error)) {
+        QMessageBox::critical(this, tr("复制失败"), error);
+        return;
+    }
+    reloadProfiles();
+    selectProfilePath(target);
+}
+
+void MainWindow::deleteSelected()
+{
+    const auto *profile = selectedProfile();
+    if (!profile)
+        return;
+    const QString source = profile->filePath;
+    const QString name = profile->name;
+    const auto answer = QMessageBox::question(
+        this, tr("移到回收目录"),
+        tr("确定要移除“%1”吗？\n\n配置不会永久删除，而会移动到 Remmina 的 .trash 目录。" ).arg(name),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (answer != QMessageBox::Yes)
+        return;
+
+    QDir trash(ProfileDocument::defaultProfileDirectory() + QStringLiteral("/.trash"));
+    if (!QDir().mkpath(trash.path())) {
+        QMessageBox::critical(this, tr("删除失败"), tr("无法创建回收目录：%1").arg(trash.path()));
+        return;
+    }
+    const QFileInfo info(source);
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString target = trash.filePath(info.completeBaseName() + '-' + stamp + QStringLiteral(".remmina"));
+    if (!QFile::rename(source, target)) {
+        QMessageBox::critical(this, tr("删除失败"), tr("无法把配置移动到：%1").arg(target));
+        return;
+    }
+    reloadProfiles();
 }
 
 void MainWindow::createProfile()
 {
-    launchBackend({QStringLiteral("-n")});
+    ProfileEditor editor(QString(), m_model->groups(), this);
+    if (editor.exec() == QDialog::Accepted) {
+        reloadProfiles();
+        selectProfilePath(editor.savedPath());
+    }
 }
 void MainWindow::openProfileFolder()
 {
@@ -313,6 +462,7 @@ void MainWindow::showAbout()
     QMessageBox::about(this, tr("关于 Remmina Qt"),
         tr("Remmina Qt Shell\n\n"
            "实验性的 Qt 6 / KDE 主界面。\n"
-           "当前直接读取既有 .remmina 配置，并将连接与编辑操作交给现有 Remmina 后端。\n\n"
-           "目标是逐步迁移 UI，同时保留成熟的 RDP/SSH/SFTP 协议实现。"));
+           "已提供 Qt 原生配置管理和 KIO SFTP 文件浏览器。\n"
+           "远程桌面/SSH 会话仍使用成熟的 Remmina 协议后端。\n\n"
+           "目标是逐步迁移 UI，同时保留成熟的协议实现。"));
 }

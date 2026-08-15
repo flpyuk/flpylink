@@ -30,3 +30,6 @@ build-modern/
 .run/
 .deps-qt/
 build-qt/
+
+# Private KDE/KIO development headers
+.deps-kio/
