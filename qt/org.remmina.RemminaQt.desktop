@@ -3,12 +3,14 @@ Type=Application
 Name=Remmina Qt
 GenericName=Remote Desktop Client
 Comment=Qt/KDE frontend for Remmina
-Exec=remmina-qt
+TryExec=remmina-qt
+Exec=remmina-qt %u
 Icon=org.remmina.Remmina
 Terminal=false
 Categories=Network;RemoteAccess;
 StartupNotify=true
 StartupWMClass=org.remmina.RemminaQt
+MimeType=application/x-remmina;
 Actions=New;Preferences;Tray;
 
 [Desktop Action New]

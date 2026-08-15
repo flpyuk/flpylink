@@ -26,6 +26,7 @@ private:
     QCheckBox *m_showSearch = nullptr;
     QCheckBox *m_showToolbar = nullptr;
     QCheckBox *m_rememberView = nullptr;
+    QCheckBox *m_showQtTray = nullptr;
     QCheckBox *m_showBackendTray = nullptr;
     QCheckBox *m_confirmClose = nullptr;
     QCheckBox *m_startFullscreen = nullptr;

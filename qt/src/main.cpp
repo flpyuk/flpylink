@@ -3,16 +3,25 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QMetaObject>
 #include <QTimer>
 
+namespace {
+constexpr auto kService = "org.remmina.RemminaQt";
+constexpr auto kObjectPath = "/RemminaQt";
+constexpr auto kInterface = "org.remmina.RemminaQt";
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.6.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.7.0"));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
     if (QIcon::themeName().isEmpty())
@@ -21,35 +30,68 @@ int main(int argc, char **argv)
                                        QIcon::fromTheme(QStringLiteral("computer"))));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Experimental Qt 6 shell for Remmina"));
+    parser.setApplicationDescription(QStringLiteral("Qt frontend for Remmina"));
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption backendOption({QStringLiteral("b"), QStringLiteral("backend")},
                                      QStringLiteral("Remmina backend executable"),
                                      QStringLiteral("path"));
-    parser.addOption(backendOption);
-    QCommandLineOption newOption(QStringLiteral("new"),
-                                 QStringLiteral("Open the Qt profile editor"));
-    parser.addOption(newOption);
+    QCommandLineOption newOption(QStringLiteral("new"), QStringLiteral("Open the Qt profile editor"));
     QCommandLineOption sftpOption(QStringLiteral("sftp"),
                                   QStringLiteral("Open the KIO SFTP browser for a profile"),
                                   QStringLiteral("profile"));
-    parser.addOption(sftpOption);
     QCommandLineOption preferencesOption(QStringLiteral("preferences"),
                                          QStringLiteral("Open the Qt preferences dialog"));
+    QCommandLineOption trayOption(QStringLiteral("tray"), QStringLiteral("Start hidden in the system tray"));
+    parser.addOption(backendOption);
+    parser.addOption(newOption);
+    parser.addOption(sftpOption);
     parser.addOption(preferencesOption);
-    QCommandLineOption trayOption(QStringLiteral("tray"),
-                                  QStringLiteral("Start hidden in the system tray"));
     parser.addOption(trayOption);
+    parser.addPositionalArgument(QStringLiteral("profile"),
+                                 QStringLiteral("Connect to a .remmina profile"),
+                                 QStringLiteral("[profile]"));
     parser.process(app);
 
     QString backend = parser.value(backendOption);
     if (backend.isEmpty())
         backend = qEnvironmentVariable("REMMINA_BACKEND", "remmina");
+    const QString positional = parser.positionalArguments().value(0);
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    const bool ownsService = bus.registerService(QString::fromLatin1(kService));
+    if (!ownsService) {
+        QDBusInterface remote(QString::fromLatin1(kService), QString::fromLatin1(kObjectPath),
+                              QString::fromLatin1(kInterface), bus);
+        if (remote.isValid()) {
+            bool requested = false;
+            if (parser.isSet(newOption)) {
+                remote.call(QStringLiteral("createProfile"));
+                requested = true;
+            }
+            if (parser.isSet(preferencesOption)) {
+                remote.call(QStringLiteral("showPreferences"));
+                requested = true;
+            }
+            if (parser.isSet(sftpOption)) {
+                remote.call(QStringLiteral("openSftpProfilePath"), parser.value(sftpOption));
+                requested = true;
+            }
+            if (!positional.isEmpty()) {
+                remote.call(QStringLiteral("connectProfilePath"), positional);
+                requested = true;
+            }
+            if (!requested && !parser.isSet(trayOption))
+                remote.call(QStringLiteral("showMainWindow"));
+            return 0;
+        }
+    }
 
     MainWindow window(backend);
+    if (ownsService)
+        bus.registerObject(QString::fromLatin1(kObjectPath), &window, QDBusConnection::ExportScriptableSlots);
+
     const bool hasForegroundAction = parser.isSet(newOption) || parser.isSet(sftpOption) ||
-                                     parser.isSet(preferencesOption);
+                                     parser.isSet(preferencesOption) || !positional.isEmpty();
     const bool startInTray = parser.isSet(trayOption) && !hasForegroundAction && window.trayActive();
     if (!startInTray)
         window.show();
@@ -61,5 +103,9 @@ int main(int argc, char **argv)
     }
     if (parser.isSet(preferencesOption))
         QMetaObject::invokeMethod(&window, "showPreferences", Qt::QueuedConnection);
+    if (!positional.isEmpty()) {
+        const QString target = positional;
+        QTimer::singleShot(0, &window, [&window, target] { window.connectProfilePath(target); });
+    }
     return app.exec();
 }

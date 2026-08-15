@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -47,10 +48,12 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     m_showSearch = new QCheckBox(tr("显示搜索 / 快速连接栏"), appearance);
     m_showToolbar = new QCheckBox(tr("显示主窗口工具栏"), appearance);
     m_rememberView = new QCheckBox(tr("记住主窗口视图模式"), appearance);
-    m_showBackendTray = new QCheckBox(tr("显示托盘图标（Qt 前端与 Remmina 后端）"), appearance);
+    m_showQtTray = new QCheckBox(tr("显示 Remmina Qt 托盘图标"), appearance);
+    m_showBackendTray = new QCheckBox(tr("允许旧 Remmina 后端显示自己的托盘图标"), appearance);
     appearanceLayout->addWidget(m_showSearch);
     appearanceLayout->addWidget(m_showToolbar);
     appearanceLayout->addWidget(m_rememberView);
+    appearanceLayout->addWidget(m_showQtTray);
     appearanceLayout->addWidget(m_showBackendTray);
     appearanceLayout->addStretch(1);
     tabs->addTab(appearance, tr("界面"));
@@ -104,6 +107,8 @@ void PreferencesDialog::loadValues()
     m_showSearch->setChecked(!m_document.booleanValue(QStringLiteral("hide_searchbar"), false));
     m_showToolbar->setChecked(!m_document.booleanValue(QStringLiteral("hide_toolbar"), false));
     m_rememberView->setChecked(m_document.booleanValue(QStringLiteral("save_view_mode"), true));
+    QSettings frontendSettings;
+    m_showQtTray->setChecked(frontendSettings.value(QStringLiteral("frontend/showTray"), true).toBool());
     m_showBackendTray->setChecked(!m_document.booleanValue(QStringLiteral("disable_tray_icon"), false));
     m_confirmClose->setChecked(m_document.booleanValue(QStringLiteral("confirm_close"), true));
     m_startFullscreen->setChecked(m_document.booleanValue(QStringLiteral("start_fullscreen"), false));
@@ -139,6 +144,8 @@ void PreferencesDialog::savePreferences()
     m_document.setBoolean(QStringLiteral("dark_theme"), theme == 2);
     m_document.setBoolean(QStringLiteral("hide_searchbar"), !m_showSearch->isChecked());
     m_document.setBoolean(QStringLiteral("hide_toolbar"), !m_showToolbar->isChecked());    m_document.setBoolean(QStringLiteral("save_view_mode"), m_rememberView->isChecked());
+    QSettings frontendSettings;
+    frontendSettings.setValue(QStringLiteral("frontend/showTray"), m_showQtTray->isChecked());
     m_document.setBoolean(QStringLiteral("disable_tray_icon"), !m_showBackendTray->isChecked());
     m_document.setBoolean(QStringLiteral("confirm_close"), m_confirmClose->isChecked());
     m_document.setBoolean(QStringLiteral("start_fullscreen"), m_startFullscreen->isChecked());

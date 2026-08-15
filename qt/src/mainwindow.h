@@ -17,11 +17,18 @@ struct RemminaProfile;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.remmina.RemminaQt")
 
 public:
     explicit MainWindow(QString backend, QWidget *parent = nullptr);
-    void openSftpProfilePath(const QString &path);
     bool trayActive() const;
+
+public slots:
+    Q_SCRIPTABLE void showMainWindow();
+    Q_SCRIPTABLE void connectProfilePath(const QString &path);
+    Q_SCRIPTABLE void openSftpProfilePath(const QString &path);
+    Q_SCRIPTABLE void createProfile();
+    Q_SCRIPTABLE void showPreferences();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -33,10 +40,9 @@ private slots:
     void editSelected();
     void duplicateSelected();
     void deleteSelected();
-    void createProfile();
+    void restoreDeletedProfile();
     void openProfileFolder();
     void showAbout();
-    void showPreferences();
 
 private:
     void setupActions();

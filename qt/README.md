@@ -59,3 +59,15 @@ Nothing is installed automatically during development.
 ./dev/install-qt-user.sh
 ./dev/uninstall-qt-user.sh
 ```
+
+- Single-instance D-Bus activation forwards normal launch/new/preferences/SFTP requests to the running Qt process.
+- Installed desktop entry can open `.remmina` files directly.
+- Removed profiles can be restored from the `.trash` directory via the File menu.
+
+## 0.7 usability milestone
+
+- Single-instance activation uses the session D-Bus; repeated launches are forwarded to the running Qt frontend.
+- Direct `.remmina` file and supported Remmina URI forwarding is implemented without taking over system defaults.
+- Qt frontend tray visibility is stored separately from the legacy Remmina backend tray preference.
+- When the Qt tray is active, delegated Remmina sessions are launched with `--no-tray-icon` to avoid duplicate tray icons.
+- User-local installation is validated with an empty RUNPATH and system Qt/KF6 runtime libraries.

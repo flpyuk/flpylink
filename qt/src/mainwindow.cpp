@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QDateTime>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHeaderView>
@@ -30,6 +31,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QSortFilterProxyModel>
+#include <QSettings>
 #include <QSize>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -197,6 +199,9 @@ void MainWindow::setupActions()
     auto *folderAction = new QAction(QIcon::fromTheme("folder-open"), tr("打开配置目录"), this);
     connect(folderAction, &QAction::triggered, this, &MainWindow::openProfileFolder);
 
+    auto *restoreAction = new QAction(QIcon::fromTheme("edit-undo"), tr("恢复已移除连接…"), this);
+    connect(restoreAction, &QAction::triggered, this, &MainWindow::restoreDeletedProfile);
+
     auto *quitAction = new QAction(QIcon::fromTheme("application-exit"), tr("退出 Remmina"), this);
     quitAction->setShortcut(QKeySequence::Quit);
     quitAction->setMenuRole(QAction::QuitRole);
@@ -226,6 +231,8 @@ void MainWindow::setupActions()
 
     auto *fileMenu = menuBar()->addMenu(tr("文件(&F)"));
     fileMenu->addAction(newAction);
+    fileMenu->addAction(restoreAction);
+    fileMenu->addSeparator();
     fileMenu->addAction(folderAction);
 
     auto *connectionMenu = menuBar()->addMenu(tr("连接(&C)"));
@@ -388,7 +395,8 @@ void MainWindow::applyPreferences()
                                       : Qt::ColorScheme::Light);
     }
 
-    updateTray(!preferences.booleanValue(QStringLiteral("disable_tray_icon"), false));
+    QSettings frontendSettings;
+    updateTray(frontendSettings.value(QStringLiteral("frontend/showTray"), true).toBool());
 }
 
 void MainWindow::updateTray(bool enabled)
@@ -497,12 +505,24 @@ const RemminaProfile *MainWindow::selectedProfile() const
 void MainWindow::launchBackend(const QStringList &arguments) const
 {
     QString program = m_backend;
-    if (!program.contains(QDir::separator())) {
-        const QString found = QStandardPaths::findExecutable(program);
-        if (!found.isEmpty())
-            program = found;
+    if (!program.contains(QDir::separator()))
+        program = QStandardPaths::findExecutable(program);
+
+    if (program.isEmpty() || !QFileInfo(program).isExecutable()) {
+        QMessageBox::warning(const_cast<MainWindow *>(this), tr("找不到 Remmina 后端"),
+                             tr("无法找到可执行的 Remmina 后端。\n\n当前设置：%1").arg(m_backend));
+        return;
     }
-    if (!QProcess::startDetached(program, arguments)) {
+    if (QFileInfo(program).canonicalFilePath() == QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath()) {
+        QMessageBox::warning(const_cast<MainWindow *>(this), tr("后端配置错误"),
+                             tr("Remmina 后端不能指向 remmina-qt 自身。"));
+        return;
+    }
+
+    QStringList backendArgs = arguments;
+    if (trayActive() && !backendArgs.contains(QStringLiteral("--no-tray-icon")))
+        backendArgs.prepend(QStringLiteral("--no-tray-icon"));
+    if (!QProcess::startDetached(program, backendArgs)) {
         QMessageBox::warning(const_cast<MainWindow *>(this), tr("无法启动 Remmina"),
                              tr("无法启动后端：%1").arg(program));
     }
@@ -613,6 +633,36 @@ void MainWindow::deleteSelected()
     reloadProfiles();
 }
 
+void MainWindow::restoreDeletedProfile()
+{
+    const QString trashPath = ProfileDocument::defaultProfileDirectory() + QStringLiteral("/.trash");
+    QDir trash(trashPath);
+    if (!trash.exists() || trash.entryList({QStringLiteral("*.remmina")}, QDir::Files).isEmpty()) {
+        QMessageBox::information(this, tr("没有可恢复的连接"), tr("回收目录中没有连接配置。"));
+        return;
+    }
+
+    const QString source = QFileDialog::getOpenFileName(
+        this, tr("恢复已移除连接"), trashPath, tr("Remmina 配置 (*.remmina)"));
+    if (source.isEmpty())
+        return;
+
+    ProfileDocument document;
+    QString error;
+    if (!document.load(source, &error)) {
+        QMessageBox::critical(this, tr("恢复失败"), error);
+        return;
+    }
+    const QString target = ProfileDocument::uniqueProfilePath(
+        document.value(QStringLiteral("name")), document.value(QStringLiteral("protocol")));
+    if (!QFile::rename(source, target)) {
+        QMessageBox::critical(this, tr("恢复失败"), tr("无法恢复到：%1").arg(target));
+        return;
+    }
+    reloadProfiles();
+    selectProfilePath(target);
+}
+
 void MainWindow::createProfile()
 {
     ProfileEditor editor(QString(), m_model->groups(), this);
@@ -644,4 +694,46 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     QMainWindow::closeEvent(event);
+}
+
+void MainWindow::showMainWindow()
+{
+    show();
+    if (isMinimized())
+        showNormal();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::connectProfilePath(const QString &input)
+{
+    QString target = input.trimmed();
+    const QUrl url(target);
+    if (url.isValid() && !url.scheme().isEmpty()) {
+        if (url.isLocalFile()) {
+            target = url.toLocalFile();
+        } else {
+            static const QSet<QString> allowedSchemes = {
+                QStringLiteral("rdp"), QStringLiteral("vnc"), QStringLiteral("ssh"),
+                QStringLiteral("spice"), QStringLiteral("http"), QStringLiteral("https"),
+                QStringLiteral("remmina")
+            };
+            if (!allowedSchemes.contains(url.scheme().toLower())) {
+                QMessageBox::warning(this, tr("不支持的连接地址"),
+                                     tr("不支持的 URI 协议：%1").arg(url.scheme()));
+                return;
+            }
+            launchBackend({QStringLiteral("-c"), target});
+            return;
+        }
+    }
+
+    const QFileInfo info(target);
+    if (!info.exists() || !info.isFile()) {
+        QMessageBox::warning(this, tr("找不到连接配置"),
+                             tr("连接配置不存在：%1").arg(target));
+        showMainWindow();
+        return;
+    }
+    launchBackend({QStringLiteral("-c"), info.absoluteFilePath()});
 }

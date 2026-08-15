@@ -8,6 +8,9 @@ cmake --install "$repo/build-qt" --prefix "$HOME/.local"
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$HOME/.local/share/applications" || true
 fi
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+  kbuildsycoca6 >/dev/null 2>&1 || true
+fi
 
 echo "Installed Remmina Qt to $HOME/.local/bin/remmina-qt"
 echo "Desktop entry: $HOME/.local/share/applications/org.remmina.RemminaQt.desktop"
