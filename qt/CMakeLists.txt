@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.7.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.7.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -104,4 +104,20 @@ if(BUILD_TESTING)
     target_include_directories(preferencesdocument-test PRIVATE src)
     target_link_libraries(preferencesdocument-test PRIVATE Qt6::Core)
     add_test(NAME preferencesdocument-preserves-secrets COMMAND preferencesdocument-test)
+
+    add_executable(selection-regression-test
+        tests/selection_regression_test.cpp
+        src/mainwindow.cpp src/mainwindow.h
+        src/profilemodel.cpp src/profilemodel.h
+        src/profiledocument.cpp src/profiledocument.h
+        src/profileeditor.cpp src/profileeditor.h
+        src/preferencesdocument.cpp src/preferencesdocument.h
+        src/preferencesdialog.cpp src/preferencesdialog.h
+    )
+    target_include_directories(selection-regression-test PRIVATE src)
+    target_link_libraries(selection-regression-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network)
+    add_test(NAME selection-transition-does-not-crash COMMAND selection-regression-test)
+    set_tests_properties(selection-transition-does-not-crash PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

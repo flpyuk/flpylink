@@ -496,10 +496,24 @@ void MainWindow::selectProfilePath(const QString &path)
 
 const RemminaProfile *MainWindow::selectedProfile() const
 {
-    if (!m_list || !m_list->selectionModel()->hasSelection())
+    if (!m_list || !m_model || !m_proxy)
         return nullptr;
-    const QModelIndex proxyIndex = m_list->selectionModel()->selectedRows().constFirst();
+
+    QItemSelectionModel *selection = m_list->selectionModel();
+    if (!selection)
+        return nullptr;
+
+    QModelIndex proxyIndex = m_list->currentIndex();
+    if (!proxyIndex.isValid() || !selection->isSelected(proxyIndex)) {
+        const QModelIndexList selected = selection->selectedIndexes();
+        if (selected.isEmpty())
+            return nullptr;
+        proxyIndex = selected.constFirst();
+    }
+
     const QModelIndex sourceIndex = m_proxy->mapToSource(proxyIndex);
+    if (!sourceIndex.isValid())
+        return nullptr;
     return m_model->profileAt(sourceIndex.row());
 }
 void MainWindow::launchBackend(const QStringList &arguments) const

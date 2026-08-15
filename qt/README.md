@@ -71,3 +71,8 @@ Nothing is installed automatically during development.
 - Qt frontend tray visibility is stored separately from the legacy Remmina backend tray preference.
 - When the Qt tray is active, delegated Remmina sessions are launched with `--no-tray-icon` to avoid duplicate tray icons.
 - User-local installation is validated with an empty RUNPATH and system Qt/KF6 runtime libraries.
+
+## 0.7.1 crash fix
+
+- Fixed a selection-change crash caused by assuming `selectedRows()` was non-empty whenever the selection model reported a selection.
+- Added a regression test covering transient/non-column-zero selection states.
