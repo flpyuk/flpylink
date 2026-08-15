@@ -1,0 +1,35 @@
+#pragma once
+
+#include <QDialog>
+
+#include "preferencesdocument.h"
+
+class QCheckBox;
+class QComboBox;
+
+class PreferencesDialog final : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit PreferencesDialog(QWidget *parent = nullptr);
+
+private slots:
+    void savePreferences();
+
+private:
+    void buildUi();
+    void loadValues();
+    bool backendIsRunning() const;
+
+    PreferencesDocument m_document;
+    QComboBox *m_theme = nullptr;
+    QCheckBox *m_showSearch = nullptr;
+    QCheckBox *m_showToolbar = nullptr;
+    QCheckBox *m_rememberView = nullptr;
+    QCheckBox *m_showBackendTray = nullptr;
+    QCheckBox *m_confirmClose = nullptr;
+    QCheckBox *m_startFullscreen = nullptr;
+    QCheckBox *m_fullscreenOnAuto = nullptr;
+    QComboBox *m_tabMode = nullptr;
+    QComboBox *m_defaultAction = nullptr;
+};

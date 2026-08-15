@@ -8,6 +8,7 @@ class QLineEdit;
 class QListWidget;
 class QModelIndex;
 class QTableView;
+class QToolBar;
 class ProfileFilterModel;
 class ProfileModel;
 struct RemminaProfile;
@@ -29,12 +30,14 @@ private slots:
     void createProfile();
     void openProfileFolder();
     void showAbout();
+    void showPreferences();
 
 private:
     void setupActions();
     void setupUi();
     void updateGroups();
     void updateStatus();
+    void applyPreferences();
     void selectProfilePath(const QString &path);
     const RemminaProfile *selectedProfile() const;
     void launchBackend(const QStringList &arguments) const;
@@ -46,6 +49,8 @@ private:
     QListWidget *m_groups = nullptr;
     QLineEdit *m_search = nullptr;
     QLabel *m_menuStatus = nullptr;
+    QToolBar *m_toolbar = nullptr;
+    int m_defaultActionMode = 0;
 
     QAction *m_connectAction = nullptr;
     QAction *m_sftpAction = nullptr;

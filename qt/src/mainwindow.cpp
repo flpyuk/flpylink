@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 #include "profilemodel.h"
 #include "profileeditor.h"
+#include "preferencesdialog.h"
+#include "preferencesdocument.h"
 #ifdef REMMINA_HAVE_KIO
 #include "sftpwindow.h"
 #endif
@@ -16,6 +18,8 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHeaderView>
+#include <QStyleHints>
+#include <QGuiApplication>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
@@ -66,6 +70,7 @@ MainWindow::MainWindow(QString backend, QWidget *parent)
 {
     setupActions();
     setupUi();
+    applyPreferences();
     reloadProfiles();
 }
 void MainWindow::setupActions()
@@ -112,9 +117,7 @@ void MainWindow::setupActions()
     auto *settingsAction = new QAction(QIcon::fromTheme("settings-configure"), tr("设置…"), this);
     settingsAction->setShortcut(QKeySequence::Preferences);
     settingsAction->setMenuRole(QAction::PreferencesRole);
-    connect(settingsAction, &QAction::triggered, this, [this] {
-        launchBackend({QStringLiteral("-p"), QStringLiteral("0")});
-    });
+    connect(settingsAction, &QAction::triggered, this, &MainWindow::showPreferences);
 
     auto *searchAction = new QAction(QIcon::fromTheme("edit-find"), tr("搜索"), this);
     searchAction->setShortcut(QKeySequence::Find);
@@ -148,17 +151,17 @@ void MainWindow::setupActions()
     auto *helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
     helpMenu->addAction(aboutAction);
 
-    auto *toolbar = addToolBar(tr("主要操作"));
-    toolbar->setObjectName(QStringLiteral("mainToolbar"));
-    toolbar->setMovable(false);
-    toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    toolbar->setIconSize(QSize(18, 18));
-    toolbar->addAction(newAction);
-    toolbar->addAction(m_connectAction);
-    toolbar->addAction(m_sftpAction);
-    toolbar->addAction(m_editAction);
-    toolbar->addSeparator();
-    toolbar->addAction(refreshAction);
+    m_toolbar = addToolBar(tr("主要操作"));
+    m_toolbar->setObjectName(QStringLiteral("mainToolbar"));
+    m_toolbar->setMovable(false);
+    m_toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_toolbar->setIconSize(QSize(18, 18));
+    m_toolbar->addAction(newAction);
+    m_toolbar->addAction(m_connectAction);
+    m_toolbar->addAction(m_sftpAction);
+    m_toolbar->addAction(m_editAction);
+    m_toolbar->addSeparator();
+    m_toolbar->addAction(refreshAction);
 }
 void MainWindow::setupUi()
 {
@@ -235,7 +238,10 @@ void MainWindow::setupUi()
         updateStatus();
     });
     connect(m_table, &QTableView::doubleClicked, this, [this](const QModelIndex &) {
-        connectSelected();
+        if (m_defaultActionMode == 1)
+            editSelected();
+        else
+            connectSelected();
     });
     connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged,
             this, [this] { updateStatus(); });
@@ -273,6 +279,38 @@ void MainWindow::updateGroups()
     }
     m_groups->setCurrentRow(0);
 }
+void MainWindow::applyPreferences()
+{
+    PreferencesDocument preferences;
+    if (!preferences.load())
+        return;
+
+    if (m_search)
+        m_search->setVisible(!preferences.booleanValue(QStringLiteral("hide_searchbar"), false));
+    if (m_toolbar)
+        m_toolbar->setVisible(!preferences.booleanValue(QStringLiteral("hide_toolbar"), false));
+
+    m_defaultActionMode = preferences.integerValue(QStringLiteral("default_action"), 0);
+
+    const bool autoTheme = preferences.booleanValue(
+        QStringLiteral("dark_theme_auto"), !preferences.contains(QStringLiteral("dark_theme")));
+    if (auto *hints = QGuiApplication::styleHints()) {
+        if (autoTheme)
+            hints->unsetColorScheme();
+        else
+            hints->setColorScheme(preferences.booleanValue(QStringLiteral("dark_theme"), false)
+                                      ? Qt::ColorScheme::Dark
+                                      : Qt::ColorScheme::Light);
+    }
+}
+
+void MainWindow::showPreferences()
+{
+    PreferencesDialog dialog(this);
+    if (dialog.exec() == QDialog::Accepted)
+        applyPreferences();
+}
+
 void MainWindow::updateStatus()
 {
     const RemminaProfile *profile = selectedProfile();

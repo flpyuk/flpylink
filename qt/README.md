@@ -4,10 +4,12 @@ This directory contains the experimental Qt 6 / KDE frontend for Remmina.
 It is built as a standalone target so the mature GTK/protocol implementation
 can keep working while UI pieces are migrated incrementally.
 
-## Current stage (0.2)
+## Current stage (0.3)
 
 - Native Qt Widgets/Breeze main window with groups, search and sorting.
 - Native `QMenuBar`, automatically exported to Plasma Global Menu.
+- Native Qt preferences for common appearance and session behavior settings.
+- Preference writes are allowlisted, atomic and backed up to `remmina.pref.qt.bak`.
 - Qt profile editor for common connection fields.
 - Atomic profile saves with a `.bak` copy before editing existing profiles.
 - Password/passphrase fields are preserved as opaque text and never parsed,
@@ -29,6 +31,7 @@ Useful entry points:
 
 ```bash
 ./dev/run-qt.sh --new
+./dev/run-qt.sh --preferences
 ./dev/run-qt.sh --sftp ~/.local/share/remmina/example.remmina
 ```
 

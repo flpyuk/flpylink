@@ -12,7 +12,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.3.0"));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina")));
@@ -32,6 +32,9 @@ int main(int argc, char **argv)
                                   QStringLiteral("Open the KIO SFTP browser for a profile"),
                                   QStringLiteral("profile"));
     parser.addOption(sftpOption);
+    QCommandLineOption preferencesOption(QStringLiteral("preferences"),
+                                         QStringLiteral("Open the Qt preferences dialog"));
+    parser.addOption(preferencesOption);
     parser.process(app);
 
     QString backend = parser.value(backendOption);
@@ -46,5 +49,7 @@ int main(int argc, char **argv)
         const QString path = parser.value(sftpOption);
         QTimer::singleShot(0, &window, [&window, path] { window.openSftpProfilePath(path); });
     }
+    if (parser.isSet(preferencesOption))
+        QMetaObject::invokeMethod(&window, "showPreferences", Qt::QueuedConnection);
     return app.exec();
 }

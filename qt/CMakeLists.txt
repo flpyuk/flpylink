@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.2.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,10 @@ qt_add_executable(remmina-qt
     src/profiledocument.h
     src/profileeditor.cpp
     src/profileeditor.h
+    src/preferencesdocument.cpp
+    src/preferencesdocument.h
+    src/preferencesdialog.cpp
+    src/preferencesdialog.h
     src/profilemodel.cpp
     src/profilemodel.h
 )
@@ -71,4 +75,13 @@ if(BUILD_TESTING)
     target_include_directories(profiledocument-test PRIVATE src)
     target_link_libraries(profiledocument-test PRIVATE Qt6::Core)
     add_test(NAME profiledocument-preserves-fields COMMAND profiledocument-test)
+
+    add_executable(preferencesdocument-test
+        tests/preferencesdocument_test.cpp
+        src/preferencesdocument.cpp
+        src/preferencesdocument.h
+    )
+    target_include_directories(preferencesdocument-test PRIVATE src)
+    target_link_libraries(preferencesdocument-test PRIVATE Qt6::Core)
+    add_test(NAME preferencesdocument-preserves-secrets COMMAND preferencesdocument-test)
 endif()
