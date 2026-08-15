@@ -4,12 +4,14 @@ This directory contains the experimental Qt 6 / KDE frontend for Remmina.
 It is built as a standalone target so the mature GTK/protocol implementation
 can keep working while UI pieces are migrated incrementally.
 
-## Current stage (0.5)
+## Current stage (0.6)
 
 - Native Qt Widgets/Breeze main window with groups, search and sorting.
 - Modern card-based connection list instead of the legacy spreadsheet-style table.
 - Native `QMenuBar`, automatically exported to Plasma Global Menu.
 - Native Qt preferences for common appearance and session behavior settings.
+- Native KDE system tray with show/new/preferences/quit actions and `--tray` startup.
+- Installable `.desktop` entry with New, Preferences and Start-in-Tray actions.
 - Preference writes are allowlisted, atomic and backed up to `remmina.pref.qt.bak`.
 - Qt profile editor for common connection fields.
 - SSH advanced profile page: certificate, commands, ProxyCommand, compression, strict host keys, X11 and compatibility toggles.
@@ -48,3 +50,12 @@ Set `REMMINA_BACKEND=/path/to/remmina` to test another backend build.
 - KIO SFTP currently supports direct SSH/SFTP profiles only; Remmina-specific
   SSH tunnel configuration is detected and refused instead of being bypassed.
 - Protocol-specific advanced editor pages are still being migrated.
+## Optional user-local install
+
+The install build has an empty RPATH and uses the system Qt/KF6 runtime.
+Nothing is installed automatically during development.
+
+```bash
+./dev/install-qt-user.sh
+./dev/uninstall-qt-user.sh
+```

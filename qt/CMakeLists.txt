@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.5.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 include(CTest)
+include(GNUInstallDirs)
 
 find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets DBus Network)
 
@@ -26,6 +27,11 @@ qt_add_executable(remmina-qt
 
 target_link_libraries(remmina-qt PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
+)
+
+set_target_properties(remmina-qt PROPERTIES
+    INSTALL_RPATH ""
+    INSTALL_RPATH_USE_LINK_PATH FALSE
 )
 
 set(REMMINA_KIO_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-kio/usr" CACHE PATH
@@ -64,7 +70,9 @@ else()
     message(STATUS "Qt/KIO SFTP browser disabled")
 endif()
 
-install(TARGETS remmina-qt RUNTIME DESTINATION bin)
+install(TARGETS remmina-qt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES org.remmina.RemminaQt.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 if(BUILD_TESTING)
     add_executable(profiledocument-test

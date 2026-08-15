@@ -9,6 +9,8 @@ class QListWidget;
 class QModelIndex;
 class QListView;
 class QToolBar;
+class QSystemTrayIcon;
+class QCloseEvent;
 class ProfileFilterModel;
 class ProfileModel;
 struct RemminaProfile;
@@ -19,6 +21,10 @@ class MainWindow final : public QMainWindow {
 public:
     explicit MainWindow(QString backend, QWidget *parent = nullptr);
     void openSftpProfilePath(const QString &path);
+    bool trayActive() const;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void reloadProfiles();
@@ -38,6 +44,7 @@ private:
     void updateGroups();
     void updateStatus();
     void applyPreferences();
+    void updateTray(bool enabled);
     void selectProfilePath(const QString &path);
     const RemminaProfile *selectedProfile() const;
     void launchBackend(const QStringList &arguments) const;
@@ -51,6 +58,7 @@ private:
     QLabel *m_menuStatus = nullptr;
     QToolBar *m_toolbar = nullptr;
     int m_defaultActionMode = 0;
+    QSystemTrayIcon *m_tray = nullptr;
 
     QAction *m_connectAction = nullptr;
     QAction *m_sftpAction = nullptr;

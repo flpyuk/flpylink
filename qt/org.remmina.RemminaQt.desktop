@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Remmina Qt
+GenericName=Remote Desktop Client
+Comment=Qt/KDE frontend for Remmina
+Exec=remmina-qt
+Icon=org.remmina.Remmina
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupNotify=true
+StartupWMClass=org.remmina.RemminaQt
+Actions=New;Preferences;Tray;
+
+[Desktop Action New]
+Name=New Connection
+Exec=remmina-qt --new
+
+[Desktop Action Preferences]
+Name=Preferences
+Exec=remmina-qt --preferences
+
+[Desktop Action Tray]
+Name=Start in Tray
+Exec=remmina-qt --tray

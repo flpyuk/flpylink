@@ -47,7 +47,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     m_showSearch = new QCheckBox(tr("显示搜索 / 快速连接栏"), appearance);
     m_showToolbar = new QCheckBox(tr("显示主窗口工具栏"), appearance);
     m_rememberView = new QCheckBox(tr("记住主窗口视图模式"), appearance);
-    m_showBackendTray = new QCheckBox(tr("允许 Remmina 后端显示托盘图标"), appearance);
+    m_showBackendTray = new QCheckBox(tr("显示托盘图标（Qt 前端与 Remmina 后端）"), appearance);
     appearanceLayout->addWidget(m_showSearch);
     appearanceLayout->addWidget(m_showToolbar);
     appearanceLayout->addWidget(m_rememberView);

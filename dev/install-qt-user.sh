@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+"$repo/dev/build-qt.sh"
+
+cmake --install "$repo/build-qt" --prefix "$HOME/.local"
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$HOME/.local/share/applications" || true
+fi
+
+echo "Installed Remmina Qt to $HOME/.local/bin/remmina-qt"
+echo "Desktop entry: $HOME/.local/share/applications/org.remmina.RemminaQt.desktop"

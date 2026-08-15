@@ -9,6 +9,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDesktopServices>
@@ -25,6 +26,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QSortFilterProxyModel>
@@ -32,6 +34,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QSystemTrayIcon>
 #include <QListView>
 #include <QPainter>
 #include <QStyledItemDelegate>
@@ -156,6 +159,11 @@ MainWindow::MainWindow(QString backend, QWidget *parent)
     setupUi();
     applyPreferences();
     reloadProfiles();
+}
+
+bool MainWindow::trayActive() const
+{
+    return m_tray && m_tray->isVisible();
 }
 void MainWindow::setupActions()
 {
@@ -379,6 +387,51 @@ void MainWindow::applyPreferences()
                                       ? Qt::ColorScheme::Dark
                                       : Qt::ColorScheme::Light);
     }
+
+    updateTray(!preferences.booleanValue(QStringLiteral("disable_tray_icon"), false));
+}
+
+void MainWindow::updateTray(bool enabled)
+{
+    if (!enabled || !QSystemTrayIcon::isSystemTrayAvailable()) {
+        if (m_tray)
+            m_tray->hide();
+        qApp->setQuitOnLastWindowClosed(true);
+        return;
+    }
+
+    if (!m_tray) {
+        m_tray = new QSystemTrayIcon(windowIcon(), this);
+        m_tray->setToolTip(tr("Remmina"));
+        auto *menu = new QMenu(this);
+        menu->addAction(QIcon::fromTheme(QStringLiteral("window")), tr("显示主窗口"), this, [this] {
+            showNormal();
+            raise();
+            activateWindow();
+        });
+        menu->addAction(QIcon::fromTheme(QStringLiteral("document-new")), tr("新建连接"),
+                        this, &MainWindow::createProfile);
+        menu->addAction(QIcon::fromTheme(QStringLiteral("settings-configure")), tr("设置…"),
+                        this, &MainWindow::showPreferences);
+        menu->addSeparator();
+        menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), tr("退出 Remmina"),
+                        qApp, &QApplication::quit);
+        m_tray->setContextMenu(menu);
+        connect(m_tray, &QSystemTrayIcon::activated, this,
+                [this](QSystemTrayIcon::ActivationReason reason) {
+            if (reason != QSystemTrayIcon::Trigger && reason != QSystemTrayIcon::DoubleClick)
+                return;
+            if (isVisible() && isActiveWindow())
+                hide();
+            else {
+                showNormal();
+                raise();
+                activateWindow();
+            }
+        });
+    }
+    qApp->setQuitOnLastWindowClosed(false);
+    m_tray->show();
 }
 
 void MainWindow::showPreferences()
@@ -582,4 +635,13 @@ void MainWindow::showAbout()
            "已提供 Qt 原生配置管理和 KIO SFTP 文件浏览器。\n"
            "远程桌面/SSH 会话仍使用成熟的 Remmina 协议后端。\n\n"
            "目标是逐步迁移 UI，同时保留成熟的协议实现。"));
+}
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (m_tray && m_tray->isVisible()) {
+        hide();
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
 }

@@ -12,7 +12,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.5.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.6.0"));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
     if (QIcon::themeName().isEmpty())
@@ -38,6 +38,9 @@ int main(int argc, char **argv)
     QCommandLineOption preferencesOption(QStringLiteral("preferences"),
                                          QStringLiteral("Open the Qt preferences dialog"));
     parser.addOption(preferencesOption);
+    QCommandLineOption trayOption(QStringLiteral("tray"),
+                                  QStringLiteral("Start hidden in the system tray"));
+    parser.addOption(trayOption);
     parser.process(app);
 
     QString backend = parser.value(backendOption);
@@ -45,7 +48,11 @@ int main(int argc, char **argv)
         backend = qEnvironmentVariable("REMMINA_BACKEND", "remmina");
 
     MainWindow window(backend);
-    window.show();
+    const bool hasForegroundAction = parser.isSet(newOption) || parser.isSet(sftpOption) ||
+                                     parser.isSet(preferencesOption);
+    const bool startInTray = parser.isSet(trayOption) && !hasForegroundAction && window.trayActive();
+    if (!startInTray)
+        window.show();
     if (parser.isSet(newOption))
         QMetaObject::invokeMethod(&window, "createProfile", Qt::QueuedConnection);
     if (parser.isSet(sftpOption)) {
