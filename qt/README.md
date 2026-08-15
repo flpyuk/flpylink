@@ -38,9 +38,9 @@ Some SFTP smoke targets require a real desktop session, a reachable saved profil
 
 ## Current boundary
 
-SSH and SFTP are native Qt. RDP/VNC/SPICE are not yet implemented in the packaged Qt-only client. The next architectural work is a FreeRDP 3-backed `RdpSessionPage` with a worker-thread event loop and GUI-thread-safe framebuffer/input integration.
+SSH, SFTP, direct RDP and VNC are native Qt sessions. RDP uses FreeRDP 3 with a worker-thread event loop and Qt framebuffer/input integration; VNC uses LibVNCClient with the same worker/GUI split. SPICE and advanced RDP channels remain pending.
 
-## Development after v0.16.0
+## Development after v0.16.0 / 0.17 baseline
 
 - External file drops now highlight the actual remote directory target; dropping over non-directory space is visually distinguished as the current directory.
 - SFTP remote items support internal copy/cut/paste with `Ctrl+C`, `Ctrl+X` and `Ctrl+V`; cut/paste uses KIO move so correcting a wrong remote upload does not require uploading the data again.

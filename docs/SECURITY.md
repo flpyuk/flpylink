@@ -30,6 +30,14 @@ KIO receives authenticated internal URLs only inside the process/job boundary. D
 External SFTP drag-out uses a **read-only SSHFS mount** and gives the receiving application a local `file://` path. This prevents Dolphin or another application from opening a fresh `sftp://` connection and asking for credentials again.
 
 Password/keyboard-interactive SFTP temporarily isolates KIO/libssh from `SSH_AUTH_SOCK` to avoid slow or incorrect SSH-Agent authentication paths. Native SSH sessions retain the original agent socket.
+## RDP and VNC
+
+Native RDP and VNC pages reuse the same Secret Service `password` entry as the profile editor. The protocol workers receive the password in process memory; it is not added to command-line arguments or serialized into profile URLs.
+
+RDP performs certificate verification through FreeRDP and asks in the Qt UI before accepting an unknown certificate for the current session. `cert_ignore=1` deliberately disables this protection and should be limited to controlled test/LAN environments. The local Podman XRDP fixture uses it only for repeatable localhost smoke tests.
+
+The repository's RDP/VNC integration-test password is generated as a Podman secret. Test profile files contain only `password=.`; `create-test-profiles.sh` pipes the secret directly into `remmina-qt-askpass --store` without printing it.
+
 ## Rules for contributors
 
 Changes touching credentials or remote URLs must preserve these invariants:

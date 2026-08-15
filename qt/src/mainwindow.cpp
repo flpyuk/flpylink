@@ -3,7 +3,7 @@
 #include "profileeditor.h"
 #include "preferencesdialog.h"
 #include "preferencesdocument.h"
-#ifdef REMMINA_HAVE_QTERMWIDGET
+#if defined(REMMINA_HAVE_QTERMWIDGET) || defined(REMMINA_HAVE_VNC) || defined(REMMINA_HAVE_RDP)
 #include "sessionwindow.h"
 #endif
 
@@ -53,18 +53,28 @@ public:
     {
         if (m_group == group)
             return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
         beginFilterChange();
         m_group = group;
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        m_group = group;
+        invalidateFilter();
+#endif
     }
 
     void setLabel(const QString &label)
     {
         if (m_label == label)
             return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
         beginFilterChange();
         m_label = label;
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        m_label = label;
+        invalidateFilter();
+#endif
     }
 
 protected:
@@ -630,6 +640,18 @@ void MainWindow::connectSelected()
     if (profile->protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 &&
         !profile->sshTunnelEnabled) {
         SessionWindow::openSshSession(*profile);
+        return;
+    }
+#endif
+#ifdef REMMINA_HAVE_VNC
+    if (profile->protocol.compare(QStringLiteral("VNC"), Qt::CaseInsensitive) == 0) {
+        SessionWindow::openVncSession(*profile);
+        return;
+    }
+#endif
+#ifdef REMMINA_HAVE_RDP
+    if (profile->protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0) {
+        SessionWindow::openRdpSession(*profile);
         return;
     }
 #endif

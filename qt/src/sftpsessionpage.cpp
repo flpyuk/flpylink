@@ -587,8 +587,7 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
 
     auto *job = KIO::listDir(
         authenticatedUrl(m_currentUrl), KIO::HideProgressInfo,
-        KIO::ListJob::ListFlag::IncludeHidden |
-            KIO::ListJob::ListFlag::ExcludeDotAndDotDot);
+        KIO::ListJob::ListFlag::IncludeHidden);
 
     connect(job, &KIO::ListJob::redirection, this,
             [this](KIO::Job *, const QUrl &redirected) {

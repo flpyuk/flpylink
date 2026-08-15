@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.16.1 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.17.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,7 @@ include(CTest)
 include(GNUInstallDirs)
 
 find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets DBus Network)
+find_package(PkgConfig REQUIRED)
 
 if(BUILD_TESTING)
     add_executable(sshagent-environment-test tests/sshagent_environment_test.cpp)
@@ -30,6 +31,8 @@ qt_add_executable(remmina-qt
     src/preferencesdialog.h
     src/profilemodel.cpp
     src/profilemodel.h
+    src/protocolhelpers.cpp
+    src/protocolhelpers.h
 )
 
 target_link_libraries(remmina-qt PRIVATE
@@ -42,62 +45,76 @@ set_target_properties(remmina-qt PROPERTIES
 )
 
 set(REMMINA_KIO_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-kio/usr" CACHE PATH
-    "Private KF6/KIO headers used by the experimental SFTP browser")
+    "Private KF6/KIO headers used by the SFTP browser")
 option(WITH_KIO_SFTP "Build the Qt/KIO SFTP browser" ON)
 
-if(WITH_KIO_SFTP AND EXISTS "${REMMINA_KIO_DEPS}/include/KF6/KIOCore/KIO/ListJob")
-    find_library(KF6_KIOCORE_LIBRARY NAMES KF6KIOCore
-        PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
-    find_library(KF6_COREADDONS_LIBRARY NAMES KF6CoreAddons
-        PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
-    if(KF6_KIOCORE_LIBRARY AND KF6_COREADDONS_LIBRARY)
-        target_sources(remmina-qt PRIVATE src/sftpsessionpage.cpp src/sftpsessionpage.h)
-        target_include_directories(remmina-qt PRIVATE
-            "${REMMINA_KIO_DEPS}/include/KF6/KIO"
-            "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
-            "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
-        target_link_libraries(remmina-qt PRIVATE
-            "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
-        target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_KIO=1)
-        if(BUILD_TESTING)
-            add_executable(kio-smoke-test tests/kio_smoke_test.cpp)
-            target_include_directories(kio-smoke-test PRIVATE
+set(REMMINA_KIO_ENABLED FALSE)
+set(REMMINA_KIO_PRIVATE FALSE)
+set(REMMINA_KIO_LIBS "")
+set(REMMINA_KIO_INCLUDES "")
+if(WITH_KIO_SFTP)
+    if(EXISTS "${REMMINA_KIO_DEPS}/include/KF6/KIOCore/KIO/ListJob")
+        find_library(KF6_KIOCORE_LIBRARY NAMES KF6KIOCore
+            PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        find_library(KF6_COREADDONS_LIBRARY NAMES KF6CoreAddons
+            PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        if(KF6_KIOCORE_LIBRARY AND KF6_COREADDONS_LIBRARY)
+            set(REMMINA_KIO_ENABLED TRUE)
+            set(REMMINA_KIO_PRIVATE TRUE)
+            set(REMMINA_KIO_LIBS "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
+            set(REMMINA_KIO_INCLUDES
                 "${REMMINA_KIO_DEPS}/include/KF6/KIO"
                 "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
                 "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
-            target_link_libraries(kio-smoke-test PRIVATE Qt6::Core Qt6::Network
-                "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
-            add_test(NAME kio-copy-list-smoke COMMAND kio-smoke-test)
-
-            add_executable(sftp-auth-smoke-test
-                tests/sftp_auth_smoke_test.cpp
-                src/profiledocument.cpp src/profiledocument.h)
-            target_include_directories(sftp-auth-smoke-test PRIVATE
-                src
-                "${REMMINA_KIO_DEPS}/include/KF6/KIO"
-                "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
-                "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
-            target_link_libraries(sftp-auth-smoke-test PRIVATE
-                Qt6::Core Qt6::Network
-                "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
-
-            add_executable(sftp-page-smoke-test
-                tests/sftp_page_smoke_test.cpp
-                src/sftpsessionpage.cpp src/sftpsessionpage.h
-                src/profiledocument.cpp src/profiledocument.h)
-            target_include_directories(sftp-page-smoke-test PRIVATE
-                src
-                "${REMMINA_KIO_DEPS}/include/KF6/KIO"
-                "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
-                "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
-            target_link_libraries(sftp-page-smoke-test PRIVATE
-                Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
-                "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
         endif()
-        message(STATUS "Qt/KIO SFTP browser enabled")
     else()
-        message(WARNING "KF6 KIO/CoreAddons libraries missing; SFTP browser disabled")
+        find_package(KF6KIO CONFIG QUIET)
+        find_package(KF6CoreAddons CONFIG QUIET)
+        if(TARGET KF6::KIOCore AND TARGET KF6::CoreAddons)
+            set(REMMINA_KIO_ENABLED TRUE)
+            set(REMMINA_KIO_LIBS KF6::KIOCore KF6::CoreAddons)
+        endif()
     endif()
+endif()
+
+if(REMMINA_KIO_ENABLED)
+    target_sources(remmina-qt PRIVATE src/sftpsessionpage.cpp src/sftpsessionpage.h)
+    if(REMMINA_KIO_INCLUDES)
+        target_include_directories(remmina-qt PRIVATE ${REMMINA_KIO_INCLUDES})
+    endif()
+    target_link_libraries(remmina-qt PRIVATE ${REMMINA_KIO_LIBS})
+    target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_KIO=1)
+
+    if(BUILD_TESTING)
+        add_executable(kio-smoke-test tests/kio_smoke_test.cpp)
+        if(REMMINA_KIO_INCLUDES)
+            target_include_directories(kio-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
+        endif()
+        target_link_libraries(kio-smoke-test PRIVATE Qt6::Core Qt6::Network ${REMMINA_KIO_LIBS})
+        add_test(NAME kio-copy-list-smoke COMMAND kio-smoke-test)
+
+        add_executable(sftp-auth-smoke-test
+            tests/sftp_auth_smoke_test.cpp
+            src/profiledocument.cpp src/profiledocument.h)
+        target_include_directories(sftp-auth-smoke-test PRIVATE src)
+        if(REMMINA_KIO_INCLUDES)
+            target_include_directories(sftp-auth-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
+        endif()
+        target_link_libraries(sftp-auth-smoke-test PRIVATE
+            Qt6::Core Qt6::Network ${REMMINA_KIO_LIBS})
+
+        add_executable(sftp-page-smoke-test
+            tests/sftp_page_smoke_test.cpp
+            src/sftpsessionpage.cpp src/sftpsessionpage.h
+            src/profiledocument.cpp src/profiledocument.h)
+        target_include_directories(sftp-page-smoke-test PRIVATE src)
+        if(REMMINA_KIO_INCLUDES)
+            target_include_directories(sftp-page-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
+        endif()
+        target_link_libraries(sftp-page-smoke-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
+    endif()
+    message(STATUS "Qt/KIO SFTP browser enabled")
 else()
     message(STATUS "Qt/KIO SFTP browser disabled")
 endif()
@@ -106,17 +123,47 @@ set(REMMINA_QTERMWIDGET_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-terminal/usr"
     "Private QTermWidget headers/runtime used by the native SSH session")
 option(WITH_QTERMWIDGET "Build the native Qt SSH terminal" ON)
 
-if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6/qtermwidget.h")
-    find_library(QTERMWIDGET_LIBRARY NAMES qtermwidget6
-        PATHS "${REMMINA_QTERMWIDGET_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
-    if(QTERMWIDGET_LIBRARY)
-        target_sources(remmina-qt PRIVATE
-            src/sessionwindow.cpp src/sessionwindow.h
-            src/sshsessionpage.cpp src/sshsessionpage.h)
-        target_include_directories(remmina-qt PRIVATE
-            "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
-        target_link_libraries(remmina-qt PRIVATE "${QTERMWIDGET_LIBRARY}")
-        target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_QTERMWIDGET=1)
+set(REMMINA_QTERMWIDGET_ENABLED FALSE)
+set(REMMINA_QTERMWIDGET_PRIVATE FALSE)
+set(REMMINA_QTERMWIDGET_LIBS "")
+set(REMMINA_QTERMWIDGET_INCLUDES "")
+if(WITH_QTERMWIDGET)
+    if(EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6/qtermwidget.h")
+        find_library(QTERMWIDGET_LIBRARY NAMES qtermwidget6
+            PATHS "${REMMINA_QTERMWIDGET_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        if(QTERMWIDGET_LIBRARY)
+            set(REMMINA_QTERMWIDGET_ENABLED TRUE)
+            set(REMMINA_QTERMWIDGET_PRIVATE TRUE)
+            set(REMMINA_QTERMWIDGET_LIBS "${QTERMWIDGET_LIBRARY}")
+            set(REMMINA_QTERMWIDGET_INCLUDES "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
+        endif()
+    else()
+        find_path(QTERMWIDGET_SYSTEM_INCLUDE qtermwidget.h PATH_SUFFIXES qtermwidget6)
+        find_library(QTERMWIDGET_SYSTEM_LIBRARY NAMES qtermwidget6)
+        if(QTERMWIDGET_SYSTEM_INCLUDE AND QTERMWIDGET_SYSTEM_LIBRARY)
+            set(REMMINA_QTERMWIDGET_ENABLED TRUE)
+            set(REMMINA_QTERMWIDGET_LIBS "${QTERMWIDGET_SYSTEM_LIBRARY}")
+            set(REMMINA_QTERMWIDGET_INCLUDES "${QTERMWIDGET_SYSTEM_INCLUDE}")
+        endif()
+    endif()
+endif()
+
+if(REMMINA_QTERMWIDGET_ENABLED)
+    target_sources(remmina-qt PRIVATE
+        src/sessionwindow.cpp src/sessionwindow.h
+        src/sshsessionpage.cpp src/sshsessionpage.h)
+    if(REMMINA_QTERMWIDGET_INCLUDES)
+        target_include_directories(remmina-qt PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
+    endif()
+    target_link_libraries(remmina-qt PRIVATE ${REMMINA_QTERMWIDGET_LIBS})
+    target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_QTERMWIDGET=1)
+
+    if(NOT REMMINA_QTERMWIDGET_PRIVATE AND EXISTS "/usr/share/qtermwidget6")
+        file(COPY "/usr/share/qtermwidget6/kb-layouts" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+        file(COPY "/usr/share/qtermwidget6/color-schemes" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+
+    if(REMMINA_QTERMWIDGET_PRIVATE)
         set_target_properties(remmina-qt PROPERTIES INSTALL_RPATH "$ORIGIN")
         install(FILES "${REMMINA_QTERMWIDGET_DEPS}/lib/x86_64-linux-gnu/libqtermwidget6.so.2.4.0"
             DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt RENAME libqtermwidget6.so.2)
@@ -124,61 +171,186 @@ if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6
             DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
         install(DIRECTORY "${REMMINA_QTERMWIDGET_DEPS}/share/qtermwidget6/color-schemes"
             DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
-        if(BUILD_TESTING)
-            add_executable(sessionwindow-tab-test
-                tests/sessionwindow_tab_test.cpp
-                src/sessionwindow.cpp src/sessionwindow.h
-                src/sshsessionpage.cpp src/sshsessionpage.h
-                src/preferencesdocument.cpp src/preferencesdocument.h)
-            target_include_directories(sessionwindow-tab-test PRIVATE
-                src "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
-            target_link_libraries(sessionwindow-tab-test PRIVATE
-                Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
-            add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
-            set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
-                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-            add_executable(terminal-style-test tests/terminal_style_test.cpp)
-            target_include_directories(terminal-style-test PRIVATE
-                "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
-            target_link_libraries(terminal-style-test PRIVATE
-                Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
-            add_test(NAME terminal-default-is-dark COMMAND terminal-style-test)
-            set_tests_properties(terminal-default-is-dark PROPERTIES
-                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-            add_executable(terminal-keyboard-test tests/terminal_keyboard_test.cpp)
-            target_include_directories(terminal-keyboard-test PRIVATE
-                "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
-            target_link_libraries(terminal-keyboard-test PRIVATE
-                Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
-            add_test(NAME terminal-keyboard-semantics COMMAND terminal-keyboard-test)
-            set_tests_properties(terminal-keyboard-semantics PROPERTIES
-                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-        endif()
-        message(STATUS "Native Qt SSH terminal enabled")
-    else()
-        message(WARNING "QTermWidget library missing; native Qt SSH disabled")
     endif()
+
+    if(BUILD_TESTING)
+        add_executable(sessionwindow-tab-test
+            tests/sessionwindow_tab_test.cpp
+            src/sessionwindow.cpp src/sessionwindow.h
+            src/sshsessionpage.cpp src/sshsessionpage.h
+            src/preferencesdocument.cpp src/preferencesdocument.h)
+        target_include_directories(sessionwindow-tab-test PRIVATE src)
+        if(REMMINA_QTERMWIDGET_INCLUDES)
+            target_include_directories(sessionwindow-tab-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
+        endif()
+        target_link_libraries(sessionwindow-tab-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+        add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
+        set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        add_executable(terminal-style-test tests/terminal_style_test.cpp)
+        if(REMMINA_QTERMWIDGET_INCLUDES)
+            target_include_directories(terminal-style-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
+        endif()
+        target_link_libraries(terminal-style-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+        add_test(NAME terminal-default-is-dark COMMAND terminal-style-test)
+        set_tests_properties(terminal-default-is-dark PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        add_executable(terminal-keyboard-test tests/terminal_keyboard_test.cpp)
+        if(REMMINA_QTERMWIDGET_INCLUDES)
+            target_include_directories(terminal-keyboard-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
+        endif()
+        target_link_libraries(terminal-keyboard-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+        add_test(NAME terminal-keyboard-semantics COMMAND terminal-keyboard-test)
+        set_tests_properties(terminal-keyboard-semantics PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+    message(STATUS "Native Qt SSH terminal enabled")
 else()
     message(STATUS "Native Qt SSH terminal disabled")
 endif()
 
+set(REMMINA_FREERDP_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps/usr" CACHE PATH
+    "Private FreeRDP 3 headers/runtime used by the native RDP session")
+option(WITH_RDP "Build the native Qt RDP client" ON)
+
+set(REMMINA_RDP_ENABLED FALSE)
+if(WITH_RDP)
+    if(EXISTS "${REMMINA_FREERDP_DEPS}/include/freerdp3/freerdp/freerdp.h")
+        find_library(FREERDP_LIBRARY NAMES freerdp3
+            PATHS "${REMMINA_FREERDP_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        find_library(FREERDP_CLIENT_LIBRARY NAMES freerdp-client3
+            PATHS "${REMMINA_FREERDP_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        find_library(WINPR_LIBRARY NAMES winpr3
+            PATHS "${REMMINA_FREERDP_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        if(FREERDP_LIBRARY AND FREERDP_CLIENT_LIBRARY AND WINPR_LIBRARY)
+            target_include_directories(remmina-qt PRIVATE
+                "${REMMINA_FREERDP_DEPS}/include/freerdp3"
+                "${REMMINA_FREERDP_DEPS}/include/winpr3")
+            target_link_libraries(remmina-qt PRIVATE
+                "${FREERDP_LIBRARY}" "${FREERDP_CLIENT_LIBRARY}" "${WINPR_LIBRARY}")
+            set(REMMINA_RDP_ENABLED TRUE)
+        endif()
+    else()
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(FREERDP3 QUIET IMPORTED_TARGET freerdp3 freerdp-client3 winpr3)
+            if(FREERDP3_FOUND)
+                target_link_libraries(remmina-qt PRIVATE PkgConfig::FREERDP3)
+                set(REMMINA_RDP_ENABLED TRUE)
+            endif()
+        endif()
+    endif()
+endif()
+
+if(REMMINA_RDP_ENABLED)
+    target_sources(remmina-qt PRIVATE src/rdpsessionpage.cpp src/rdpsessionpage.h)
+    target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_RDP=1)
+    message(STATUS "Native Qt RDP session enabled")
+else()
+    message(STATUS "Native Qt RDP session disabled")
+endif()
+
+set(REMMINA_VNC_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-vnc/usr" CACHE PATH
+    "Private LibVNCClient headers/runtime used by the native VNC session")
+option(WITH_VNC "Build the native Qt VNC client" ON)
+
+set(REMMINA_VNC_ENABLED FALSE)
+if(WITH_VNC)
+    if(EXISTS "${REMMINA_VNC_DEPS}/include/x86_64-linux-gnu/rfb/rfbclient.h")
+        find_library(VNC_CLIENT_LIBRARY NAMES vncclient
+            PATHS "${REMMINA_VNC_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+        if(VNC_CLIENT_LIBRARY)
+            target_include_directories(remmina-qt PRIVATE
+                "${REMMINA_VNC_DEPS}/include"
+                "${REMMINA_VNC_DEPS}/include/x86_64-linux-gnu")
+            target_link_libraries(remmina-qt PRIVATE "${VNC_CLIENT_LIBRARY}")
+            set(REMMINA_VNC_ENABLED TRUE)
+        endif()
+    else()
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(VNCCLIENT QUIET IMPORTED_TARGET libvncclient)
+            if(VNCCLIENT_FOUND)
+                target_link_libraries(remmina-qt PRIVATE PkgConfig::VNCCLIENT)
+                set(REMMINA_VNC_ENABLED TRUE)
+            endif()
+        endif()
+    endif()
+endif()
+
+if(REMMINA_VNC_ENABLED)
+    target_sources(remmina-qt PRIVATE src/vncsessionpage.cpp src/vncsessionpage.h)
+    target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_VNC=1)
+    message(STATUS "Native Qt VNC session enabled")
+else()
+    message(STATUS "Native Qt VNC session disabled")
+endif()
+
 set(REMMINA_SECRET_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-secret/usr" CACHE PATH
     "Private libsecret headers/runtime used by SSH askpass")
+set(REMMINA_SECRET_ENABLED FALSE)
+set(REMMINA_SECRET_LIBS "")
+set(REMMINA_SECRET_INCLUDES "")
+pkg_check_modules(GLIB2 REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
 if(EXISTS "${REMMINA_SECRET_DEPS}/include/libsecret-1/libsecret/secret.h")
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(GLIB2 REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
     find_library(REMMINA_SECRET_LIBRARY NAMES secret-1
         PATHS "${REMMINA_SECRET_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
     if(REMMINA_SECRET_LIBRARY)
-        qt_add_executable(remmina-qt-askpass src/secretaskpass.cpp)
-        target_include_directories(remmina-qt-askpass PRIVATE
-            "${REMMINA_SECRET_DEPS}/include/libsecret-1")
-        target_link_libraries(remmina-qt-askpass PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets PkgConfig::GLIB2 "${REMMINA_SECRET_LIBRARY}")
-        install(TARGETS remmina-qt-askpass RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
-        message(STATUS "Remmina libsecret askpass helper enabled")
+        set(REMMINA_SECRET_ENABLED TRUE)
+        set(REMMINA_SECRET_LIBS "${REMMINA_SECRET_LIBRARY}")
+        set(REMMINA_SECRET_INCLUDES "${REMMINA_SECRET_DEPS}/include/libsecret-1")
+    endif()
+else()
+    pkg_check_modules(SECRET QUIET IMPORTED_TARGET libsecret-1)
+    if(SECRET_FOUND)
+        set(REMMINA_SECRET_ENABLED TRUE)
+        set(REMMINA_SECRET_LIBS PkgConfig::SECRET)
+    endif()
+endif()
+
+if(REMMINA_SECRET_ENABLED)
+    qt_add_executable(remmina-qt-askpass src/secretaskpass.cpp)
+    if(REMMINA_SECRET_INCLUDES)
+        target_include_directories(remmina-qt-askpass PRIVATE ${REMMINA_SECRET_INCLUDES})
+    endif()
+    target_link_libraries(remmina-qt-askpass PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Widgets PkgConfig::GLIB2 ${REMMINA_SECRET_LIBS})
+    install(TARGETS remmina-qt-askpass RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
+    message(STATUS "Remmina libsecret askpass helper enabled")
+else()
+    message(WARNING "libsecret development files missing; saved credential integration disabled")
+endif()
+
+if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
+    add_executable(remote-session-smoke-test
+        tests/remote_session_smoke_test.cpp
+        src/rdpsessionpage.cpp src/rdpsessionpage.h
+        src/vncsessionpage.cpp src/vncsessionpage.h
+        src/protocolhelpers.cpp src/protocolhelpers.h
+        src/profiledocument.cpp src/profiledocument.h)
+    target_include_directories(remote-session-smoke-test PRIVATE src)
+    target_link_libraries(remote-session-smoke-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    if(EXISTS "${REMMINA_FREERDP_DEPS}/include/freerdp3/freerdp/freerdp.h")
+        target_include_directories(remote-session-smoke-test PRIVATE
+            "${REMMINA_FREERDP_DEPS}/include/freerdp3"
+            "${REMMINA_FREERDP_DEPS}/include/winpr3")
+        target_link_libraries(remote-session-smoke-test PRIVATE
+            "${FREERDP_LIBRARY}" "${FREERDP_CLIENT_LIBRARY}" "${WINPR_LIBRARY}")
+    elseif(TARGET PkgConfig::FREERDP3)
+        target_link_libraries(remote-session-smoke-test PRIVATE PkgConfig::FREERDP3)
+    endif()
+    if(EXISTS "${REMMINA_VNC_DEPS}/include/x86_64-linux-gnu/rfb/rfbclient.h")
+        target_include_directories(remote-session-smoke-test PRIVATE
+            "${REMMINA_VNC_DEPS}/include"
+            "${REMMINA_VNC_DEPS}/include/x86_64-linux-gnu")
+        target_link_libraries(remote-session-smoke-test PRIVATE "${VNC_CLIENT_LIBRARY}")
+    elseif(TARGET PkgConfig::VNCCLIENT)
+        target_link_libraries(remote-session-smoke-test PRIVATE PkgConfig::VNCCLIENT)
     endif()
 endif()
 

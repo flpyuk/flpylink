@@ -4,7 +4,7 @@ Remmina Qt is being migrated incrementally. Compatibility with existing Remmina 
 
 This roadmap describes direction, not a promise of release dates.
 
-## Current baseline — v0.16
+## Current baseline — 0.17 development
 
 The Qt shell is usable as a daily SSH/SFTP client:
 
@@ -16,25 +16,13 @@ The Qt shell is usable as a daily SSH/SFTP client:
 - native SFTP through KIO;
 - transfer queue with speed/ETA/pause/resume/cancel;
 - read-only SSHFS-backed external drag-out;
-- Secret Service compatibility and safe profile duplication.
-## Milestone 1 — native RDP MVP
+- Secret Service compatibility and safe profile duplication;
+- native direct RDP through FreeRDP 3 with framebuffer, mouse/keyboard, saved password and certificate handling;
+- native VNC through LibVNCClient with framebuffer, mouse/keyboard and saved password;
+- rootless Podman XRDP/TigerVNC integration fixtures;
+- Debian 13 CI/CD build, tests and `.deb` artifacts.
 
-Highest priority.
-
-Acceptance criteria:
-
-- `RdpSessionPage : QWidget` inside the existing `SessionWindow`;
-- direct RDP connection through FreeRDP 3;
-- framebuffer rendering with Qt paint/update scheduling;
-- mouse and keyboard input;
-- saved Remmina password reuse through Secret Service;
-- certificate verification prompt;
-- resize/reconnect/disconnect lifecycle;
-- worker-thread FreeRDP event loop with GUI-thread-safe callbacks;
-- no GTK window embedding or legacy Remmina process required.
-
-The first RDP milestone intentionally focuses on direct connections. RD Gateway, advanced redirection and multi-monitor support can follow once the base session lifecycle is stable.
-## Milestone 2 — RDP feature completeness
+## Milestone 1 — RDP and VNC feature completeness
 
 After the MVP is reliable:
 
@@ -50,16 +38,16 @@ After the MVP is reliable:
 - parity checks against the Remmina profile keys already preserved by the Qt editor.
 
 A generic session-page lifecycle should be extracted while RDP is added so future protocols do not require repeated type-specific code in `SessionWindow`.
-## Milestone 3 — native VNC and SPICE
+## Milestone 2 — native SPICE and shared session capabilities
 
-Once the generic session-page contract is proven by SSH/SFTP/RDP:
+With SSH/SFTP/RDP/VNC all using the Qt session window:
 
-- native VNC page with Qt rendering and input;
 - native SPICE page;
+- VNC clipboard, scaling and connection-quality polish;
 - consistent reconnect, fullscreen, scaling and clipboard controls across protocols;
 - shared session toolbar/menu capabilities rather than protocol-specific window chrome.
 
-## Milestone 4 — distribution and quality
+## Milestone 3 — distribution and quality
 
 - reproducible Debian packaging from the repository;
 - CI for build and regression tests;

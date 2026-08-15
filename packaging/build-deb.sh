@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+build="${1:-$repo/build-debian13}"
+out="${2:-$repo/dist}"
+version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$repo/qt/CMakeLists.txt")"
+arch="$(dpkg --print-architecture)"
+work="$(mktemp -d)"
+stage="$work/root"
+trap 'rm -rf "$work"' EXIT
+
+if [[ -z "$version" || ! -x "$build/remmina-qt" ]]; then
+  echo "A configured Remmina Qt build is required before packaging." >&2
+  exit 2
+fi
+
+mkdir -p "$stage" "$out"
+DESTDIR="$stage" cmake --install "$build" --prefix /usr
+mkdir -p "$stage/usr/bin"
+ln -s ../libexec/remmina-qt/remmina-qt "$stage/usr/bin/remmina-qt"
+
+mkdir -p "$stage/usr/share/icons/hicolor"
+for size in 16x16 22x22 24x24 32x32 48x48 64x64 72x72 96x96 128x128 256x256 512x512 scalable; do
+  [[ -d "$repo/data/desktop/$size" ]] && cp -a "$repo/data/desktop/$size" "$stage/usr/share/icons/hicolor/"
+done
+mkdir -p "$stage/usr/share/mime/packages" "$stage/usr/share/doc/remmina-qt"
+cp "$repo/data/desktop/org.remmina.Remmina-mime.xml" \
+   "$stage/usr/share/mime/packages/org.remmina.Remmina.xml"
+cp "$repo/packaging/copyright" "$stage/usr/share/doc/remmina-qt/copyright"
+
+mkdir -p "$work/debian" "$stage/DEBIAN"
+cat > "$work/debian/control" <<CONTROL
+Source: remmina-qt
+Section: net
+Priority: optional
+Maintainer: ifloppy <ifloppy@users.noreply.github.com>
+Standards-Version: 4.7.0
+
+Package: remmina-qt
+Architecture: any
+Description: Qt/KDE remote desktop client derived from Remmina
+CONTROL
+
+mapfile -t elf_files < <(find "$stage/usr" -type f -exec file {} + | awk -F: '/ELF .*dynamically linked/ {print $1}')
+shlib_line=""
+if ((${#elf_files[@]})); then
+  args=()
+  for file in "${elf_files[@]}"; do args+=("-e$file"); done
+  shlib_line="$(cd "$work" && dpkg-shlibdeps -O "${args[@]}" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
+fi
+manual_deps="kio6, kio-extras, qtermwidget-data, openssh-client, sshfs, systemd, util-linux, fuse3"
+depends="$manual_deps"
+[[ -n "$shlib_line" ]] && depends="$shlib_line, $manual_deps"
+depends="$(printf '%s\n' "$depends" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | awk 'NF && !seen[$0]++ { if (n++) printf ", "; printf "%s", $0 } END { print "" }')"
+installed_size="$(du -sk "$stage/usr" | awk '{print $1}')"
+
+cat > "$stage/DEBIAN/control" <<CONTROL
+Package: remmina-qt
+Version: $version
+Section: net
+Priority: optional
+Architecture: $arch
+Maintainer: ifloppy <ifloppy@users.noreply.github.com>
+Depends: $depends
+Conflicts: remmina, remmina-common
+Replaces: remmina, remmina-common
+Homepage: https://github.com/ifloppy/remmina-qt
+Installed-Size: $installed_size
+Description: Qt/KDE remote desktop client derived from Remmina
+ Native Qt client compatible with Remmina profiles and Secret Service
+ credentials. SSH, SFTP, RDP and VNC sessions run inside the Qt session window.
+CONTROL
+
+cat > "$stage/DEBIAN/postinst" <<'EOF_POST'
+#!/bin/sh
+set -e
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+command -v update-mime-database >/dev/null 2>&1 && update-mime-database /usr/share/mime || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+exit 0
+EOF_POST
+cat > "$stage/DEBIAN/postrm" <<'EOF_POST'
+#!/bin/sh
+set -e
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+command -v update-mime-database >/dev/null 2>&1 && update-mime-database /usr/share/mime || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+exit 0
+EOF_POST
+chmod 0755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/postrm"
+
+package="$out/remmina-qt_${version}_${arch}.deb"
+dpkg-deb --build --root-owner-group "$stage" "$package" >/dev/null
+sha256sum "$package" > "$package.sha256"
+echo "$package"

@@ -1,0 +1,9 @@
+Remmina Qt is an independent Qt/KDE-focused fork derived from Remmina.
+
+Upstream Remmina copyright notices and authorship are retained in the source
+repository. The combined work is distributed under GNU GPL version 2 or later,
+subject to the notices and OpenSSL exception documented in COPYING,
+LICENSE and LICENSE.OpenSSL.
+
+Upstream project: https://gitlab.com/Remmina/Remmina
+Fork project: https://github.com/ifloppy/remmina-qt

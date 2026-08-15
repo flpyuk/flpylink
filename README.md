@@ -6,9 +6,10 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 > This is an independent fork and is **not an official Remmina release**.
 
 [![Release](https://img.shields.io/github/v/release/ifloppy/remmina-qt?display_name=tag)](https://github.com/ifloppy/remmina-qt/releases)
+[![Debian 13 CI/CD](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml/badge.svg)](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml)
 [![License](https://img.shields.io/badge/license-GPL--2.0%2B-blue)](COPYING)
 
-**Current release: v0.16.0**
+**Latest release: v0.16.0 · `main` development version: 0.17.0**
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
 - Native SSH sessions using QTermWidget + system OpenSSH.
@@ -21,12 +22,12 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 |---|---|---|
 | SSH | ✅ Native | Qt + QTermWidget + OpenSSH |
 | SFTP | ✅ Native | Qt + KIO + SSHFS for external drag-out |
-| RDP | 🛠 Planned | Native FreeRDP page is the next major milestone |
-| VNC | 🛠 Planned | Native Qt session page planned |
+| RDP | ✅ Native MVP | Qt + FreeRDP 3; direct sessions, framebuffer, mouse/keyboard, saved password, certificate prompt |
+| VNC | ✅ Native MVP | Qt + LibVNCClient; framebuffer, mouse/keyboard and saved password |
 | SPICE | 🛠 Planned | Native Qt session page planned |
 | X2Go / WWW / EXEC | ⏳ Not yet migrated | Later roadmap |
 
-The packaged release intentionally does **not** bundle the legacy GTK Remmina executable. If you install the `.deb`, RDP/VNC/SPICE are currently unavailable until their native Qt pages are implemented.
+The Qt-only client no longer bundles the legacy GTK Remmina executable. On `main`, SSH, SFTP, direct RDP and VNC are native Qt sessions. SPICE and advanced RDP channels are still pending.
 
 ## Why this fork?
 
@@ -50,7 +51,7 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 
 ## Install
 
-The first binary release targets **Debian Sid amd64** and is primarily tested on **KDE Plasma / Wayland**.
+Binary CI/CD now targets **Debian 13 amd64** using only Debian 13 system development/runtime packages. KDE Plasma / Wayland remains the primary desktop test environment.
 
 ```bash
 sudo apt install ./remmina-qt_0.16.0_amd64.deb
@@ -86,7 +87,7 @@ cd remmina-qt
 For component details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Roadmap
 
-The next priority is a **native RDP session page backed by FreeRDP 3** inside the same `SessionWindow` used by SSH and SFTP. After that, the project will work toward RDP feature completeness, VNC, SPICE, packaging/CI and eventually a Qt-only 1.0 release.
+Native RDP and VNC MVP pages now share the same `SessionWindow` as SSH/SFTP. The next priorities are RDP channel/feature completeness (clipboard, audio, drives, RD Gateway, dynamic resolution and multi-monitor), VNC polish, then native SPICE and broader quality work toward 1.0.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and acceptance criteria.
 

@@ -8,6 +8,8 @@ class QTabWidget;
 class QMenu;
 class SshSessionPage;
 class SftpSessionPage;
+class VncSessionPage;
+class RdpSessionPage;
 
 class SessionWindow final : public QMainWindow {
     Q_OBJECT
@@ -15,14 +17,20 @@ class SessionWindow final : public QMainWindow {
 public:
     static void openSshSession(const RemminaProfile &profile);
     static void openSftpSession(const RemminaProfile &profile);
+    static void openVncSession(const RemminaProfile &profile);
+    static void openRdpSession(const RemminaProfile &profile);
 
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
     void addSshSession(const RemminaProfile &profile);
     void addSftpSession(const RemminaProfile &profile);
+    void addVncSession(const RemminaProfile &profile);
+    void addRdpSession(const RemminaProfile &profile);
     SshSessionPage *currentSshPage() const;
     SftpSessionPage *currentSftpPage() const;
+    VncSessionPage *currentVncPage() const;
+    RdpSessionPage *currentRdpPage() const;
     void updateWindowTitle();
     static QString registryKeyFor(const RemminaProfile &profile, int tabMode);
 

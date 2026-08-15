@@ -39,3 +39,10 @@ build-qt/
 
 # Private libsecret development/runtime files
 .deps-secret/
+
+# Native VNC private development headers/runtime
+.deps-vnc/
+
+# Debian 13 CI/package output
+build-debian13/
+dist/

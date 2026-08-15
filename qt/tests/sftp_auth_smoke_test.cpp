@@ -66,7 +66,7 @@ int main(int argc, char **argv)
 
     int entryCount = 0;
     auto *job = KIO::listDir(url, KIO::HideProgressInfo,
-                             KIO::ListJob::ListFlag::ExcludeDotAndDotDot);
+                             KIO::ListJob::ListFlag::IncludeHidden);
     QObject::connect(job, &KIO::ListJob::entries, &app,
                      [&](KIO::Job *, const KIO::UDSEntryList &entries) {
         entryCount += entries.size();

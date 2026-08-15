@@ -48,7 +48,7 @@ int main(int argc, char **argv)
     QStringList names;
     auto *listJob = KIO::listDir(
         QUrl::fromLocalFile(destination), KIO::HideProgressInfo,
-        KIO::ListJob::ListFlag::ExcludeDotAndDotDot);
+        KIO::ListJob::ListFlag::IncludeHidden);
     QObject::connect(listJob, &KIO::ListJob::entries,
                      &app, [&](KIO::Job *, const KIO::UDSEntryList &entries) {
         for (const auto &entry : entries)

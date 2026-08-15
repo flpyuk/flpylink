@@ -5,7 +5,7 @@
 
 > 这是独立 fork，**不是 Remmina 官方发布版本**。
 
-当前版本：**v0.16.0**。
+最新公开版本：**v0.16.0**；`main` 当前开发版：**0.17.0**。
 
 目前已经原生完成：
 
@@ -20,16 +20,16 @@
 |---|---|
 | SSH | ✅ Qt 原生 |
 | SFTP | ✅ Qt 原生 |
-| RDP | 🛠 下一阶段，计划使用 FreeRDP 3 原生实现 |
-| VNC | 🛠 计划中 |
+| RDP | ✅ 原生 MVP：Qt + FreeRDP 3，支持直接连接、画面、键鼠、保存密码和证书确认 |
+| VNC | ✅ 原生 MVP：Qt + LibVNCClient，支持画面、键鼠和保存密码 |
 | SPICE | 🛠 计划中 |
 | X2Go / WWW / EXEC | ⏳ 尚未迁移 |
 
-首个 `.deb` **不会捆绑旧 GTK Remmina 后端**。因此安装该包后，RDP/VNC/SPICE 在原生页面完成之前暂时不可用。
+Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 RDP 和 VNC 已经原生化；SPICE 与 RDP 高级通道功能仍待迁移。
 
 ## 安装
 
-首个二进制包面向 **Debian Sid amd64**，主要测试环境为 **KDE Plasma / Wayland**：
+CI/CD 现在以 **Debian 13 amd64** 为发行基线，并只使用 Debian 13 官方开发/运行库；主要桌面测试环境仍为 **KDE Plasma / Wayland**：
 
 ```bash
 sudo apt install ./remmina-qt_0.16.0_amd64.deb
@@ -67,7 +67,7 @@ Remmina Qt 继续使用原版数据格式：
 ./dev/run-qt.sh
 ```
 
-接下来最高优先级是把 **RDP 作为原生 `RdpSessionPage` 接入统一 `SessionWindow`**，随后补齐 RDP 高级能力，再迁移 VNC、SPICE，最终达到不依赖 GTK 后端的 1.0。
+RDP/VNC MVP 已经接入统一 `SessionWindow`。下一阶段优先补齐 RDP 剪贴板、音频、磁盘、RD Gateway、动态分辨率和多屏，再完善 VNC、迁移 SPICE，最终达到 Qt-only 1.0。
 
 详细文档：
 

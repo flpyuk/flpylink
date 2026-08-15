@@ -9,7 +9,8 @@ flowchart TD
     A --> D[SessionWindow]
     D --> E[SSH SessionPage]
     D --> F[SFTP SessionPage]
-    D --> G[Future RDP/VNC/SPICE pages]
+    D --> G[RDP / VNC native pages]
+    D --> H[Future SPICE page]
     E --> H[QTermWidget + OpenSSH]
     F --> I[KDE KIO SFTP]
     F --> J[read-only SSHFS drag-out]
@@ -38,7 +39,7 @@ The profile model exposes Remmina-compatible `group=` and comma-separated `label
 
 `SessionWindow` is the shared top-level window for native sessions. It uses movable/closable Qt tabs and honors Remmina's existing `tab_mode` preference (group, protocol, all, or separate windows).
 
-SSH and SFTP are separate page types today. As RDP is added, the project should converge on a generic session-page contract for title, reconnect, disconnect, fullscreen/scaling capabilities, status text and lifecycle signals.
+SSH, SFTP, RDP and VNC are separate native page types inside the same `SessionWindow`. RDP and VNC keep their blocking protocol event loops on worker threads and marshal framebuffer updates to the GUI thread. A shared session-page capability contract remains a future cleanup for title, reconnect, fullscreen/scaling, clipboard and lifecycle behavior.
 ## SSH
 
 The SSH page embeds QTermWidget and launches the system OpenSSH client. A bundled/private QTermWidget build supplies the terminal library, color schemes and keytab resources; the Linux keytab lookup has a fallback to the application-private resource directory.
@@ -64,7 +65,7 @@ See [SECURITY.md](SECURITY.md) for the rules that changes in this area must pres
 
 Release packages install the Qt executable and helper under `/usr/libexec/remmina-qt`, a `/usr/bin/remmina-qt` launcher, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
 
-The v0.16 Debian package relies on system Qt/KF6/KIO/OpenSSH/SSHFS libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
+The Debian 13 CI package relies on Debian 13 system Qt/KF6/KIO/QTermWidget/FreeRDP/LibVNCClient/OpenSSH/SSHFS libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
 
 ## Upstream code
 

@@ -5,6 +5,12 @@
 #ifdef REMMINA_HAVE_KIO
 #include "sftpsessionpage.h"
 #endif
+#ifdef REMMINA_HAVE_VNC
+#include "vncsessionpage.h"
+#endif
+#ifdef REMMINA_HAVE_RDP
+#include "rdpsessionpage.h"
+#endif
 
 #include <QAction>
 #include <QHash>
@@ -80,6 +86,50 @@ void SessionWindow::openSftpSession(const RemminaProfile &profile)
 }
 #else
 void SessionWindow::openSftpSession(const RemminaProfile &) {}
+#endif
+
+#ifdef REMMINA_HAVE_VNC
+void SessionWindow::openVncSession(const RemminaProfile &profile)
+{
+    PreferencesDocument preferences;
+    preferences.load();
+    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
+    const QString key = registryKeyFor(profile, tabMode);
+    SessionWindow *window = key.isEmpty() ? nullptr : sessionWindows().value(key);
+    if (!window) {
+        window = new SessionWindow(key);
+        if (!key.isEmpty()) sessionWindows().insert(key, window);
+    }
+    window->addVncSession(profile);
+    window->show();
+    if (window->isMinimized()) window->showNormal();
+    window->raise();
+    window->activateWindow();
+}
+#else
+void SessionWindow::openVncSession(const RemminaProfile &) {}
+#endif
+
+#ifdef REMMINA_HAVE_RDP
+void SessionWindow::openRdpSession(const RemminaProfile &profile)
+{
+    PreferencesDocument preferences;
+    preferences.load();
+    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
+    const QString key = registryKeyFor(profile, tabMode);
+    SessionWindow *window = key.isEmpty() ? nullptr : sessionWindows().value(key);
+    if (!window) {
+        window = new SessionWindow(key);
+        if (!key.isEmpty()) sessionWindows().insert(key, window);
+    }
+    window->addRdpSession(profile);
+    window->show();
+    if (window->isMinimized()) window->showNormal();
+    window->raise();
+    window->activateWindow();
+}
+#else
+void SessionWindow::openRdpSession(const RemminaProfile &) {}
 #endif
 
 SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
@@ -164,6 +214,40 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile)
 void SessionWindow::addSftpSession(const RemminaProfile &) {}
 #endif
 
+#ifdef REMMINA_HAVE_VNC
+void SessionWindow::addVncSession(const RemminaProfile &profile)
+{
+    auto *page = new VncSessionPage(profile, m_tabs);
+    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("preferences-desktop-display")),
+                                     page->displayName());
+    m_tabs->setCurrentIndex(index);
+    m_tabs->setTabToolTip(index, profile.server);
+    connect(page, &VncSessionPage::statusChanged, this, [this, page](const QString &status) {
+        if (page == currentVncPage()) statusBar()->showMessage(status);
+    });
+    updateWindowTitle();
+}
+#else
+void SessionWindow::addVncSession(const RemminaProfile &) {}
+#endif
+
+#ifdef REMMINA_HAVE_RDP
+void SessionWindow::addRdpSession(const RemminaProfile &profile)
+{
+    auto *page = new RdpSessionPage(profile, m_tabs);
+    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("computer")),
+                                     page->displayName());
+    m_tabs->setCurrentIndex(index);
+    m_tabs->setTabToolTip(index, profile.server);
+    connect(page, &RdpSessionPage::statusChanged, this, [this, page](const QString &status) {
+        if (page == currentRdpPage()) statusBar()->showMessage(status);
+    });
+    updateWindowTitle();
+}
+#else
+void SessionWindow::addRdpSession(const RemminaProfile &) {}
+#endif
+
 SshSessionPage *SessionWindow::currentSshPage() const
 {
     return qobject_cast<SshSessionPage *>(m_tabs ? m_tabs->currentWidget() : nullptr);
@@ -178,12 +262,38 @@ SftpSessionPage *SessionWindow::currentSftpPage() const
 #endif
 }
 
+VncSessionPage *SessionWindow::currentVncPage() const
+{
+#ifdef REMMINA_HAVE_VNC
+    return qobject_cast<VncSessionPage *>(m_tabs ? m_tabs->currentWidget() : nullptr);
+#else
+    return nullptr;
+#endif
+}
+
+RdpSessionPage *SessionWindow::currentRdpPage() const
+{
+#ifdef REMMINA_HAVE_RDP
+    return qobject_cast<RdpSessionPage *>(m_tabs ? m_tabs->currentWidget() : nullptr);
+#else
+    return nullptr;
+#endif
+}
+
 void SessionWindow::updateWindowTitle()
 {
     if (auto *page = currentSshPage()) {
         setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
 #ifdef REMMINA_HAVE_KIO
     } else if (auto *page = currentSftpPage()) {
+        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+#endif
+#ifdef REMMINA_HAVE_VNC
+    } else if (auto *page = currentVncPage()) {
+        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+#endif
+#ifdef REMMINA_HAVE_RDP
+    } else if (auto *page = currentRdpPage()) {
         setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
 #endif
     } else {
@@ -292,6 +402,12 @@ void SessionWindow::reconnectCurrent()
     if (auto *page = currentSshPage()) page->reconnect();
 #ifdef REMMINA_HAVE_KIO
     else if (auto *page = currentSftpPage()) page->refresh();
+#endif
+#ifdef REMMINA_HAVE_VNC
+    else if (auto *page = currentVncPage()) page->reconnect();
+#endif
+#ifdef REMMINA_HAVE_RDP
+    else if (auto *page = currentRdpPage()) page->reconnect();
 #endif
 }
 void SessionWindow::openCurrentSftp()

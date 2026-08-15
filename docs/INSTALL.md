@@ -2,13 +2,13 @@
 
 ## Supported release target
 
-The v0.16.0 binary package is built for **Debian Sid amd64** and primarily tested on **KDE Plasma / Wayland**.
+The current CI packaging baseline is **Debian 13 amd64**, primarily tested on **KDE Plasma / Wayland**. The first public v0.16.0 release was built before this Debian 13 CI pipeline; development builds from `main` use the new baseline.
 
 Other Linux systems may build the source successfully if they provide compatible Qt 6, KF6/KIO, libsecret, OpenSSH and SSHFS components, but they are not release-tested yet.
 
 ## Important protocol warning
 
-The `.deb` conflicts with and replaces the upstream APT `remmina` / `remmina-common` packages. The current packaged Qt client has native SSH and SFTP, but **does not yet provide native RDP, VNC or SPICE sessions**.
+The `.deb` conflicts with and replaces the upstream APT `remmina` / `remmina-common` packages. Current `main` provides native SSH, SFTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features are not yet implemented.
 
 If you still depend on those protocols, keep the upstream Remmina package until the corresponding Qt pages are implemented.
 
@@ -74,3 +74,14 @@ This removes package-owned application files but leaves user profiles and creden
 The bootstrap/build flow uses repository-private dependency directories so development can proceed without overwriting system Qt/KF6/QTermWidget installations.
 
 For a temporary user-local development install, `dev/install-qt-user.sh` still exists, but release users should prefer the `.deb` so package ownership is explicit.
+
+## GitHub Actions artifacts
+
+Every push to `main` and pull request runs the Debian 13 build inside a clean
+`debian:13` container. The workflow compiles against Debian 13 system headers,
+runs the hermetic CTest suite, builds a `.deb`, and uploads the package plus
+its SHA-256 file as a workflow artifact.
+
+Tags matching `v*` enable the release job. After the build job succeeds, the
+same verified `.deb` artifact is uploaded to the matching GitHub Release (or a
+new release is created when one does not exist).
