@@ -4,6 +4,10 @@
 #include <QApplication>
 #include <QEventLoop>
 #include <QFileInfo>
+#include <QFile>
+#include <QMimeData>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTableView>
 #include <QTreeWidget>
 #include <QLineEdit>
@@ -12,11 +16,13 @@
 #include <QTimer>
 
 #include <cstdio>
+#include <memory>
 
 int main(int argc, char **argv)
 {
     qputenv("REMMINA_QT_TEST_NO_OPEN", QByteArrayLiteral("1"));
     QApplication app(argc, argv);
+    qputenv("REMMINA_QT_TEST_CLEANUP_SSHFS", "1");
     if (argc != 2)
         return 2;
 
@@ -40,6 +46,7 @@ int main(int argc, char **argv)
     SftpSessionPage page(profile);
     QEventLoop loop;
     QString finalStatus;
+    bool listingSucceeded = false;
     QTimer timeout;
     timeout.setSingleShot(true);
     timeout.start(15000);
@@ -47,8 +54,9 @@ int main(int argc, char **argv)
     QObject::connect(&page, &SftpSessionPage::statusChanged, &loop,
                      [&](const QString &status) {
         finalStatus = status;
-        if (status.startsWith(QStringLiteral("读取失败")) ||
-            status.contains(QStringLiteral("个项目")))
+        if (status.contains(QStringLiteral("个项目")))
+            listingSucceeded = true;
+        if (status.startsWith(QStringLiteral("读取失败")) || listingSucceeded)
             loop.quit();
     });
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
@@ -56,7 +64,7 @@ int main(int argc, char **argv)
 
     auto *view = page.findChild<QTableView *>();
     const int rows = view && view->model() ? view->model()->rowCount() : -1;
-    if (!view || view->dragEnabled()) return 7;
+    if (!view) return 7;
     std::printf("sftp-page-rows=%d\n", rows);
     std::printf("sftp-page-status=%s\n", finalStatus.toUtf8().constData());
     auto *address = page.findChild<QLineEdit *>();
@@ -66,10 +74,29 @@ int main(int argc, char **argv)
         return 4;
     if (finalStatus.startsWith(QStringLiteral("读取失败")))
         return 5;
-    if (!finalStatus.contains(QStringLiteral("个项目")) || rows < 0)
+    if (!listingSucceeded || rows < 0)
         return 6;
     if (!address || address->text() != QStringLiteral("~/"))
         return 7;
+
+    QEventLoop dragLoop;
+    QTimer dragTimeout;
+    dragTimeout.setSingleShot(true);
+    dragTimeout.start(10000);
+    QTimer dragPoll;
+    dragPoll.setInterval(100);
+    QObject::connect(&dragPoll, &QTimer::timeout, &dragLoop, [&] {
+        if (view->dragEnabled()) dragLoop.quit();
+    });
+    QObject::connect(&dragTimeout, &QTimer::timeout, &dragLoop, &QEventLoop::quit);
+    dragPoll.start();
+    if (!view->dragEnabled()) dragLoop.exec();
+    dragPoll.stop();
+    if (!view->dragEnabled()) {
+        std::printf("sftp-drag-failure-status=%s\n", finalStatus.toUtf8().constData());
+        return 17;
+    }
+    std::printf("sftp-drag-enabled=1\n");
 
     auto waitForListing = [&](const QString &expectedAddress) {
         QEventLoop navLoop;
@@ -118,6 +145,23 @@ int main(int argc, char **argv)
     const QModelIndex fileIndex = view->model()->index(fileRow, 0);
     view->setCurrentIndex(fileIndex);
     view->selectionModel()->select(fileIndex, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    std::unique_ptr<QMimeData> dragMime(view->model()->mimeData({fileIndex}));
+    if (!dragMime || dragMime->urls().size() != 1) return 18;
+    const QUrl dragUrl = dragMime->urls().constFirst();
+    std::printf("sftp-drag-url=%s\n", dragUrl.toString().toUtf8().constData());
+    if (!dragUrl.isLocalFile() || !dragUrl.toLocalFile().contains(QStringLiteral("/remmina-qt/sshfs/"))) return 19;
+    QFile draggedFile(dragUrl.toLocalFile());
+    bool readable = draggedFile.open(QIODevice::ReadOnly) && !draggedFile.read(16).isEmpty();
+    if (!readable) {
+        QProcess check;
+        const QString systemdRun = QStandardPaths::findExecutable(QStringLiteral("systemd-run"));
+        const QString testExe = QStandardPaths::findExecutable(QStringLiteral("test"));
+        if (systemdRun.isEmpty() || testExe.isEmpty()) return 20;
+        check.start(systemdRun, {QStringLiteral("--user"), QStringLiteral("--wait"),
+                                 QStringLiteral("--quiet"), QStringLiteral("--collect"),
+                                 testExe, QStringLiteral("-r"), dragUrl.toLocalFile()});
+        if (!check.waitForFinished(3000) || check.exitCode() != 0) return 20;
+    }
     finalStatus.clear();
     QEventLoop openLoop;
     QObject::connect(&page, &SftpSessionPage::statusChanged, &openLoop, [&](const QString &status) {

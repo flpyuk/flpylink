@@ -16,6 +16,7 @@ class QMenu;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
+class QTimer;
 class KJob;
 
 class SftpSessionPage final : public QWidget {
@@ -23,6 +24,7 @@ class SftpSessionPage final : public QWidget {
 
 public:
     explicit SftpSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr);
+    ~SftpSessionPage() override;
     QString displayName() const;
     const RemminaProfile &profile() const { return m_profile; }
     void refresh();
@@ -62,6 +64,11 @@ private:
     void resumeSelectedTransfer();
     void cancelSelectedTransfer();
     void clearFinishedTransfers();
+    void startSshfsMount();
+    void stopSshfsMount();
+    bool isSshfsMounted() const;
+    QUrl sshfsLocalUrl(const QUrl &remoteUrl) const;
+    void updateDragAvailability();
     QUrl authenticatedUrl(const QUrl &url) const;
     QByteArray savedPassword() const;
     static QUrl profileUrl(const RemminaProfile &profile);
@@ -87,6 +94,12 @@ private:
     QPushButton *m_cancelTransfer = nullptr;
     QPushButton *m_clearTransfers = nullptr;
     QHash<QTreeWidgetItem *, KJob *> m_transferJobs;
+    QTimer *m_sshfsPollTimer = nullptr;
+    QString m_sshfsMountDir;
+    QString m_sshfsUnitName;
+    bool m_sshfsReady = false;
+    bool m_sshfsStarting = false;
+    int m_sshfsPollCount = 0;
     mutable QByteArray m_cachedPassword;
     mutable bool m_passwordLoaded = false;
 };

@@ -23,7 +23,7 @@ can keep working while UI pieces are migrated incrementally.
 - Duplicate profiles and recoverable removal into `remmina/.trash`.
 - KIO-powered SFTP session pages for SSH/SFTP profiles, integrated into the shared tabbed session window.
 - Dolphin → SFTP drag-and-drop upload, including dropping onto subfolders.
-- SFTP → Dolphin URI drag-out for KDE-native downloads/copies.
+- SFTP → external file-manager drag-out through a read-only SSHFS-backed local `file://` path; no remote `sftp://` credential handoff.
 - SSH sessions are native Qt/QTermWidget tabs; RDP/VNC/SPICE still use the Remmina backend.
 ## Development
 
@@ -121,3 +121,14 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - SFTP remote rows are no longer drag sources; local-to-remote drop upload remains supported without leaking an `sftp://` URL to external KIO/Dolphin.
 - SFTP transfers are tracked in an in-window queue with progress plus pause, resume, cancel and clear-completed controls.
 - Download/open paths keep authentication and remote transfer inside Remmina Qt; only the completed local cached file is handed to the system opener.
+
+## 0.13 external SFTP drag-out milestone
+
+- Restores remote → Dolphin/file-manager drag-out without exposing an `sftp://` URL to the drop target.
+- Each direct SSH/SFTP profile gets a read-only SSHFS mount under the user runtime directory, owned by a transient `systemd --user` service.
+- Remote drag MIME contains only a local `file://.../remmina-qt/sshfs/...` path, so Dolphin and other applications do not perform a second SFTP authentication.
+- SSHFS authentication reuses the existing Remmina libsecret credential via `remmina-qt-askpass`; the password is never placed in argv or a systemd unit environment variable.
+- Saved credentials are now returned by askpass before `QApplication` initialization, allowing headless/transient SSH and SSHFS authentication while preserving Qt dialogs for genuinely interactive prompts.
+- SSHFS mounts are read-only: explicit uploads, renames and deletes continue through Remmina Qt's authenticated KIO transfer path.
+- The mount is profile-level and intentionally survives closing an SFTP tab so an external copy is not interrupted; the user service lifetime naturally ends at logout.
+- If `sshfs` or user-systemd is unavailable, browsing/open/download/upload continue to work and remote drag-out remains disabled.

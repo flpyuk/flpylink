@@ -117,10 +117,22 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("Remmina Qt Askpass"));
     const QString prompt = argc > 1 ? QString::fromLocal8Bit(argv[1])
                                     : QStringLiteral("SSH authentication");
+
+    // Fast path for saved credentials: do not initialize a GUI platform at all.
+    // This lets OpenSSH/SSHFS use the helper from detached or headless child processes.
+    const QByteArray promptKey = secretKeyForPrompt(prompt);
+    if (!promptKey.isEmpty()) {
+        const QByteArray saved = lookupSecret(profilePath, promptKey);
+        if (!saved.isEmpty()) {
+            answer(saved);
+            return 0;
+        }
+    }
+
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("Remmina Qt Askpass"));
 
     if (isHostConfirmation(prompt)) {
         const auto result = QMessageBox::question(nullptr, QObject::tr("确认 SSH 主机"), prompt,
@@ -130,14 +142,6 @@ int main(int argc, char **argv)
         return result == QMessageBox::Yes ? 0 : 1;
     }
 
-    const QByteArray key = secretKeyForPrompt(prompt);
-    if (!key.isEmpty()) {
-        const QByteArray saved = lookupSecret(profilePath, key);
-        if (!saved.isEmpty()) {
-            answer(saved);
-            return 0;
-        }
-    }
     bool ok = false;
     const QString typed = QInputDialog::getText(
         nullptr, QObject::tr("SSH 认证"), prompt,

@@ -17,6 +17,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QFile>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -29,6 +30,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QMimeData>
+#include <QDrag>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressBar>
@@ -41,6 +43,7 @@
 #include <QTableView>
 #include <QToolBar>
 #include <QTreeWidget>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -50,19 +53,81 @@ namespace {
 constexpr int UrlRole = Qt::UserRole + 1;
 constexpr int DirectoryRole = Qt::UserRole + 2;
 
+bool mountInfoContains(const QString &mountInfoPath, const QString &mountDir)
+{
+    QFile mounts(mountInfoPath);
+    if (!mounts.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    const QByteArray needle = QByteArray(" ") + QFile::encodeName(mountDir) + QByteArray(" ");
+    while (!mounts.atEnd()) {
+        const QByteArray line = mounts.readLine();
+        if (line.contains(needle) && line.contains(" - fuse.sshfs "))
+            return true;
+    }
+    return false;
+}
+
+bool mountVisibleToUserManager(const QString &mountDir)
+{
+    const QString systemdRun = QStandardPaths::findExecutable(QStringLiteral("systemd-run"));
+    const QString mountpoint = QStandardPaths::findExecutable(QStringLiteral("mountpoint"));
+    if (systemdRun.isEmpty() || mountpoint.isEmpty())
+        return false;
+
+    QProcess check;
+    check.setProgram(systemdRun);
+    check.setArguments({QStringLiteral("--user"), QStringLiteral("--wait"),
+                        QStringLiteral("--quiet"), QStringLiteral("--collect"),
+                        mountpoint, QStringLiteral("-q"), mountDir});
+    check.setStandardOutputFile(QProcess::nullDevice());
+    check.setStandardErrorFile(QProcess::nullDevice());
+    check.start();
+    if (!check.waitForFinished(2500)) {
+        check.kill();
+        check.waitForFinished(500);
+        return false;
+    }
+    return check.exitStatus() == QProcess::NormalExit && check.exitCode() == 0;
+}
+
 class RemoteModel final : public QStandardItemModel {
 public:
     using QStandardItemModel::QStandardItemModel;
+    std::function<QList<QUrl>(const QModelIndexList &)> dragUrlsProvider;
+
+    QStringList mimeTypes() const override
+    {
+        return {QStringLiteral("text/uri-list")};
+    }
+
+    QMimeData *mimeData(const QModelIndexList &indexes) const override
+    {
+        auto *mime = new QMimeData;
+        if (dragUrlsProvider)
+            mime->setUrls(dragUrlsProvider(indexes));
+        return mime;
+    }
 };
 
 class DropTableView final : public QTableView {
 public:
     using QTableView::QTableView;
     std::function<void(const QList<QUrl> &, const QUrl &)> onUrlsDropped;
+    bool draggingFromSelf = false;
 
 protected:
+    void startDrag(Qt::DropActions supportedActions) override
+    {
+        draggingFromSelf = true;
+        QTableView::startDrag(supportedActions);
+        draggingFromSelf = false;
+    }
     void dragEnterEvent(QDragEnterEvent *event) override
     {
+        if (draggingFromSelf) {
+            event->ignore();
+            return;
+        }
         if (event->mimeData()->hasUrls()) {
             event->acceptProposedAction();
             return;
@@ -81,6 +146,10 @@ protected:
 
     void dropEvent(QDropEvent *event) override
     {
+        if (draggingFromSelf) {
+            event->ignore();
+            return;
+        }
         if (event->mimeData()->hasUrls() && onUrlsDropped) {
             QUrl destination;
             const QModelIndex hit = indexAt(event->position().toPoint());
@@ -103,6 +172,15 @@ SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
 {
     setupUi();
     loadUrl(profileUrl(profile), false);
+}
+
+SftpSessionPage::~SftpSessionPage()
+{
+    // Keep profile-level SSHFS mounts alive after a tab closes so an external
+    // file-manager copy is not interrupted. systemd --user tears them down at
+    // logout. Tests request explicit cleanup through this environment switch.
+    if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_CLEANUP_SSHFS"))
+        stopSshfsMount();
 }
 
 QString SftpSessionPage::displayName() const
@@ -138,6 +216,19 @@ void SftpSessionPage::setupUi()
     auto *model = new RemoteModel(this);
     m_model = model;
     m_model->setHorizontalHeaderLabels({tr("名称"), tr("大小"), tr("修改时间")});
+    model->dragUrlsProvider = [this](const QModelIndexList &indexes) {
+        if (!m_sshfsReady) return QList<QUrl>{};
+        QSet<int> rows;
+        for (const QModelIndex &index : indexes)
+            if (index.isValid()) rows.insert(index.row());
+        QList<QUrl> urls;
+        for (int row : std::as_const(rows)) {
+            QUrl remote = m_model->index(row, 0).data(UrlRole).toUrl();
+            const QUrl local = sshfsLocalUrl(remote);
+            if (local.isValid()) urls.append(local);
+        }
+        return urls;
+    };
 
     auto *view = new DropTableView(this);
     m_view = view;
@@ -160,7 +251,7 @@ void SftpSessionPage::setupUi()
     m_view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     root->addWidget(m_view, 1);
 
-    m_status = new QLabel(tr("可拖入本地文件上传；远端文件请使用打开或下载，避免外部再次认证"), this);
+    m_status = new QLabel(tr("可拖入本地文件上传；正在准备安全的远端拖出挂载…"), this);
     m_status->setContentsMargins(8, 4, 8, 4);
     m_status->installEventFilter(this);
     root->addWidget(m_status);
@@ -384,6 +475,7 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
         m_view->sortByColumn(0, Qt::AscendingOrder);
         setStatus(tr("%1 个项目 — 双击文件会由 Remmina 下载后打开")
                       .arg(m_model->rowCount()));
+        startSshfsMount();
     });
 }
 
@@ -745,6 +837,225 @@ void SftpSessionPage::clearFinishedTransfers()
         delete m_transfers->takeTopLevelItem(i);
     }
     updateTransferControls();
+}
+
+void SftpSessionPage::startSshfsMount()
+{
+    if (m_sshfsReady || m_sshfsStarting || m_profile.sshTunnelEnabled)
+        return;
+
+    const QString sshfs = QStandardPaths::findExecutable(QStringLiteral("sshfs"));
+    const QString systemdRun = QStandardPaths::findExecutable(QStringLiteral("systemd-run"));
+    const QString systemctl = QStandardPaths::findExecutable(QStringLiteral("systemctl"));
+    if (sshfs.isEmpty() || systemdRun.isEmpty() || systemctl.isEmpty()) {
+        setStatus(tr("缺少 sshfs 或 systemd-run；浏览、打开和显式下载仍可正常使用"));
+        return;
+    }
+
+    QUrl origin = profileUrl(m_profile);
+    if (!origin.isValid() || origin.host().isEmpty())
+        return;
+
+    if ((m_profile.sshAuth == 0 || m_profile.sshAuth == 5) && savedPassword().isEmpty()) {
+        setStatus(tr("未找到已保存的 SSH 密码；浏览仍可用，但远端拖出暂不可用"));
+        return;
+    }
+
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtime.isEmpty())
+        return;
+    const QByteArray mountKey = QCryptographicHash::hash(
+        (m_profile.filePath + QLatin1Char('\n') + m_profile.server + QLatin1Char('\n') + m_profile.username).toUtf8(),
+        QCryptographicHash::Sha256).toHex().left(16);
+    const QString key = QString::fromLatin1(mountKey);
+    m_sshfsMountDir = QDir(runtime).filePath(QStringLiteral("remmina-qt/sshfs/") + key);
+    m_sshfsUnitName = QStringLiteral("remmina-qt-sshfs-") + key + QStringLiteral(".service");
+
+    if (isSshfsMounted()) {
+        m_sshfsReady = true;
+        updateDragAvailability();
+        setStatus(tr("%1 个项目 — 可直接拖到 Dolphin；外部只看到本地 SSHFS 路径")
+                      .arg(m_model ? m_model->rowCount() : 0));
+        return;
+    }
+
+    // A stale/failed transient unit from an earlier attempt must not block a
+    // fresh mount. This never affects unrelated services because the unit name
+    // is derived from this exact Remmina profile.
+    {
+        QProcess stopper;
+        stopper.start(systemctl, {QStringLiteral("--user"), QStringLiteral("stop"), m_sshfsUnitName});
+        stopper.waitForFinished(2500);
+    }
+    if (!QDir().mkpath(m_sshfsMountDir)) {
+        setStatus(tr("无法创建 SSHFS 拖出挂载目录"));
+        return;
+    }
+
+    QString host = origin.host();
+    if (host.contains(':'))
+        host = QLatin1Char('[') + host + QLatin1Char(']');
+    QString remoteSpec;
+    if (!origin.userName().isEmpty())
+        remoteSpec = origin.userName() + QLatin1Char('@');
+    remoteSpec += host + QStringLiteral(":/");
+
+    QStringList sshfsArgs{
+        remoteSpec, m_sshfsMountDir, QStringLiteral("-f"),
+        QStringLiteral("-o"), QStringLiteral("ro"),
+        QStringLiteral("-o"), QStringLiteral("reconnect"),
+        QStringLiteral("-o"), QStringLiteral("auto_unmount"),
+        QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
+        QStringLiteral("-o"), QStringLiteral("ServerAliveCountMax=3"),
+        QStringLiteral("-o"), m_profile.sshStrictHostKeyCheck
+            ? QStringLiteral("StrictHostKeyChecking=yes")
+            : QStringLiteral("StrictHostKeyChecking=accept-new")
+    };
+    const int port = origin.port(-1);
+    if (port > 0)
+        sshfsArgs << QStringLiteral("-p") << QString::number(port);
+    if (m_profile.sshCompression)
+        sshfsArgs << QStringLiteral("-o") << QStringLiteral("Compression=yes");
+    if (!m_profile.sshProxyCommand.trimmed().isEmpty())
+        sshfsArgs << QStringLiteral("-o")
+                  << (QStringLiteral("ProxyCommand=") + m_profile.sshProxyCommand.trimmed());
+    if (m_profile.sshAuth == 1 && !m_profile.sshPrivateKey.trimmed().isEmpty())
+        sshfsArgs << QStringLiteral("-o")
+                  << (QStringLiteral("IdentityFile=") + m_profile.sshPrivateKey.trimmed());
+    if (!m_profile.sshCertFile.trimmed().isEmpty())
+        sshfsArgs << QStringLiteral("-o")
+                  << (QStringLiteral("CertificateFile=") + m_profile.sshCertFile.trimmed());
+    if (m_profile.sshAuth == 0)
+        sshfsArgs << QStringLiteral("-o") << QStringLiteral("PreferredAuthentications=password");
+    else if (m_profile.sshAuth == 5)
+        sshfsArgs << QStringLiteral("-o") << QStringLiteral("PreferredAuthentications=keyboard-interactive");
+
+    const QString askpass = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/remmina-qt-askpass");
+    QStringList args{
+        QStringLiteral("--user"),
+        QStringLiteral("--unit=") + m_sshfsUnitName,
+        QStringLiteral("--collect"),
+        QStringLiteral("--setenv=REMMINA_PROFILE_PATH=") + m_profile.filePath,
+        QStringLiteral("--setenv=REMMINA_SECRET_KEY=password"),
+        QStringLiteral("--setenv=SSH_ASKPASS=") + askpass,
+        QStringLiteral("--setenv=SSH_ASKPASS_REQUIRE=force"),
+        QStringLiteral("--setenv=XDG_RUNTIME_DIR=") + runtime,
+        QStringLiteral("--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=") + runtime + QStringLiteral("/bus")
+    };
+    const auto addSessionEnv = [&args](const char *name) {
+        const QString value = qEnvironmentVariable(name);
+        if (!value.isEmpty())
+            args << (QStringLiteral("--setenv=") + QString::fromLatin1(name) + QLatin1Char('=') + value);
+    };
+    addSessionEnv("DISPLAY");
+    addSessionEnv("WAYLAND_DISPLAY");
+    addSessionEnv("QT_QPA_PLATFORM");
+    addSessionEnv("XAUTHORITY");
+    args << sshfs;
+    args << sshfsArgs;
+
+    auto *launcher = new QProcess(this);
+    launcher->setProgram(systemdRun);
+    launcher->setArguments(args);
+    launcher->setProcessChannelMode(QProcess::SeparateChannels);
+    connect(launcher, &QProcess::finished, launcher, &QObject::deleteLater);
+    connect(launcher, &QProcess::errorOccurred, launcher, &QObject::deleteLater);
+    m_sshfsStarting = true;
+    launcher->start();
+    if (!launcher->waitForStarted(2500)) {
+        m_sshfsStarting = false;
+        setStatus(tr("无法启动 SSHFS transient service；浏览和下载仍可使用"));
+        launcher->deleteLater();
+        return;
+    }
+
+    setStatus(tr("正在准备远端拖出挂载…"));
+    if (!m_sshfsPollTimer) {
+        m_sshfsPollTimer = new QTimer(this);
+        m_sshfsPollTimer->setInterval(250);
+        connect(m_sshfsPollTimer, &QTimer::timeout, this, [this] {
+            ++m_sshfsPollCount;
+            if (isSshfsMounted()) {
+                m_sshfsReady = true;
+                m_sshfsStarting = false;
+                m_sshfsPollTimer->stop();
+                updateDragAvailability();
+                setStatus(tr("%1 个项目 — 可直接拖到 Dolphin；外部只看到本地 SSHFS 路径")
+                              .arg(m_model ? m_model->rowCount() : 0));
+                return;
+            }
+            if (m_sshfsPollCount >= 48) {
+                m_sshfsStarting = false;
+                m_sshfsPollTimer->stop();
+                updateDragAvailability();
+                setStatus(tr("SSHFS 拖出挂载超时；浏览、打开和显式下载仍可正常使用"));
+            }
+        });
+    }
+    m_sshfsPollCount = 0;
+    m_sshfsPollTimer->start();
+}
+
+bool SftpSessionPage::isSshfsMounted() const
+{
+    if (m_sshfsMountDir.isEmpty())
+        return false;
+    if (mountInfoContains(QStringLiteral("/proc/self/mountinfo"), m_sshfsMountDir))
+        return true;
+
+    // Ask systemd --user to check from the same shared mount namespace that
+    // owns the SSHFS transient service and is visible to desktop apps such as
+    // Dolphin. This also works when Remmina itself was launched in an isolated
+    // mount namespace.
+    return mountVisibleToUserManager(m_sshfsMountDir);
+}
+
+QUrl SftpSessionPage::sshfsLocalUrl(const QUrl &remoteUrl) const
+{
+    if (!m_sshfsReady || m_sshfsMountDir.isEmpty())
+        return {};
+    QString path = QDir::cleanPath(remoteUrl.path());
+    if (!path.startsWith('/'))
+        return {};
+    while (path.startsWith('/'))
+        path.remove(0, 1);
+    const QString localPath = path.isEmpty()
+        ? m_sshfsMountDir
+        : QDir(m_sshfsMountDir).filePath(path);
+    return QUrl::fromLocalFile(localPath);
+}
+
+void SftpSessionPage::updateDragAvailability()
+{
+    if (!m_view)
+        return;
+    m_view->setDragEnabled(m_sshfsReady);
+    m_view->setDragDropMode(m_sshfsReady ? QAbstractItemView::DragDrop
+                                         : QAbstractItemView::DropOnly);
+}
+
+void SftpSessionPage::stopSshfsMount()
+{
+    if (m_sshfsPollTimer)
+        m_sshfsPollTimer->stop();
+    m_sshfsStarting = false;
+    m_sshfsReady = false;
+    updateDragAvailability();
+
+    const QString systemctl = QStandardPaths::findExecutable(QStringLiteral("systemctl"));
+    if (!m_sshfsUnitName.isEmpty() && !systemctl.isEmpty()) {
+        QProcess stopper;
+        stopper.start(systemctl, {QStringLiteral("--user"), QStringLiteral("stop"), m_sshfsUnitName});
+        stopper.waitForFinished(5000);
+    }
+    if (isSshfsMounted()) {
+        const QString fusermount = QStandardPaths::findExecutable(QStringLiteral("fusermount3"));
+        if (!fusermount.isEmpty())
+            QProcess::execute(fusermount, {QStringLiteral("-u"), m_sshfsMountDir});
+    }
+    if (!m_sshfsMountDir.isEmpty() && !isSshfsMounted())
+        QDir().rmdir(m_sshfsMountDir);
 }
 
 void SftpSessionPage::updateActions()
