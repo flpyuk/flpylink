@@ -36,7 +36,6 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
     m_terminal->setBlinkingCursor(true);
     m_terminal->setMargin(4);
     m_terminal->setAutoClose(false);
-    m_terminal->setConfirmMultilinePaste(false);
     m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
     QTimer::singleShot(0, m_terminal, [this] {
         m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
