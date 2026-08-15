@@ -31,8 +31,8 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
     m_terminal->setBlinkingCursor(true);
     m_terminal->setMargin(4);
     m_terminal->setAutoClose(false);
-    if (m_terminal->getAvailableColorSchemes().contains(QStringLiteral("BreezeModified")))
-        m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
+    if (m_terminal->getAvailableColorSchemes().contains(QStringLiteral("WhiteOnBlack")))
+        m_terminal->setColorScheme(QStringLiteral("WhiteOnBlack"));
 
     connect(m_terminal, &QTermWidget::finished, this, &SshSessionPage::onFinished);
     connect(m_terminal, &QTermWidget::titleChanged, this, [this] {
