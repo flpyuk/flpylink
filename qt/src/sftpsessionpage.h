@@ -32,6 +32,9 @@ public:
     void uploadFiles();
     void uploadFolder();
     void downloadSelected();
+    void copySelected();
+    void cutSelected();
+    void pasteClipboard();
     void openSelectedItem();
     void createFolder();
     void renameSelected();
@@ -55,6 +58,8 @@ private:
     QUrl childUrl(const QString &name) const;
     void setStatus(const QString &status);
     void uploadUrls(const QList<QUrl> &urls, const QUrl &destination = {});
+    void setRemoteClipboard(bool cut);
+    void updateClipboardVisuals();
     void updateActions();
     QTreeWidgetItem *trackTransfer(KJob *job, const QString &operation, const QString &name);
     KJob *selectedTransferJob() const;
@@ -86,12 +91,17 @@ private:
     QAction *m_homeAction = nullptr;
     QAction *m_uploadAction = nullptr;
     QAction *m_refreshAction = nullptr;
+    QAction *m_copyAction = nullptr;
+    QAction *m_cutAction = nullptr;
+    QAction *m_pasteAction = nullptr;
     QTreeWidget *m_transfers = nullptr;
     QPushButton *m_pauseTransfer = nullptr;
     QPushButton *m_resumeTransfer = nullptr;
     QPushButton *m_cancelTransfer = nullptr;
     QPushButton *m_clearTransfers = nullptr;
     QHash<QTreeWidgetItem *, KJob *> m_transferJobs;
+    QList<QUrl> m_remoteClipboard;
+    bool m_remoteClipboardCut = false;
     QTimer *m_sshfsPollTimer = nullptr;
     QString m_sshfsMountDir;
     QString m_sshfsUnitName;

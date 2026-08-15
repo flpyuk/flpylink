@@ -34,6 +34,7 @@ private slots:
     void reconnectCurrent();
     void openCurrentSftp();
     void copyCurrent();
+    void cutCurrent();
     void pasteCurrent();
     void findCurrent();
     void zoomInCurrent();

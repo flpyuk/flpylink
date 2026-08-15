@@ -237,6 +237,9 @@ void SessionWindow::setupMenus()
     auto *copy = editMenu->addAction(QIcon::fromTheme("edit-copy"), tr("复制"));
     copy->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
     connect(copy, &QAction::triggered, this, &SessionWindow::copyCurrent);
+    auto *cut = editMenu->addAction(QIcon::fromTheme("edit-cut"), tr("剪切"));
+    cut->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+X")));
+    connect(cut, &QAction::triggered, this, &SessionWindow::cutCurrent);
     auto *paste = editMenu->addAction(QIcon::fromTheme("edit-paste"), tr("粘贴"));
     paste->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
     connect(paste, &QAction::triggered, this, &SessionWindow::pasteCurrent);
@@ -301,10 +304,22 @@ void SessionWindow::openCurrentSftp()
 void SessionWindow::copyCurrent()
 {
     if (auto *page = currentSshPage()) page->copy();
+#ifdef REMMINA_HAVE_KIO
+    else if (auto *page = currentSftpPage()) page->copySelected();
+#endif
+}
+void SessionWindow::cutCurrent()
+{
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) page->cutSelected();
+#endif
 }
 void SessionWindow::pasteCurrent()
 {
     if (auto *page = currentSshPage()) page->paste();
+#ifdef REMMINA_HAVE_KIO
+    else if (auto *page = currentSftpPage()) page->pasteClipboard();
+#endif
 }
 void SessionWindow::findCurrent()
 {

@@ -10,12 +10,14 @@
 #include <KJob>
 
 #include <QAbstractItemView>
+#include <QAction>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QFile>
@@ -24,6 +26,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QItemSelectionModel>
+#include <QKeySequence>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
@@ -33,6 +36,8 @@
 #include <QDrag>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QPainter>
+#include <QPaintEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -160,6 +165,7 @@ protected:
         QTableView::startDrag(supportedActions);
         draggingFromSelf = false;
     }
+
     void dragEnterEvent(QDragEnterEvent *event) override
     {
         if (draggingFromSelf) {
@@ -167,6 +173,7 @@ protected:
             return;
         }
         if (event->mimeData()->hasUrls()) {
+            updateDropTarget(event->position().toPoint());
             event->acceptProposedAction();
             return;
         }
@@ -176,32 +183,105 @@ protected:
     void dragMoveEvent(QDragMoveEvent *event) override
     {
         if (event->mimeData()->hasUrls()) {
+            updateDropTarget(event->position().toPoint());
             event->acceptProposedAction();
             return;
         }
+        clearDropTarget();
         QTableView::dragMoveEvent(event);
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent *event) override
+    {
+        clearDropTarget();
+        QTableView::dragLeaveEvent(event);
     }
 
     void dropEvent(QDropEvent *event) override
     {
         if (draggingFromSelf) {
+            clearDropTarget();
             event->ignore();
             return;
         }
         if (event->mimeData()->hasUrls() && onUrlsDropped) {
-            QUrl destination;
-            const QModelIndex hit = indexAt(event->position().toPoint());
-            if (hit.isValid()) {
-                const QModelIndex nameIndex = model()->index(hit.row(), 0);
-                if (nameIndex.data(DirectoryRole).toBool())
-                    destination = nameIndex.data(UrlRole).toUrl();
-            }
+            const QUrl destination = destinationAt(event->position().toPoint());
+            clearDropTarget();
             onUrlsDropped(event->mimeData()->urls(), destination);
             event->acceptProposedAction();
             return;
         }
+        clearDropTarget();
         QTableView::dropEvent(event);
     }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        QTableView::paintEvent(event);
+        if (!m_externalDragActive)
+            return;
+
+        QPainter painter(viewport());
+        QColor accent = palette().highlight().color();
+        if (m_dropTargetRow >= 0) {
+            QRect rowRect = visualRect(model()->index(m_dropTargetRow, 0));
+            if (!rowRect.isValid())
+                return;
+            rowRect.setLeft(1);
+            rowRect.setRight(viewport()->width() - 2);
+            QColor fill = accent;
+            fill.setAlpha(55);
+            painter.fillRect(rowRect, fill);
+            accent.setAlpha(210);
+            painter.setPen(QPen(accent, 2));
+            painter.drawRect(rowRect.adjusted(1, 1, -1, -1));
+        } else {
+            accent.setAlpha(170);
+            painter.setPen(QPen(accent, 2));
+            painter.drawRect(viewport()->rect().adjusted(1, 1, -2, -2));
+        }
+    }
+
+private:
+    QUrl destinationAt(const QPoint &pos) const
+    {
+        const QModelIndex hit = indexAt(pos);
+        if (!hit.isValid())
+            return {};
+        const QModelIndex nameIndex = model()->index(hit.row(), 0);
+        if (!nameIndex.data(DirectoryRole).toBool())
+            return {};
+        return nameIndex.data(UrlRole).toUrl();
+    }
+
+    void updateDropTarget(const QPoint &pos)
+    {
+        const QUrl destination = destinationAt(pos);
+        int row = -1;
+        if (destination.isValid()) {
+            const QModelIndex hit = indexAt(pos);
+            row = hit.isValid() ? hit.row() : -1;
+        }
+        const bool changed = !m_externalDragActive || row != m_dropTargetRow;
+        m_externalDragActive = true;
+        m_dropTargetRow = row;
+        setProperty("remminaDropTargetRow", row);
+        if (changed)
+            viewport()->update();
+    }
+
+    void clearDropTarget()
+    {
+        if (!m_externalDragActive && m_dropTargetRow < 0)
+            return;
+        m_externalDragActive = false;
+        m_dropTargetRow = -1;
+        setProperty("remminaDropTargetRow", -1);
+        viewport()->update();
+    }
+
+    bool m_externalDragActive = false;
+    int m_dropTargetRow = -1;
 };
 } // namespace
 
@@ -288,6 +368,20 @@ void SftpSessionPage::setupUi()
     m_view->setDragDropMode(QAbstractItemView::DropOnly);
     m_view->setDefaultDropAction(Qt::CopyAction);
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+
+    m_copyAction = new QAction(QIcon::fromTheme("edit-copy"), tr("复制"), this);
+    m_copyAction->setShortcut(QKeySequence::Copy);
+    m_copyAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_cutAction = new QAction(QIcon::fromTheme("edit-cut"), tr("剪切"), this);
+    m_cutAction->setShortcut(QKeySequence::Cut);
+    m_cutAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_pasteAction = new QAction(QIcon::fromTheme("edit-paste"), tr("粘贴"), this);
+    m_pasteAction->setShortcut(QKeySequence::Paste);
+    m_pasteAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_view->addAction(m_copyAction);
+    m_view->addAction(m_cutAction);
+    m_view->addAction(m_pasteAction);
+
     m_view->verticalHeader()->hide();
     m_view->verticalHeader()->setDefaultSectionSize(38);
     m_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -361,6 +455,11 @@ void SftpSessionPage::setupUi()
     connect(m_homeAction, &QAction::triggered, this, &SftpSessionPage::goHome);
     connect(m_refreshAction, &QAction::triggered, this, &SftpSessionPage::refresh);
     connect(m_uploadAction, &QAction::triggered, this, &SftpSessionPage::uploadFiles);
+    connect(m_copyAction, &QAction::triggered, this, &SftpSessionPage::copySelected);
+    connect(m_cutAction, &QAction::triggered, this, &SftpSessionPage::cutSelected);
+    connect(m_pasteAction, &QAction::triggered, this, &SftpSessionPage::pasteClipboard);
+    connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged,
+            this, [this] { updateActions(); });
     connect(m_view, &QTableView::doubleClicked, this, &SftpSessionPage::openSelected);
     connect(m_view, &QWidget::customContextMenuRequested, this, &SftpSessionPage::showContextMenu);
     m_view->installEventFilter(this);
@@ -537,6 +636,7 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
             return;
         }
         m_view->sortByColumn(0, Qt::AscendingOrder);
+        updateClipboardVisuals();
         setStatus(tr("%1 个项目 — 双击文件会由 Remmina 下载后打开")
                       .arg(m_model->rowCount()));
         startSshfsMount();
@@ -694,6 +794,73 @@ void SftpSessionPage::downloadSelected()
     });
 }
 
+void SftpSessionPage::copySelected()
+{
+    setRemoteClipboard(false);
+}
+
+void SftpSessionPage::cutSelected()
+{
+    setRemoteClipboard(true);
+}
+
+void SftpSessionPage::setRemoteClipboard(bool cut)
+{
+    const QList<QUrl> urls = selectedRemoteUrls();
+    if (urls.isEmpty())
+        return;
+    m_remoteClipboard = urls;
+    m_remoteClipboardCut = cut;
+    updateClipboardVisuals();
+    updateActions();
+    setStatus(cut
+        ? tr("已剪切 %1 个远端项目；进入目标目录后粘贴即可移动，无需重新上传。")
+              .arg(urls.size())
+        : tr("已复制 %1 个远端项目；进入目标目录后可粘贴。")
+              .arg(urls.size()));
+}
+
+void SftpSessionPage::pasteClipboard()
+{
+    if (m_remoteClipboard.isEmpty() || !m_currentUrl.isValid())
+        return;
+
+    const QList<QUrl> cleanSources = m_remoteClipboard;
+    QList<QUrl> sources;
+    sources.reserve(cleanSources.size());
+    for (const QUrl &url : cleanSources)
+        sources.append(authenticatedUrl(url));
+
+    const bool moveItems = m_remoteClipboardCut;
+    const QUrl destination = authenticatedUrl(m_currentUrl);
+    KIO::CopyJob *job = moveItems
+        ? KIO::move(sources, destination, KIO::HideProgressInfo)
+        : KIO::copy(sources, destination, KIO::HideProgressInfo);
+    trackTransfer(job, moveItems ? tr("移动") : tr("复制"),
+                  tr("%1 个项目").arg(sources.size()));
+    setStatus(moveItems
+        ? tr("正在移动 %1 个远端项目…").arg(sources.size())
+        : tr("正在复制 %1 个远端项目…").arg(sources.size()));
+
+    connect(job, &KJob::result, this,
+            [this, cleanSources, moveItems](KJob *finished) {
+        if (finished->error()) {
+            setStatus(moveItems
+                ? tr("移动失败：%1").arg(finished->errorText())
+                : tr("复制失败：%1").arg(finished->errorText()));
+            return;
+        }
+        if (moveItems && m_remoteClipboardCut && m_remoteClipboard == cleanSources) {
+            m_remoteClipboard.clear();
+            m_remoteClipboardCut = false;
+        }
+        updateClipboardVisuals();
+        updateActions();
+        setStatus(moveItems ? tr("移动完成") : tr("复制完成"));
+        refresh();
+    });
+}
+
 void SftpSessionPage::createFolder()
 {
     bool ok = false;
@@ -761,6 +928,11 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     QAction *download = menu.addAction(QIcon::fromTheme("document-save"), tr("下载到…"));
     download->setEnabled(hasSelection);
     connect(download, &QAction::triggered, this, &SftpSessionPage::downloadSelected);
+    menu.addSeparator();
+    updateActions();
+    menu.addAction(m_copyAction);
+    menu.addAction(m_cutAction);
+    menu.addAction(m_pasteAction);
     menu.addSeparator();
     connect(menu.addAction(QIcon::fromTheme("document-send"), tr("上传文件…")),
             &QAction::triggered, this, &SftpSessionPage::uploadFiles);
@@ -1166,6 +1338,27 @@ void SftpSessionPage::stopSshfsMount()
         QDir().rmdir(m_sshfsMountDir);
 }
 
+void SftpSessionPage::updateClipboardVisuals()
+{
+    if (!m_model)
+        return;
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        const QUrl url = m_model->index(row, 0).data(UrlRole).toUrl();
+        const bool cut = m_remoteClipboardCut && m_remoteClipboard.contains(url);
+        for (int column = 0; column < m_model->columnCount(); ++column) {
+            QStandardItem *item = m_model->item(row, column);
+            if (!item) continue;
+            QFont font = item->font();
+            font.setItalic(cut);
+            item->setFont(font);
+            if (cut)
+                item->setForeground(palette().placeholderText());
+            else
+                item->setData(QVariant(), Qt::ForegroundRole);
+        }
+    }
+}
+
 void SftpSessionPage::updateActions()
 {
     m_backAction->setEnabled(!m_history.isEmpty());
@@ -1174,4 +1367,8 @@ void SftpSessionPage::updateActions()
     m_upAction->setEnabled(!path.isEmpty() && path != QStringLiteral("/"));
     m_homeAction->setEnabled(m_currentUrl.isValid() && (!m_homeUrl.isValid() || m_currentUrl != m_homeUrl));
     m_refreshAction->setEnabled(m_currentUrl.isValid());
+    const bool hasSelection = !selectedRemoteUrls().isEmpty();
+    if (m_copyAction) m_copyAction->setEnabled(hasSelection);
+    if (m_cutAction) m_cutAction->setEnabled(hasSelection);
+    if (m_pasteAction) m_pasteAction->setEnabled(m_currentUrl.isValid() && !m_remoteClipboard.isEmpty());
 }

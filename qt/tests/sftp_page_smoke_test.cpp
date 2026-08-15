@@ -2,7 +2,11 @@
 #include "sftpsessionpage.h"
 
 #include <QApplication>
+#include <QAction>
 #include <QEventLoop>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
 #include <QFileInfo>
 #include <QFile>
 #include <QMimeData>
@@ -16,6 +20,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QItemSelectionModel>
+#include <QKeySequence>
 #include <QTimer>
 
 #include <cstdio>
@@ -103,6 +108,48 @@ int main(int argc, char **argv)
     if (!address || address->text() != QStringLiteral("~/"))
         return 7;
 
+    QAction *copyAction = nullptr;
+    QAction *cutAction = nullptr;
+    QAction *pasteAction = nullptr;
+    for (QAction *action : page.findChildren<QAction *>()) {
+        if (action->shortcut().matches(QKeySequence(QKeySequence::Copy)) == QKeySequence::ExactMatch)
+            copyAction = action;
+        else if (action->shortcut().matches(QKeySequence(QKeySequence::Cut)) == QKeySequence::ExactMatch)
+            cutAction = action;
+        else if (action->shortcut().matches(QKeySequence(QKeySequence::Paste)) == QKeySequence::ExactMatch)
+            pasteAction = action;
+    }
+    if (!copyAction || !cutAction || !pasteAction || pasteAction->isEnabled())
+        return 24;
+
+    int directoryRow = -1;
+    for (int row = 0; row < rows; ++row) {
+        if (view->model()->index(row, 0).data(Qt::UserRole + 2).toBool()) {
+            directoryRow = row;
+            break;
+        }
+    }
+    if (directoryRow >= 0) {
+        page.show();
+        page.resize(1000, 720);
+        QApplication::processEvents();
+        const QRect targetRect = view->visualRect(view->model()->index(directoryRow, 0));
+        if (!targetRect.isValid()) return 25;
+        QMimeData dragData;
+        dragData.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/remmina-qt-drag-test"))});
+        const QPoint targetPoint = targetRect.center();
+        QDragEnterEvent enter(targetPoint, Qt::CopyAction, &dragData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &enter);
+        QDragMoveEvent move(targetPoint, Qt::CopyAction, &dragData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &move);
+        const int highlightedRow = view->property("remminaDropTargetRow").toInt();
+        std::printf("sftp-drop-highlight-row=%d expected=%d\n", highlightedRow, directoryRow);
+        if (highlightedRow != directoryRow) return 26;
+        QDragLeaveEvent leave;
+        QApplication::sendEvent(view->viewport(), &leave);
+        if (view->property("remminaDropTargetRow").toInt() != -1) return 27;
+    }
+
     QEventLoop dragLoop;
     QTimer dragTimeout;
     dragTimeout.setSingleShot(true);
@@ -169,6 +216,15 @@ int main(int argc, char **argv)
     const QModelIndex fileIndex = view->model()->index(fileRow, 0);
     view->setCurrentIndex(fileIndex);
     view->selectionModel()->select(fileIndex, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    QApplication::processEvents();
+    if (!copyAction->isEnabled() || !cutAction->isEnabled()) return 28;
+    page.copySelected();
+    if (!pasteAction->isEnabled()) return 29;
+    page.cutSelected();
+    if (!pasteAction->isEnabled()) return 30;
+    const QFont cutFont = view->model()->data(fileIndex, Qt::FontRole).value<QFont>();
+    if (!cutFont.italic()) return 31;
+    std::printf("sftp-clipboard-actions=copy,cut,paste-ready cut-visual=1\n");
     std::unique_ptr<QMimeData> dragMime(view->model()->mimeData({fileIndex}));
     if (!dragMime || dragMime->urls().size() != 1) return 18;
     const QUrl dragUrl = dragMime->urls().constFirst();
