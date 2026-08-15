@@ -12,7 +12,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.5.0"));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
     if (QIcon::themeName().isEmpty())

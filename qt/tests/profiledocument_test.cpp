@@ -29,7 +29,8 @@ int main(int argc, char **argv)
     const QByteArray original =
         "[remmina]\nname=Old\nserver=old.example\nprotocol=SSH\n"
         "password=encrypted-secret\nssh_passphrase=private-secret\n"
-        "custom_plugin_key=keep-me\n\n[other]\nx=y\n";    if (!writeFile(path, original))
+        "custom_plugin_key=keep-me\n\n[other]\nx=y\n";
+    if (!writeFile(path, original))
         return 2;
 
     ProfileDocument doc;
@@ -39,22 +40,35 @@ int main(int argc, char **argv)
     doc.setValue(QStringLiteral("name"), QStringLiteral("New Name"));
     doc.setValue(QStringLiteral("server"), QStringLiteral("new.example:2222"));
     doc.setValue(QStringLiteral("group"), QStringLiteral("Test Group"));
+    doc.setValue(QStringLiteral("ssh_compression"), QStringLiteral("1"));
+    doc.setValue(QStringLiteral("gateway_server"), QStringLiteral("gateway.example"));
+    doc.setValue(QStringLiteral("multimon"), QStringLiteral("1"));
+    doc.setValue(QStringLiteral("disableclipboard"), QStringLiteral("1"));
+    doc.setValue(QStringLiteral("password"), QStringLiteral("must-not-write"));
+    doc.setValue(QStringLiteral("ssh_passphrase"), QStringLiteral("must-not-write"));
     if (!doc.save(&error))
         return 4;
 
     const QByteArray saved = readFile(path);
     if (!saved.contains("name=New Name\n") ||
         !saved.contains("server=new.example:2222\n") ||
-        !saved.contains("group=Test Group\n"))
+        !saved.contains("group=Test Group\n") ||
+        !saved.contains("ssh_compression=1\n") ||
+        !saved.contains("gateway_server=gateway.example\n") ||
+        !saved.contains("multimon=1\n") ||
+        !saved.contains("disableclipboard=1\n"))
         return 5;
-    if (!saved.contains("password=encrypted-secret\n") ||
-        !saved.contains("ssh_passphrase=private-secret\n") ||
-        !saved.contains("custom_plugin_key=keep-me\n"))
-        return 6;
+    if (!saved.contains("password=encrypted-secret\n")) return 21;
+    if (!saved.contains("ssh_passphrase=private-secret\n")) return 22;
+    if (!saved.contains("custom_plugin_key=keep-me\n")) return 23;
+    if (saved.contains("must-not-write"))
+        return 11;
     if (!saved.contains("[other]\nx=y\n"))
         return 7;
     if (readFile(path + QStringLiteral(".bak")) != original)
-        return 8;    ProfileDocument fresh;
+        return 8;
+
+    ProfileDocument fresh;
     fresh.setValue(QStringLiteral("name"), QStringLiteral("Fresh"));
     fresh.setValue(QStringLiteral("server"), QStringLiteral("host"));
     fresh.setValue(QStringLiteral("protocol"), QStringLiteral("SSH"));

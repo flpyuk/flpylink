@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMap>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -17,6 +18,7 @@ public:
     static QString defaultProfileDirectory();
     static QString uniqueProfilePath(const QString &name,
                                      const QString &protocol);
+    static const QSet<QString> &editableKeys();
 
 private:
     QString render() const;

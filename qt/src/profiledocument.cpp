@@ -9,6 +9,33 @@
 #include <QStandardPaths>
 #include <QTextStream>
 
+const QSet<QString> &ProfileDocument::editableKeys()
+{
+    static const QSet<QString> keys = {
+        QStringLiteral("name"), QStringLiteral("group"),
+        QStringLiteral("server"), QStringLiteral("protocol"),
+        QStringLiteral("username"), QStringLiteral("domain"),
+        QStringLiteral("ssh_auth"), QStringLiteral("ssh_privatekey"),
+        QStringLiteral("ssh_certfile"), QStringLiteral("ssh_tunnel_enabled"),
+        QStringLiteral("run_line"), QStringLiteral("exec"),
+        QStringLiteral("ssh_proxycommand"), QStringLiteral("ssh_compression"),
+        QStringLiteral("ssh_stricthostkeycheck"), QStringLiteral("ssh_forward_x11"),
+        QStringLiteral("ssh_copy_on_select"), QStringLiteral("ssh_allow_ssh_rsa"),
+        QStringLiteral("disablepasswordstoring"),
+        QStringLiteral("drive"), QStringLiteral("resolution"),
+        QStringLiteral("multimon"), QStringLiteral("force_multimon"),
+        QStringLiteral("span"), QStringLiteral("monitorids"),
+        QStringLiteral("gateway_server"), QStringLiteral("gateway_username"),
+        QStringLiteral("gateway_domain"), QStringLiteral("clientname"),
+        QStringLiteral("execpath"),
+        QStringLiteral("shareprinter"), QStringLiteral("sharesmartcard"),
+        QStringLiteral("disableclipboard"), QStringLiteral("cert_ignore"),
+        QStringLiteral("disableautoreconnect"), QStringLiteral("multitransport"),
+        QStringLiteral("websockets"), QStringLiteral("allow_empty_pass")
+    };
+    return keys;
+}
+
 bool ProfileDocument::load(const QString &path, QString *error)
 {
     QFile file(path);
@@ -22,7 +49,9 @@ bool ProfileDocument::load(const QString &path, QString *error)
     if (!m_lines.isEmpty() && m_lines.constLast().isEmpty())
         m_lines.removeLast();
     m_values.clear();
-    m_updates.clear();    bool inRemmina = false;
+    m_updates.clear();
+
+    bool inRemmina = false;
     for (const QString &line : std::as_const(m_lines)) {
         const QString trimmed = line.trimmed();
         if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
@@ -35,14 +64,7 @@ bool ProfileDocument::load(const QString &path, QString *error)
         if (equals <= 0)
             continue;
         const QString key = line.left(equals).trimmed();
-        static const QSet<QString> readableKeys = {
-            QStringLiteral("name"), QStringLiteral("group"),
-            QStringLiteral("server"), QStringLiteral("protocol"),
-            QStringLiteral("username"), QStringLiteral("domain"),
-            QStringLiteral("ssh_auth"), QStringLiteral("ssh_privatekey"),
-            QStringLiteral("ssh_tunnel_enabled")
-        };
-        if (readableKeys.contains(key) && !m_values.contains(key))
+        if (editableKeys().contains(key) && !m_values.contains(key))
             m_values.insert(key, line.mid(equals + 1));
     }
     return true;
@@ -55,8 +77,11 @@ QString ProfileDocument::value(const QString &key) const
 
 void ProfileDocument::setValue(const QString &key, const QString &value)
 {
-    m_updates.insert(key, value);
-}QString ProfileDocument::render() const
+    if (editableKeys().contains(key))
+        m_updates.insert(key, value);
+}
+
+QString ProfileDocument::render() const
 {
     QStringList out;
     QSet<QString> emitted;
@@ -81,7 +106,8 @@ void ProfileDocument::setValue(const QString &key, const QString &value)
             hadRemmina = hadRemmina || inRemmina;
             out.append(line);
             continue;
-        }        if (inRemmina && !trimmed.startsWith('#') && !trimmed.startsWith(';')) {
+        }
+        if (inRemmina && !trimmed.startsWith('#') && !trimmed.startsWith(';')) {
             const qsizetype equals = line.indexOf('=');
             if (equals > 0) {
                 const QString key = line.left(equals).trimmed();
@@ -106,7 +132,9 @@ void ProfileDocument::setValue(const QString &key, const QString &value)
         appendMissing();
     }
     return out.join('\n') + '\n';
-}bool ProfileDocument::save(QString *error)
+}
+
+bool ProfileDocument::save(QString *error)
 {
     return saveAs(m_path, error);
 }
@@ -132,7 +160,9 @@ bool ProfileDocument::saveAs(const QString &path, QString *error)
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error) *error = file.errorString();
         return false;
-    }    const QByteArray bytes = render().toUtf8();
+    }
+
+    const QByteArray bytes = render().toUtf8();
     if (file.write(bytes) != bytes.size() || !file.commit()) {
         if (error) *error = file.errorString();
         return false;
@@ -154,7 +184,9 @@ QString ProfileDocument::defaultProfileDirectory()
     if (dir.isEmpty())
         dir = QDir::homePath() + QStringLiteral("/.local/share");
     return QDir(dir).filePath(QStringLiteral("remmina"));
-}QString ProfileDocument::uniqueProfilePath(const QString &name,
+}
+
+QString ProfileDocument::uniqueProfilePath(const QString &name,
                                            const QString &protocol)
 {
     QString safe = name.trimmed();

@@ -1,20 +1,39 @@
 #include "profileeditor.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
-#include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSizePolicy>
+#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
+namespace {
+bool profileBool(const ProfileDocument &document, const QString &key, bool fallback = false)
+{
+    const QString raw = document.value(key).trimmed().toLower();
+    if (raw == QStringLiteral("1") || raw == QStringLiteral("true") || raw == QStringLiteral("yes"))
+        return true;
+    if (raw == QStringLiteral("0") || raw == QStringLiteral("false") || raw == QStringLiteral("no"))
+        return false;
+    return fallback;
+}
+
+void setProfileBool(ProfileDocument &document, const QString &key, bool value)
+{
+    document.setValue(key, value ? QStringLiteral("1") : QStringLiteral("0"));
+}
+} // namespace
 ProfileEditor::ProfileEditor(const QString &filePath,
                              const QStringList &groups,
                              QWidget *parent)
@@ -30,44 +49,50 @@ ProfileEditor::ProfileEditor(const QString &filePath,
         }
     }
     loadFields();
+    loadAdvancedFields();
     updateProtocolUi();
-}void ProfileEditor::buildUi(const QStringList &groups)
+}
+
+void ProfileEditor::buildUi(const QStringList &groups)
 {
     setWindowTitle(m_originalPath.isEmpty() ? tr("新建连接") : tr("编辑连接"));
     setModal(true);
-    resize(560, 360);
+    resize(700, 650);
 
     auto *root = new QVBoxLayout(this);
-    m_form = new QFormLayout;
+    m_tabs = new QTabWidget(this);
+    root->addWidget(m_tabs, 1);
+
+    auto *basic = new QWidget(m_tabs);
+    m_form = new QFormLayout(basic);
     m_form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     m_form->setHorizontalSpacing(18);
-    m_form->setVerticalSpacing(12);
-    root->addLayout(m_form);
-
-    m_name = new QLineEdit(this);
+    m_form->setVerticalSpacing(12);    m_name = new QLineEdit(basic);
     m_form->addRow(tr("名称"), m_name);
 
-    m_group = new QComboBox(this);
+    m_group = new QComboBox(basic);
     m_group->setEditable(true);
     m_group->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_group->addItems(groups);
     m_form->addRow(tr("分组"), m_group);
 
-    m_protocol = new QComboBox(this);
+    m_protocol = new QComboBox(basic);
     m_protocol->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_protocol->addItems({QStringLiteral("SSH"), QStringLiteral("RDP"),
                           QStringLiteral("VNC"), QStringLiteral("SPICE")});
-    m_form->addRow(tr("协议"), m_protocol);    m_server = new QLineEdit(this);
+    m_form->addRow(tr("协议"), m_protocol);
+
+    m_server = new QLineEdit(basic);
     m_server->setPlaceholderText(tr("主机名或 IP，可带端口"));
     m_form->addRow(tr("服务器"), m_server);
 
-    m_username = new QLineEdit(this);
+    m_username = new QLineEdit(basic);
     m_form->addRow(tr("用户名"), m_username);
 
-    m_domain = new QLineEdit(this);
+    m_domain = new QLineEdit(basic);
     m_form->addRow(tr("RDP 域"), m_domain);
 
-    m_sshAuth = new QComboBox(this);
+    m_sshAuth = new QComboBox(basic);
     m_sshAuth->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_sshAuth->addItem(tr("密码"), 0);
     m_sshAuth->addItem(tr("SSH 私钥文件"), 1);
@@ -76,16 +101,22 @@ ProfileEditor::ProfileEditor(const QString &filePath,
     m_sshAuth->addItem(tr("Kerberos (GSSAPI)"), 4);
     m_sshAuth->addItem(tr("键盘交互"), 5);
     m_form->addRow(tr("SSH 认证"), m_sshAuth);
-
-    auto *keyRow = new QWidget(this);
+    auto *keyRow = new QWidget(basic);
     auto *keyLayout = new QHBoxLayout(keyRow);
     keyLayout->setContentsMargins(0, 0, 0, 0);
     m_privateKey = new QLineEdit(keyRow);
     auto *browse = new QPushButton(tr("浏览…"), keyRow);
     keyLayout->addWidget(m_privateKey, 1);
     keyLayout->addWidget(browse);
-    m_form->addRow(tr("SSH 私钥"), keyRow);    auto *notice = new QLabel(
-        tr("密码和私钥口令不会由 Qt 编辑器解析、显示或修改；现有凭据字段会原样保留。"), this);
+    m_form->addRow(tr("SSH 私钥"), keyRow);
+
+    m_tabs->addTab(basic, tr("基本"));
+    buildSshTab();
+    buildRdpTab();
+
+    auto *notice = new QLabel(
+        tr("敏感凭据（密码、私钥口令、网关密码、Smartcard PIN、Pass-the-Hash）不会由 Qt 编辑器解析、显示或修改。"),
+        this);
     notice->setWordWrap(true);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
     root->addWidget(notice);
@@ -103,14 +134,133 @@ ProfileEditor::ProfileEditor(const QString &filePath,
             this, &ProfileEditor::updateProtocolUi);
     connect(browse, &QPushButton::clicked, this, &ProfileEditor::choosePrivateKey);
 }
+void ProfileEditor::buildSshTab()
+{
+    auto *scroll = new QScrollArea(m_tabs);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *panel = new QWidget(scroll);
+    auto *form = new QFormLayout(panel);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    form->setVerticalSpacing(12);
 
+    auto *certRow = new QWidget(panel);
+    auto *certLayout = new QHBoxLayout(certRow);
+    certLayout->setContentsMargins(0, 0, 0, 0);
+    m_sshCert = new QLineEdit(certRow);
+    auto *certBrowse = new QPushButton(tr("浏览…"), certRow);
+    certLayout->addWidget(m_sshCert, 1);
+    certLayout->addWidget(certBrowse);
+    form->addRow(tr("SSH 证书文件"), certRow);
+
+    m_runLine = new QLineEdit(panel);
+    m_runLine->setPlaceholderText(tr("连接后在终端中执行的命令"));
+    form->addRow(tr("打开命令"), m_runLine);
+
+    m_sshExec = new QLineEdit(panel);
+    m_sshExec->setPlaceholderText(tr("启动的后台程序"));
+    form->addRow(tr("后台程序"), m_sshExec);
+
+    m_proxyCommand = new QLineEdit(panel);
+    m_proxyCommand->setPlaceholderText(tr("例如 ssh -W %h:%p jump-host"));
+    form->addRow(tr("ProxyCommand"), m_proxyCommand);
+    m_sshCompression = new QCheckBox(tr("启用 SSH 压缩"), panel);
+    m_strictHostKey = new QCheckBox(tr("严格检查主机密钥"), panel);
+    m_x11Forward = new QCheckBox(tr("启用 X11 转发"), panel);
+    m_copyOnSelect = new QCheckBox(tr("选中文本时自动复制"), panel);
+    m_allowSshRsa = new QCheckBox(tr("允许 ssh-rsa（不安全，仅兼容旧服务器）"), panel);
+    m_sshForgetPassword = new QCheckBox(tr("使用后不记住密码"), panel);
+    form->addRow(QString(), m_sshCompression);
+    form->addRow(QString(), m_strictHostKey);
+    form->addRow(QString(), m_x11Forward);
+    form->addRow(QString(), m_copyOnSelect);
+    form->addRow(QString(), m_allowSshRsa);
+    form->addRow(QString(), m_sshForgetPassword);
+
+    scroll->setWidget(panel);
+    m_sshTabIndex = m_tabs->addTab(scroll, tr("SSH"));
+
+    connect(certBrowse, &QPushButton::clicked, this, [this] {
+        const QString current = m_sshCert->text().trimmed();
+        const QString start = current.isEmpty() ? QDir::homePath() : current;
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("选择 SSH 证书"), start, tr("所有文件 (*)"));
+        if (!path.isEmpty())
+            m_sshCert->setText(path);
+    });
+}
+void ProfileEditor::buildRdpTab()
+{
+    auto *scroll = new QScrollArea(m_tabs);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *panel = new QWidget(scroll);
+    auto *form = new QFormLayout(panel);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    form->setVerticalSpacing(12);
+
+    m_rdpResolution = new QLineEdit(panel);
+    m_rdpResolution->setPlaceholderText(tr("例如 1920x1080；留空使用 Remmina 默认"));
+    form->addRow(tr("分辨率"), m_rdpResolution);
+
+    m_rdpDrive = new QLineEdit(panel);
+    m_rdpDrive->setPlaceholderText(tr("例如 Home,/home/user；支持 Remmina drive 语法"));
+    form->addRow(tr("共享目录"), m_rdpDrive);
+
+    m_monitorIds = new QLineEdit(panel);
+    m_monitorIds->setPlaceholderText(tr("例如 0,1 或 0:270,1:90"));
+    form->addRow(tr("显示器 ID"), m_monitorIds);
+
+    m_clientName = new QLineEdit(panel);
+    form->addRow(tr("客户端名称"), m_clientName);
+
+    m_gatewayServer = new QLineEdit(panel);
+    form->addRow(tr("RD Gateway 服务器"), m_gatewayServer);
+    m_gatewayUsername = new QLineEdit(panel);
+    form->addRow(tr("RD Gateway 用户名"), m_gatewayUsername);
+    m_gatewayDomain = new QLineEdit(panel);
+    form->addRow(tr("RD Gateway 域"), m_gatewayDomain);
+    m_rdpExec = new QLineEdit(panel);
+    form->addRow(tr("启动程序"), m_rdpExec);
+    m_rdpExecPath = new QLineEdit(panel);
+    form->addRow(tr("启动路径"), m_rdpExecPath);
+
+    m_multimon = new QCheckBox(tr("启用多显示器"), panel);
+    m_forceMultimon = new QCheckBox(tr("切换时强制多显示器"), panel);
+    m_span = new QCheckBox(tr("跨多个显示器拉伸桌面"), panel);
+    m_sharePrinter = new QCheckBox(tr("重定向打印机"), panel);
+    m_shareSmartcard = new QCheckBox(tr("重定向智能卡"), panel);
+    m_disableClipboard = new QCheckBox(tr("关闭剪贴板同步"), panel);
+    m_ignoreCertificate = new QCheckBox(tr("忽略服务器证书错误"), panel);
+    m_autoReconnect = new QCheckBox(tr("自动重新连接"), panel);
+    m_multitransport = new QCheckBox(tr("启用 UDP Multitransport"), panel);
+    m_websockets = new QCheckBox(tr("启用 RD Gateway WebSocket"), panel);
+    m_allowEmptyPassword = new QCheckBox(tr("允许发送空密码"), panel);
+    m_rdpForgetPassword = new QCheckBox(tr("使用后不记住密码"), panel);
+
+    form->addRow(QString(), m_multimon);
+    form->addRow(QString(), m_forceMultimon);
+    form->addRow(QString(), m_span);
+    form->addRow(QString(), m_sharePrinter);
+    form->addRow(QString(), m_shareSmartcard);
+    form->addRow(QString(), m_disableClipboard);
+    form->addRow(QString(), m_ignoreCertificate);
+    form->addRow(QString(), m_autoReconnect);
+    form->addRow(QString(), m_multitransport);
+    form->addRow(QString(), m_websockets);
+    form->addRow(QString(), m_allowEmptyPassword);
+    form->addRow(QString(), m_rdpForgetPassword);
+
+    scroll->setWidget(panel);
+    m_rdpTabIndex = m_tabs->addTab(scroll, tr("RDP"));
+}
 void ProfileEditor::loadFields()
 {
     m_name->setText(m_document.value(QStringLiteral("name")));
     m_server->setText(m_document.value(QStringLiteral("server")));
     m_username->setText(m_document.value(QStringLiteral("username")));
-    m_domain->setText(m_document.value(QStringLiteral("domain")));    const QString group = m_document.value(QStringLiteral("group"));
-    m_group->setCurrentText(group);
+    m_domain->setText(m_document.value(QStringLiteral("domain")));
+    m_group->setCurrentText(m_document.value(QStringLiteral("group")));
 
     QString protocol = m_document.value(QStringLiteral("protocol"));
     if (protocol.isEmpty())
@@ -130,6 +280,41 @@ void ProfileEditor::loadFields()
     m_privateKey->setText(m_document.value(QStringLiteral("ssh_privatekey")));
 }
 
+void ProfileEditor::loadAdvancedFields()
+{
+    m_sshCert->setText(m_document.value(QStringLiteral("ssh_certfile")));
+    m_runLine->setText(m_document.value(QStringLiteral("run_line")));
+    m_sshExec->setText(m_document.value(QStringLiteral("exec")));
+    m_proxyCommand->setText(m_document.value(QStringLiteral("ssh_proxycommand")));
+    m_sshCompression->setChecked(profileBool(m_document, QStringLiteral("ssh_compression")));
+    m_strictHostKey->setChecked(profileBool(m_document, QStringLiteral("ssh_stricthostkeycheck")));
+    m_x11Forward->setChecked(profileBool(m_document, QStringLiteral("ssh_forward_x11")));
+    m_copyOnSelect->setChecked(profileBool(m_document, QStringLiteral("ssh_copy_on_select")));
+    m_allowSshRsa->setChecked(profileBool(m_document, QStringLiteral("ssh_allow_ssh_rsa")));
+    m_sshForgetPassword->setChecked(profileBool(m_document, QStringLiteral("disablepasswordstoring")));
+    m_rdpDrive->setText(m_document.value(QStringLiteral("drive")));
+    m_rdpResolution->setText(m_document.value(QStringLiteral("resolution")));
+    m_monitorIds->setText(m_document.value(QStringLiteral("monitorids")));
+    m_gatewayServer->setText(m_document.value(QStringLiteral("gateway_server")));
+    m_gatewayUsername->setText(m_document.value(QStringLiteral("gateway_username")));
+    m_gatewayDomain->setText(m_document.value(QStringLiteral("gateway_domain")));
+    m_clientName->setText(m_document.value(QStringLiteral("clientname")));
+    m_rdpExec->setText(m_document.value(QStringLiteral("exec")));
+    m_rdpExecPath->setText(m_document.value(QStringLiteral("execpath")));
+    m_multimon->setChecked(profileBool(m_document, QStringLiteral("multimon")));
+    m_forceMultimon->setChecked(profileBool(m_document, QStringLiteral("force_multimon")));
+    m_span->setChecked(profileBool(m_document, QStringLiteral("span")));
+    m_sharePrinter->setChecked(profileBool(m_document, QStringLiteral("shareprinter")));
+    m_shareSmartcard->setChecked(profileBool(m_document, QStringLiteral("sharesmartcard")));
+    m_disableClipboard->setChecked(profileBool(m_document, QStringLiteral("disableclipboard")));
+    m_ignoreCertificate->setChecked(profileBool(m_document, QStringLiteral("cert_ignore")));
+    m_autoReconnect->setChecked(!profileBool(m_document, QStringLiteral("disableautoreconnect")));
+    m_multitransport->setChecked(profileBool(m_document, QStringLiteral("multitransport")));
+    m_websockets->setChecked(profileBool(m_document, QStringLiteral("websockets")));
+    m_allowEmptyPassword->setChecked(profileBool(m_document, QStringLiteral("allow_empty_pass")));
+    m_rdpForgetPassword->setChecked(profileBool(m_document, QStringLiteral("disablepasswordstoring")));
+}
+
 void ProfileEditor::updateProtocolUi()
 {
     const QString protocol = m_protocol->currentText();
@@ -138,7 +323,12 @@ void ProfileEditor::updateProtocolUi()
     m_form->setRowVisible(m_domain, rdp);
     m_form->setRowVisible(m_sshAuth, ssh);
     m_form->setRowVisible(m_privateKey->parentWidget(), ssh);
-}void ProfileEditor::choosePrivateKey()
+    m_tabs->setTabVisible(m_sshTabIndex, ssh);
+    m_tabs->setTabVisible(m_rdpTabIndex, rdp);
+    if (m_tabs->currentIndex() != 0 && !m_tabs->isTabVisible(m_tabs->currentIndex()))
+        m_tabs->setCurrentIndex(0);
+}
+void ProfileEditor::choosePrivateKey()
 {
     const QString current = m_privateKey->text().trimmed();
     const QString start = current.isEmpty() ? QDir::homePath() : current;
@@ -162,14 +352,7 @@ void ProfileEditor::saveProfile()
         return;
     }
 
-    const QStringList values = {name, server, protocol, group, username,
-                                m_domain->text(), m_privateKey->text()};
-    for (const QString &value : values) {
-        if (value.contains('\n') || value.contains('\r')) {
-            QMessageBox::warning(this, tr("无效内容"), tr("字段中不能包含换行符。"));
-            return;
-        }
-    }    m_document.setValue(QStringLiteral("name"), name);
+    m_document.setValue(QStringLiteral("name"), name);
     m_document.setValue(QStringLiteral("group"), group);
     m_document.setValue(QStringLiteral("protocol"), protocol);
     m_document.setValue(QStringLiteral("server"), server);
@@ -180,10 +363,39 @@ void ProfileEditor::saveProfile()
                             QString::number(m_sshAuth->currentData().toInt()));
         m_document.setValue(QStringLiteral("ssh_privatekey"),
                             m_privateKey->text().trimmed());
+        m_document.setValue(QStringLiteral("ssh_certfile"), m_sshCert->text().trimmed());
+        m_document.setValue(QStringLiteral("run_line"), m_runLine->text().trimmed());
+        m_document.setValue(QStringLiteral("exec"), m_sshExec->text().trimmed());
+        m_document.setValue(QStringLiteral("ssh_proxycommand"), m_proxyCommand->text().trimmed());        setProfileBool(m_document, QStringLiteral("ssh_compression"), m_sshCompression->isChecked());
+        setProfileBool(m_document, QStringLiteral("ssh_stricthostkeycheck"), m_strictHostKey->isChecked());
+        setProfileBool(m_document, QStringLiteral("ssh_forward_x11"), m_x11Forward->isChecked());
+        setProfileBool(m_document, QStringLiteral("ssh_copy_on_select"), m_copyOnSelect->isChecked());
+        setProfileBool(m_document, QStringLiteral("ssh_allow_ssh_rsa"), m_allowSshRsa->isChecked());
+        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), m_sshForgetPassword->isChecked());
     } else if (protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0) {
         m_document.setValue(QStringLiteral("domain"), m_domain->text().trimmed());
+        m_document.setValue(QStringLiteral("drive"), m_rdpDrive->text().trimmed());
+        m_document.setValue(QStringLiteral("resolution"), m_rdpResolution->text().trimmed());
+        m_document.setValue(QStringLiteral("monitorids"), m_monitorIds->text().trimmed());
+        m_document.setValue(QStringLiteral("gateway_server"), m_gatewayServer->text().trimmed());
+        m_document.setValue(QStringLiteral("gateway_username"), m_gatewayUsername->text().trimmed());
+        m_document.setValue(QStringLiteral("gateway_domain"), m_gatewayDomain->text().trimmed());
+        m_document.setValue(QStringLiteral("clientname"), m_clientName->text().trimmed());
+        m_document.setValue(QStringLiteral("exec"), m_rdpExec->text().trimmed());
+        m_document.setValue(QStringLiteral("execpath"), m_rdpExecPath->text().trimmed());
+        setProfileBool(m_document, QStringLiteral("multimon"), m_multimon->isChecked());
+        setProfileBool(m_document, QStringLiteral("force_multimon"), m_forceMultimon->isChecked());
+        setProfileBool(m_document, QStringLiteral("span"), m_span->isChecked());
+        setProfileBool(m_document, QStringLiteral("shareprinter"), m_sharePrinter->isChecked());
+        setProfileBool(m_document, QStringLiteral("sharesmartcard"), m_shareSmartcard->isChecked());
+        setProfileBool(m_document, QStringLiteral("disableclipboard"), m_disableClipboard->isChecked());
+        setProfileBool(m_document, QStringLiteral("cert_ignore"), m_ignoreCertificate->isChecked());
+        setProfileBool(m_document, QStringLiteral("disableautoreconnect"), !m_autoReconnect->isChecked());
+        setProfileBool(m_document, QStringLiteral("multitransport"), m_multitransport->isChecked());
+        setProfileBool(m_document, QStringLiteral("websockets"), m_websockets->isChecked());
+        setProfileBool(m_document, QStringLiteral("allow_empty_pass"), m_allowEmptyPassword->isChecked());
+        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), m_rdpForgetPassword->isChecked());
     }
-
     QString error;
     QString target = m_originalPath;
     if (target.isEmpty())

@@ -4,7 +4,7 @@ This directory contains the experimental Qt 6 / KDE frontend for Remmina.
 It is built as a standalone target so the mature GTK/protocol implementation
 can keep working while UI pieces are migrated incrementally.
 
-## Current stage (0.4)
+## Current stage (0.5)
 
 - Native Qt Widgets/Breeze main window with groups, search and sorting.
 - Modern card-based connection list instead of the legacy spreadsheet-style table.
@@ -12,6 +12,9 @@ can keep working while UI pieces are migrated incrementally.
 - Native Qt preferences for common appearance and session behavior settings.
 - Preference writes are allowlisted, atomic and backed up to `remmina.pref.qt.bak`.
 - Qt profile editor for common connection fields.
+- SSH advanced profile page: certificate, commands, ProxyCommand, compression, strict host keys, X11 and compatibility toggles.
+- RDP advanced profile page: resolution, redirected folders, multi-monitor, RD Gateway metadata, clipboard/printer/smartcard and reconnect options.
+- Profile writes enforce a hard allowlist; password/passphrase/gateway-password/PTH/PIN keys cannot be changed through this document API.
 - Atomic profile saves with a `.bak` copy before editing existing profiles.
 - Password/passphrase fields are preserved as opaque text and never parsed,
   displayed or changed by the Qt editor.

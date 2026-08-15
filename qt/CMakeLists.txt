@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.4.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -75,6 +75,18 @@ if(BUILD_TESTING)
     target_include_directories(profiledocument-test PRIVATE src)
     target_link_libraries(profiledocument-test PRIVATE Qt6::Core)
     add_test(NAME profiledocument-preserves-fields COMMAND profiledocument-test)
+
+    add_executable(profileeditor-ui-test
+        tests/profileeditor_ui_test.cpp
+        src/profileeditor.cpp
+        src/profileeditor.h
+        src/profiledocument.cpp
+        src/profiledocument.h
+    )
+    target_include_directories(profileeditor-ui-test PRIVATE src)
+    target_link_libraries(profileeditor-ui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    add_test(NAME profileeditor-protocol-tabs COMMAND profileeditor-ui-test)
+    set_tests_properties(profileeditor-protocol-tabs PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(preferencesdocument-test
         tests/preferencesdocument_test.cpp

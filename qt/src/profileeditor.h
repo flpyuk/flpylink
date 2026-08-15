@@ -5,9 +5,11 @@
 
 #include "profiledocument.h"
 
+class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLineEdit;
+class QTabWidget;
 
 class ProfileEditor final : public QDialog {
     Q_OBJECT
@@ -25,12 +27,19 @@ private slots:
 
 private:
     void buildUi(const QStringList &groups);
+    void buildSshTab();
+    void buildRdpTab();
     void loadFields();
+    void loadAdvancedFields();
 
     ProfileDocument m_document;
     QString m_originalPath;
-    QString m_savedPath;    QFormLayout *m_form = nullptr;
-    QLineEdit *m_name = nullptr;
+    QString m_savedPath;
+
+    QTabWidget *m_tabs = nullptr;
+    int m_sshTabIndex = -1;
+    int m_rdpTabIndex = -1;
+    QFormLayout *m_form = nullptr;    QLineEdit *m_name = nullptr;
     QComboBox *m_group = nullptr;
     QComboBox *m_protocol = nullptr;
     QLineEdit *m_server = nullptr;
@@ -38,4 +47,36 @@ private:
     QLineEdit *m_domain = nullptr;
     QComboBox *m_sshAuth = nullptr;
     QLineEdit *m_privateKey = nullptr;
+
+    QLineEdit *m_sshCert = nullptr;
+    QLineEdit *m_runLine = nullptr;
+    QLineEdit *m_sshExec = nullptr;
+    QLineEdit *m_proxyCommand = nullptr;
+    QCheckBox *m_sshCompression = nullptr;
+    QCheckBox *m_strictHostKey = nullptr;
+    QCheckBox *m_x11Forward = nullptr;
+    QCheckBox *m_copyOnSelect = nullptr;
+    QCheckBox *m_allowSshRsa = nullptr;
+    QCheckBox *m_sshForgetPassword = nullptr;
+
+    QLineEdit *m_rdpDrive = nullptr;
+    QLineEdit *m_rdpResolution = nullptr;
+    QLineEdit *m_monitorIds = nullptr;
+    QLineEdit *m_gatewayServer = nullptr;
+    QLineEdit *m_gatewayUsername = nullptr;
+    QLineEdit *m_gatewayDomain = nullptr;
+    QLineEdit *m_clientName = nullptr;
+    QLineEdit *m_rdpExec = nullptr;
+    QLineEdit *m_rdpExecPath = nullptr;    QCheckBox *m_multimon = nullptr;
+    QCheckBox *m_forceMultimon = nullptr;
+    QCheckBox *m_span = nullptr;
+    QCheckBox *m_sharePrinter = nullptr;
+    QCheckBox *m_shareSmartcard = nullptr;
+    QCheckBox *m_disableClipboard = nullptr;
+    QCheckBox *m_ignoreCertificate = nullptr;
+    QCheckBox *m_autoReconnect = nullptr;
+    QCheckBox *m_multitransport = nullptr;
+    QCheckBox *m_websockets = nullptr;
+    QCheckBox *m_allowEmptyPassword = nullptr;
+    QCheckBox *m_rdpForgetPassword = nullptr;
 };
