@@ -31,6 +31,8 @@ private:
     void buildRdpTab();
     void loadFields();
     void loadAdvancedFields();
+    bool updateSecret(const QString &path, const QString &key,
+                      const QString &value, bool remove, QString *error);
 
     ProfileDocument m_document;
     QString m_originalPath;
@@ -44,6 +46,7 @@ private:
     QComboBox *m_protocol = nullptr;
     QLineEdit *m_server = nullptr;
     QLineEdit *m_username = nullptr;
+    QLineEdit *m_password = nullptr;
     QLineEdit *m_domain = nullptr;
     QComboBox *m_sshAuth = nullptr;
     QLineEdit *m_privateKey = nullptr;

@@ -81,6 +81,16 @@ void ProfileDocument::setValue(const QString &key, const QString &value)
         m_updates.insert(key, value);
 }
 
+void ProfileDocument::setSecretMarker(const QString &key, bool stored)
+{
+    static const QSet<QString> secretKeys = {
+        QStringLiteral("password"), QStringLiteral("ssh_passphrase"),
+        QStringLiteral("gateway_password")
+    };
+    if (secretKeys.contains(key))
+        m_updates.insert(key, stored ? QStringLiteral(".") : QString());
+}
+
 QString ProfileDocument::render() const
 {
     QStringList out;

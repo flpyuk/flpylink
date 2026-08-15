@@ -1,4 +1,4 @@
-#include "sshsessionwindow.h"
+#include "sshsessionpage.h"
 
 #include <qtermwidget.h>
 
@@ -6,27 +6,25 @@
 #include "sftpwindow.h"
 #endif
 
-#include <QAction>
-#include <QApplication>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFontDatabase>
-#include <QKeySequence>
-#include <QMenuBar>
 #include <QMessageBox>
-#include <QShortcut>
+#include <QProcessEnvironment>
 #include <QStandardPaths>
-#include <QStatusBar>
 #include <QUrl>
+#include <QVBoxLayout>
 
-SshSessionWindow::SshSessionWindow(RemminaProfile profile, QWidget *parent)
-    : QMainWindow(parent), m_profile(std::move(profile))
+SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
+    : QWidget(parent), m_profile(std::move(profile))
 {
-    setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle(m_profile.name.isEmpty() ? m_profile.server : m_profile.name);
-    setWindowIcon(QIcon::fromTheme(QStringLiteral("utilities-terminal")));
-    resize(1000, 680);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
     m_terminal = new QTermWidget(0, this);
+    layout->addWidget(m_terminal);
     m_terminal->setHistorySize(10000);
     m_terminal->setScrollBarPosition(QTermWidgetInterface::ScrollBarRight);
     m_terminal->setTerminalFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -35,60 +33,24 @@ SshSessionWindow::SshSessionWindow(RemminaProfile profile, QWidget *parent)
     m_terminal->setAutoClose(false);
     if (m_terminal->getAvailableColorSchemes().contains(QStringLiteral("BreezeModified")))
         m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
-    setCentralWidget(m_terminal);
 
-    setupMenus();
-    connect(m_terminal, &QTermWidget::finished, this, &SshSessionWindow::sessionFinished);
+    connect(m_terminal, &QTermWidget::finished, this, &SshSessionPage::onFinished);
     connect(m_terminal, &QTermWidget::titleChanged, this, [this] {
         const QString title = m_terminal->title().trimmed();
         if (!title.isEmpty())
-            setWindowTitle(title + QStringLiteral(" — ") + m_profile.name);
+            emit displayTitleChanged(title);
     });
     connect(m_terminal, &QTermWidget::urlActivated, this,
             [](const QUrl &url, bool) { QDesktopServices::openUrl(url); });
 
     startSession();
 }
-void SshSessionWindow::setupMenus()
+
+QString SshSessionPage::displayName() const
 {
-    auto *sessionMenu = menuBar()->addMenu(tr("会话(&S)"));
-    m_reconnectAction = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
-    m_reconnectAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
-    connect(m_reconnectAction, &QAction::triggered, this, &SshSessionWindow::startSession);
-
-    auto *sftpAction = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开 SFTP 文件"));
-    sftpAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
-    connect(sftpAction, &QAction::triggered, this, &SshSessionWindow::openSftp);
-    sessionMenu->addSeparator();
-    auto *closeAction = sessionMenu->addAction(QIcon::fromTheme("window-close"), tr("关闭会话"));
-    closeAction->setShortcut(QKeySequence::Close);
-    connect(closeAction, &QAction::triggered, this, &QWidget::close);
-
-    auto *editMenu = menuBar()->addMenu(tr("编辑(&E)"));
-    auto *copyAction = editMenu->addAction(QIcon::fromTheme("edit-copy"), tr("复制"));
-    copyAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
-    connect(copyAction, &QAction::triggered, m_terminal, &QTermWidget::copyClipboard);
-    auto *pasteAction = editMenu->addAction(QIcon::fromTheme("edit-paste"), tr("粘贴"));
-    pasteAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
-    connect(pasteAction, &QAction::triggered, m_terminal, &QTermWidget::pasteClipboard);
-    editMenu->addSeparator();
-    auto *findAction = editMenu->addAction(QIcon::fromTheme("edit-find"), tr("查找…"));
-    findAction->setShortcut(QKeySequence::Find);
-    connect(findAction, &QAction::triggered, m_terminal, &QTermWidget::toggleShowSearchBar);
-
-    auto *viewMenu = menuBar()->addMenu(tr("视图(&V)"));
-    auto *zoomIn = viewMenu->addAction(QIcon::fromTheme("zoom-in"), tr("放大字体"));
-    zoomIn->setShortcut(QKeySequence::ZoomIn);
-    connect(zoomIn, &QAction::triggered, m_terminal, &QTermWidget::zoomIn);
-    auto *zoomOut = viewMenu->addAction(QIcon::fromTheme("zoom-out"), tr("缩小字体"));
-    zoomOut->setShortcut(QKeySequence::ZoomOut);
-    connect(zoomOut, &QAction::triggered, m_terminal, &QTermWidget::zoomOut);
-    viewMenu->addSeparator();
-    auto *fullscreen = viewMenu->addAction(QIcon::fromTheme("view-fullscreen"), tr("全屏"));
-    fullscreen->setShortcut(Qt::Key_F11);
-    connect(fullscreen, &QAction::triggered, this, &SshSessionWindow::toggleFullscreen);
+    return m_profile.name.isEmpty() ? m_profile.server : m_profile.name;
 }
-void SshSessionWindow::splitServer(const QString &server, QString *host, QString *port)
+void SshSessionPage::splitServer(const QString &server, QString *host, QString *port)
 {
     QString value = server.trimmed();
     *host = value;
@@ -112,7 +74,8 @@ void SshSessionWindow::splitServer(const QString &server, QString *host, QString
         }
     }
 }
-QStringList SshSessionWindow::sshArguments() const
+
+QStringList SshSessionPage::sshArguments() const
 {
     QString host, port;
     splitServer(m_profile.server, &host, &port);
@@ -149,8 +112,23 @@ QStringList SshSessionWindow::sshArguments() const
     args << host;
     return args;
 }
-void SshSessionWindow::startSession()
+QStringList SshSessionPage::sshEnvironment() const
 {
+    QStringList env = QProcessEnvironment::systemEnvironment().toStringList();
+    const QString askpass = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/remmina-qt-askpass");
+    if (QFileInfo::exists(askpass)) {
+        env << (QStringLiteral("SSH_ASKPASS=") + askpass)
+            << QStringLiteral("SSH_ASKPASS_REQUIRE=force")
+            << (QStringLiteral("REMMINA_PROFILE_PATH=") + m_profile.filePath);
+    }
+    return env;
+}
+
+void SshSessionPage::startSession()
+{
+    if (m_running)
+        return;
     QString ssh = qEnvironmentVariable("REMMINA_QT_SSH");
     if (ssh.isEmpty())
         ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
@@ -162,23 +140,30 @@ void SshSessionWindow::startSession()
         QMessageBox::warning(this, tr("缺少服务器"), tr("此连接没有服务器地址。"));
         return;
     }
-
+    m_terminal->setEnvironment(sshEnvironment());
     m_terminal->setShellProgram(ssh);
     m_terminal->setArgs(sshArguments());
     m_terminal->startShellProgram();
-    if (m_reconnectAction)
-        m_reconnectAction->setEnabled(false);
-    statusBar()->showMessage(tr("正在连接 %1…").arg(m_profile.server));
+    m_running = true;
+    emit statusChanged(tr("正在连接 %1…").arg(m_profile.server));
     m_terminal->setFocus();
 }
-void SshSessionWindow::sessionFinished()
+
+void SshSessionPage::onFinished()
 {
-    statusBar()->showMessage(tr("SSH 会话已结束"));
-    if (m_reconnectAction)
-        m_reconnectAction->setEnabled(true);
+    m_running = false;
+    emit statusChanged(tr("SSH 会话已结束"));
+    emit sessionEnded();
 }
 
-void SshSessionWindow::openSftp()
+void SshSessionPage::reconnect() { startSession(); }
+void SshSessionPage::copy() { m_terminal->copyClipboard(); }
+void SshSessionPage::paste() { m_terminal->pasteClipboard(); }
+void SshSessionPage::find() { m_terminal->toggleShowSearchBar(); }
+void SshSessionPage::zoomIn() { m_terminal->zoomIn(); }
+void SshSessionPage::zoomOut() { m_terminal->zoomOut(); }
+
+void SshSessionPage::openSftp()
 {
 #ifdef REMMINA_HAVE_KIO
     auto *window = new SftpWindow(m_profile, this);
@@ -188,12 +173,4 @@ void SshSessionWindow::openSftp()
 #else
     QMessageBox::information(this, tr("SFTP 未启用"), tr("当前构建没有启用 KIO SFTP。"));
 #endif
-}
-
-void SshSessionWindow::toggleFullscreen()
-{
-    if (isFullScreen())
-        showNormal();
-    else
-        showFullScreen();
 }

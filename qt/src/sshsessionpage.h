@@ -1,0 +1,43 @@
+#pragma once
+
+#include <QWidget>
+
+#include "profilemodel.h"
+
+class QTermWidget;
+
+class SshSessionPage final : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit SshSessionPage(RemminaProfile profile, QWidget *parent = nullptr);
+    const RemminaProfile &profile() const { return m_profile; }
+    QString displayName() const;
+
+public slots:
+    void reconnect();
+    void openSftp();
+    void copy();
+    void paste();
+    void find();
+    void zoomIn();
+    void zoomOut();
+
+signals:
+    void displayTitleChanged(const QString &title);
+    void statusChanged(const QString &status);
+    void sessionEnded();
+
+private slots:
+    void onFinished();
+
+private:
+    void startSession();
+    QStringList sshArguments() const;
+    QStringList sshEnvironment() const;
+    static void splitServer(const QString &server, QString *host, QString *port);
+
+    RemminaProfile m_profile;
+    QTermWidget *m_terminal = nullptr;
+    bool m_running = false;
+};

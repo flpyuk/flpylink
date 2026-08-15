@@ -4,7 +4,7 @@
 #include "preferencesdialog.h"
 #include "preferencesdocument.h"
 #ifdef REMMINA_HAVE_QTERMWIDGET
-#include "sshsessionwindow.h"
+#include "sessionwindow.h"
 #endif
 #ifdef REMMINA_HAVE_KIO
 #include "sftpwindow.h"
@@ -553,10 +553,7 @@ void MainWindow::connectSelected()
 #ifdef REMMINA_HAVE_QTERMWIDGET
     if (profile->protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 &&
         !profile->sshTunnelEnabled) {
-        auto *window = new SshSessionWindow(*profile);
-        window->show();
-        window->raise();
-        window->activateWindow();
+        SessionWindow::openSshSession(*profile);
         return;
     }
 #endif

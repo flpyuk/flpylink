@@ -82,3 +82,12 @@ Nothing is installed automatically during development.
 SSH profiles now open in a Qt/QTermWidget session window instead of the GTK Remmina connection window. The session uses the system OpenSSH client and keeps copy/paste, search, zoom, fullscreen, reconnect and SFTP actions in the menu bar. RDP/VNC/SPICE still fall back to the mature Remmina backend.
 
 For password-auth profiles, saved Remmina secrets are intentionally not decoded by the Qt frontend yet; OpenSSH may prompt for the password inside the terminal. SSH identity-file, agent, compression, X11 forwarding, proxy command, certificate and strict host-key options are mapped from the profile.
+
+## Native session framework
+
+- SSH sessions now run as native Qt pages backed by QTermWidget and system OpenSSH.
+- Session windows use movable/closable Qt tabs and honor Remmina `tab_mode` grouping (group/protocol/all/separate).
+- Existing Remmina passwords are reused through the same `org.remmina.Password` libsecret schema.
+- SSH_ASKPASS keeps saved passwords out of argv, environment values, logs, and `.remmina` files.
+- The Qt profile editor can replace/store passwords in the same Secret Service; leaving the field empty preserves the existing secret.
+- RDP/VNC/SPICE still fall back to the legacy backend until their Qt session pages are implemented.

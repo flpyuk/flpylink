@@ -1,0 +1,222 @@
+#include "sessionwindow.h"
+
+#include "preferencesdocument.h"
+#include "sshsessionpage.h"
+
+#include <QAction>
+#include <QHash>
+#include <QIcon>
+#include <QKeySequence>
+#include <QMenuBar>
+#include <QPointer>
+#include <QStatusBar>
+#include <QTabWidget>
+
+namespace {
+QHash<QString, QPointer<SessionWindow>> &sessionWindows()
+{
+    static QHash<QString, QPointer<SessionWindow>> windows;
+    return windows;
+}
+}
+
+QString SessionWindow::registryKeyFor(const RemminaProfile &profile, int tabMode)
+{
+    switch (tabMode) {
+    case 0: return QStringLiteral("group:") + profile.group;
+    case 1: return QStringLiteral("protocol:") + profile.protocol.toUpper();
+    case 2: return QStringLiteral("all");
+    default: return {};
+    }
+}
+void SessionWindow::openSshSession(const RemminaProfile &profile)
+{
+    PreferencesDocument preferences;
+    preferences.load();
+    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
+    const QString key = registryKeyFor(profile, tabMode);
+
+    SessionWindow *window = nullptr;
+    if (!key.isEmpty())
+        window = sessionWindows().value(key);
+    if (!window) {
+        window = new SessionWindow(key);
+        if (!key.isEmpty())
+            sessionWindows().insert(key, window);
+    }
+
+    window->addSshSession(profile);
+    window->show();
+    if (window->isMinimized())
+        window->showNormal();
+    window->raise();
+    window->activateWindow();
+}
+
+SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
+    : QMainWindow(parent), m_registryKey(std::move(registryKey))
+{
+    setAttribute(Qt::WA_DeleteOnClose);
+    setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina")));
+    resize(1100, 760);
+    m_tabs = new QTabWidget(this);
+    m_tabs->setTabsClosable(true);
+    m_tabs->setMovable(true);
+    m_tabs->setDocumentMode(true);
+    m_tabs->setElideMode(Qt::ElideRight);
+    setCentralWidget(m_tabs);
+    setupMenus();
+
+    connect(m_tabs, &QTabWidget::tabCloseRequested, this, &SessionWindow::closeTab);
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
+        updateWindowTitle();
+        if (auto *page = currentSshPage())
+            page->setFocus();
+    });
+    connect(this, &QObject::destroyed, this, [key = m_registryKey] {
+        if (!key.isEmpty())
+            sessionWindows().remove(key);
+    });
+    updateWindowTitle();
+}
+
+void SessionWindow::addSshSession(const RemminaProfile &profile)
+{
+    auto *page = new SshSessionPage(profile, m_tabs);
+    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("utilities-terminal")),
+                                     page->displayName());
+    m_tabs->setCurrentIndex(index);
+    m_tabs->setTabToolTip(index, profile.server);
+    connect(page, &SshSessionPage::displayTitleChanged, this,
+            [this, page](const QString &title) {
+        const int tab = m_tabs->indexOf(page);
+        if (tab >= 0)
+            m_tabs->setTabToolTip(tab, title);
+        if (page == currentSshPage())
+            updateWindowTitle();
+    });
+    connect(page, &SshSessionPage::statusChanged, this,
+            [this, page](const QString &status) {
+        if (page == currentSshPage())
+            statusBar()->showMessage(status);
+    });
+    updateWindowTitle();
+}
+
+SshSessionPage *SessionWindow::currentSshPage() const
+{
+    return qobject_cast<SshSessionPage *>(m_tabs ? m_tabs->currentWidget() : nullptr);
+}
+
+void SessionWindow::updateWindowTitle()
+{
+    if (auto *page = currentSshPage())
+        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+    else
+        setWindowTitle(tr("Remmina 会话"));
+}
+void SessionWindow::setupMenus()
+{
+    menuBar()->setNativeMenuBar(true);
+    auto *sessionMenu = menuBar()->addMenu(tr("会话(&S)"));
+    auto *reconnect = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
+    reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
+    connect(reconnect, &QAction::triggered, this, &SessionWindow::reconnectCurrent);
+    auto *sftp = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开 SFTP 文件"));
+    sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+    connect(sftp, &QAction::triggered, this, &SessionWindow::openCurrentSftp);
+    sessionMenu->addSeparator();
+    auto *previous = sessionMenu->addAction(tr("上一个标签页"));
+    previous->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")));
+    connect(previous, &QAction::triggered, this, &SessionWindow::previousTab);
+    auto *next = sessionMenu->addAction(tr("下一个标签页"));
+    next->setShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")));
+    connect(next, &QAction::triggered, this, &SessionWindow::nextTab);
+    sessionMenu->addSeparator();
+    auto *close = sessionMenu->addAction(QIcon::fromTheme("tab-close"), tr("关闭当前标签页"));
+    close->setShortcut(QKeySequence::Close);
+    connect(close, &QAction::triggered, this, &SessionWindow::closeCurrentTab);
+
+    auto *editMenu = menuBar()->addMenu(tr("编辑(&E)"));
+    auto *copy = editMenu->addAction(QIcon::fromTheme("edit-copy"), tr("复制"));
+    copy->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
+    connect(copy, &QAction::triggered, this, &SessionWindow::copyCurrent);
+    auto *paste = editMenu->addAction(QIcon::fromTheme("edit-paste"), tr("粘贴"));
+    paste->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
+    connect(paste, &QAction::triggered, this, &SessionWindow::pasteCurrent);
+    auto *find = editMenu->addAction(QIcon::fromTheme("edit-find"), tr("查找…"));
+    find->setShortcut(QKeySequence::Find);
+    connect(find, &QAction::triggered, this, &SessionWindow::findCurrent);
+
+    auto *viewMenu = menuBar()->addMenu(tr("视图(&V)"));
+    auto *zoomIn = viewMenu->addAction(QIcon::fromTheme("zoom-in"), tr("放大字体"));
+    zoomIn->setShortcut(QKeySequence::ZoomIn);
+    connect(zoomIn, &QAction::triggered, this, &SessionWindow::zoomInCurrent);
+    auto *zoomOut = viewMenu->addAction(QIcon::fromTheme("zoom-out"), tr("缩小字体"));
+    zoomOut->setShortcut(QKeySequence::ZoomOut);
+    connect(zoomOut, &QAction::triggered, this, &SessionWindow::zoomOutCurrent);
+    viewMenu->addSeparator();
+    auto *fullscreen = viewMenu->addAction(QIcon::fromTheme("view-fullscreen"), tr("全屏"));
+    fullscreen->setShortcut(Qt::Key_F11);
+    connect(fullscreen, &QAction::triggered, this, &SessionWindow::toggleFullscreen);
+}
+void SessionWindow::closeCurrentTab()
+{
+    if (m_tabs && m_tabs->currentIndex() >= 0)
+        closeTab(m_tabs->currentIndex());
+}
+
+void SessionWindow::closeTab(int index)
+{
+    QWidget *page = m_tabs->widget(index);
+    if (!page)
+        return;
+    m_tabs->removeTab(index);
+    page->deleteLater();
+    if (m_tabs->count() == 0)
+        close();
+}
+
+void SessionWindow::nextTab()
+{
+    if (m_tabs->count() > 1)
+        m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count());
+}
+
+void SessionWindow::previousTab()
+{
+    if (m_tabs->count() > 1)
+        m_tabs->setCurrentIndex((m_tabs->currentIndex() - 1 + m_tabs->count()) % m_tabs->count());
+}
+void SessionWindow::reconnectCurrent()
+{
+    if (auto *page = currentSshPage()) page->reconnect();
+}
+void SessionWindow::openCurrentSftp()
+{
+    if (auto *page = currentSshPage()) page->openSftp();
+}
+void SessionWindow::copyCurrent()
+{
+    if (auto *page = currentSshPage()) page->copy();
+}
+void SessionWindow::pasteCurrent()
+{
+    if (auto *page = currentSshPage()) page->paste();
+}
+void SessionWindow::findCurrent()
+{
+    if (auto *page = currentSshPage()) page->find();
+}
+void SessionWindow::zoomInCurrent()
+{
+    if (auto *page = currentSshPage()) page->zoomIn();
+}
+void SessionWindow::zoomOutCurrent()
+{
+    if (auto *page = currentSshPage()) page->zoomOut();
+}
+void SessionWindow::toggleFullscreen()
+{
+    isFullScreen() ? showNormal() : showFullScreen();
+}

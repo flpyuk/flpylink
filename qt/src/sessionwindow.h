@@ -1,0 +1,41 @@
+#pragma once
+
+#include <QMainWindow>
+
+#include "profilemodel.h"
+
+class QTabWidget;
+class SshSessionPage;
+
+class SessionWindow final : public QMainWindow {
+    Q_OBJECT
+
+public:
+    static void openSshSession(const RemminaProfile &profile);
+
+private:
+    explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
+    void setupMenus();
+    void addSshSession(const RemminaProfile &profile);
+    SshSessionPage *currentSshPage() const;
+    void updateWindowTitle();
+    static QString registryKeyFor(const RemminaProfile &profile, int tabMode);
+
+private slots:
+    void closeCurrentTab();
+    void closeTab(int index);
+    void nextTab();
+    void previousTab();
+    void reconnectCurrent();
+    void openCurrentSftp();
+    void copyCurrent();
+    void pasteCurrent();
+    void findCurrent();
+    void zoomInCurrent();
+    void zoomOutCurrent();
+    void toggleFullscreen();
+
+private:
+    QString m_registryKey;
+    QTabWidget *m_tabs = nullptr;
+};

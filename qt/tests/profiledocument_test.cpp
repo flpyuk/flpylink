@@ -72,6 +72,8 @@ int main(int argc, char **argv)
     fresh.setValue(QStringLiteral("name"), QStringLiteral("Fresh"));
     fresh.setValue(QStringLiteral("server"), QStringLiteral("host"));
     fresh.setValue(QStringLiteral("protocol"), QStringLiteral("SSH"));
+    fresh.setValue(QStringLiteral("password"), QStringLiteral("still-blocked"));
+    fresh.setSecretMarker(QStringLiteral("password"), true);
     const QString freshPath = dir.filePath(QStringLiteral("fresh.remmina"));
     if (!fresh.saveAs(freshPath, &error))
         return 9;
@@ -79,7 +81,9 @@ int main(int argc, char **argv)
     if (!freshBytes.startsWith("[remmina]\n") ||
         !freshBytes.contains("name=Fresh\n") ||
         !freshBytes.contains("server=host\n") ||
-        !freshBytes.contains("protocol=SSH\n"))
+        !freshBytes.contains("protocol=SSH\n") ||
+        !freshBytes.contains("password=.\n") ||
+        freshBytes.contains("still-blocked"))
         return 10;
 
     return 0;

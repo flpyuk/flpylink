@@ -36,3 +36,6 @@ build-qt/
 
 # Private QTermWidget development/runtime files
 .deps-terminal/
+
+# Private libsecret development/runtime files
+.deps-secret/

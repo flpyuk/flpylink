@@ -25,3 +25,4 @@ echo "Qt development dependencies prepared in $deps"
 
 "$repo/dev/bootstrap-kio-deps.sh"
 "$repo/dev/bootstrap-terminal-deps.sh"
+"$repo/dev/bootstrap-secret-deps.sh"

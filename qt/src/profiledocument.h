@@ -10,6 +10,7 @@ public:
     bool load(const QString &path, QString *error = nullptr);
     QString value(const QString &key) const;
     void setValue(const QString &key, const QString &value);
+    void setSecretMarker(const QString &key, bool stored);
 
     bool save(QString *error = nullptr);
     bool saveAs(const QString &path, QString *error = nullptr);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.8.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -78,7 +78,9 @@ if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6
     find_library(QTERMWIDGET_LIBRARY NAMES qtermwidget6
         PATHS "${REMMINA_QTERMWIDGET_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
     if(QTERMWIDGET_LIBRARY)
-        target_sources(remmina-qt PRIVATE src/sshsessionwindow.cpp src/sshsessionwindow.h)
+        target_sources(remmina-qt PRIVATE
+            src/sessionwindow.cpp src/sessionwindow.h
+            src/sshsessionpage.cpp src/sshsessionpage.h)
         target_include_directories(remmina-qt PRIVATE
             "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
         target_link_libraries(remmina-qt PRIVATE "${QTERMWIDGET_LIBRARY}")
@@ -90,12 +92,44 @@ if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6
             DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
         install(DIRECTORY "${REMMINA_QTERMWIDGET_DEPS}/share/qtermwidget6/color-schemes"
             DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
+        if(BUILD_TESTING)
+            add_executable(sessionwindow-tab-test
+                tests/sessionwindow_tab_test.cpp
+                src/sessionwindow.cpp src/sessionwindow.h
+                src/sshsessionpage.cpp src/sshsessionpage.h
+                src/preferencesdocument.cpp src/preferencesdocument.h)
+            target_include_directories(sessionwindow-tab-test PRIVATE
+                src "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
+            target_link_libraries(sessionwindow-tab-test PRIVATE
+                Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
+            add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
+            set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
         message(STATUS "Native Qt SSH terminal enabled")
     else()
         message(WARNING "QTermWidget library missing; native Qt SSH disabled")
     endif()
 else()
     message(STATUS "Native Qt SSH terminal disabled")
+endif()
+
+set(REMMINA_SECRET_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-secret/usr" CACHE PATH
+    "Private libsecret headers/runtime used by SSH askpass")
+if(EXISTS "${REMMINA_SECRET_DEPS}/include/libsecret-1/libsecret/secret.h")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GLIB2 REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
+    find_library(REMMINA_SECRET_LIBRARY NAMES secret-1
+        PATHS "${REMMINA_SECRET_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+    if(REMMINA_SECRET_LIBRARY)
+        qt_add_executable(remmina-qt-askpass src/secretaskpass.cpp)
+        target_include_directories(remmina-qt-askpass PRIVATE
+            "${REMMINA_SECRET_DEPS}/include/libsecret-1")
+        target_link_libraries(remmina-qt-askpass PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets PkgConfig::GLIB2 "${REMMINA_SECRET_LIBRARY}")
+        install(TARGETS remmina-qt-askpass RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
+        message(STATUS "Remmina libsecret askpass helper enabled")
+    endif()
 endif()
 
 install(TARGETS remmina-qt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)

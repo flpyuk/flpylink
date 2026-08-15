@@ -2,6 +2,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -12,6 +13,8 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QScrollArea>
 #include <QSizePolicy>
 #include <QTabWidget>
@@ -89,6 +92,14 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_username = new QLineEdit(basic);
     m_form->addRow(tr("用户名"), m_username);
 
+    m_password = new QLineEdit(basic);
+    m_password->setObjectName(QStringLiteral("passwordField"));
+    m_password->setEchoMode(QLineEdit::Password);
+    m_password->setPlaceholderText(m_originalPath.isEmpty()
+        ? tr("可选；保存到 Remmina Secret Service")
+        : tr("留空保持已保存密码不变；输入新密码可替换"));
+    m_form->addRow(tr("密码"), m_password);
+
     m_domain = new QLineEdit(basic);
     m_form->addRow(tr("RDP 域"), m_domain);
 
@@ -115,7 +126,7 @@ void ProfileEditor::buildUi(const QStringList &groups)
     buildRdpTab();
 
     auto *notice = new QLabel(
-        tr("敏感凭据（密码、私钥口令、网关密码、Smartcard PIN、Pass-the-Hash）不会由 Qt 编辑器解析、显示或修改。"),
+        tr("密码不会明文写入 .remmina 文件；输入的新密码会保存到与旧 Remmina 相同的 Secret Service。留空会保持已有密码不变。私钥口令、网关密码等其他敏感凭据仍不会显示。"),
         this);
     notice->setWordWrap(true);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -338,6 +349,36 @@ void ProfileEditor::choosePrivateKey()
         m_privateKey->setText(path);
 }
 
+bool ProfileEditor::updateSecret(const QString &path, const QString &key,
+                                 const QString &value, bool remove, QString *error)
+{
+    const QString helper = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/remmina-qt-askpass");
+    if (!QFileInfo::exists(helper)) {
+        if (error) *error = tr("找不到 Remmina Qt Secret Service helper：%1").arg(helper);
+        return false;
+    }
+
+    QProcess process;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), path);
+    env.insert(QStringLiteral("REMMINA_SECRET_KEY"), key);
+    process.setProcessEnvironment(env);
+    process.start(helper, {remove ? QStringLiteral("--delete") : QStringLiteral("--store")});
+    if (!process.waitForStarted(3000)) {
+        if (error) *error = process.errorString();
+        return false;
+    }
+    if (!remove) process.write(value.toUtf8());
+    process.closeWriteChannel();
+    if (!process.waitForFinished(10000) || process.exitCode() != 0) {
+        if (error) *error = tr("Secret Service 未能更新凭据。\n%1")
+            .arg(QString::fromUtf8(process.readAllStandardError()));
+        return false;
+    }
+    return true;
+}
+
 void ProfileEditor::saveProfile()
 {
     const QString name = m_name->text().trimmed();
@@ -345,6 +386,8 @@ void ProfileEditor::saveProfile()
     const QString protocol = m_protocol->currentText().trimmed();
     const QString group = m_group->currentText().trimmed();
     const QString username = m_username->text().trimmed();
+    const QString newPassword = m_password->text();
+    bool forgetPassword = false;
 
     if (name.isEmpty() || server.isEmpty() || protocol.isEmpty()) {
         QMessageBox::warning(this, tr("缺少必要信息"),
@@ -371,7 +414,8 @@ void ProfileEditor::saveProfile()
         setProfileBool(m_document, QStringLiteral("ssh_forward_x11"), m_x11Forward->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_copy_on_select"), m_copyOnSelect->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_allow_ssh_rsa"), m_allowSshRsa->isChecked());
-        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), m_sshForgetPassword->isChecked());
+        forgetPassword = m_sshForgetPassword->isChecked();
+        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), forgetPassword);
     } else if (protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0) {
         m_document.setValue(QStringLiteral("domain"), m_domain->text().trimmed());
         m_document.setValue(QStringLiteral("drive"), m_rdpDrive->text().trimmed());
@@ -394,8 +438,15 @@ void ProfileEditor::saveProfile()
         setProfileBool(m_document, QStringLiteral("multitransport"), m_multitransport->isChecked());
         setProfileBool(m_document, QStringLiteral("websockets"), m_websockets->isChecked());
         setProfileBool(m_document, QStringLiteral("allow_empty_pass"), m_allowEmptyPassword->isChecked());
-        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), m_rdpForgetPassword->isChecked());
+        forgetPassword = m_rdpForgetPassword->isChecked();
+        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), forgetPassword);
     }
+
+    if (forgetPassword)
+        m_document.setSecretMarker(QStringLiteral("password"), false);
+    else if (!newPassword.isEmpty())
+        m_document.setSecretMarker(QStringLiteral("password"), true);
+
     QString error;
     QString target = m_originalPath;
     if (target.isEmpty())
@@ -406,6 +457,17 @@ void ProfileEditor::saveProfile()
         return;
     }
 
+    if ((!newPassword.isEmpty() && !forgetPassword) ||
+        (forgetPassword && !m_originalPath.isEmpty())) {
+        QString secretError;
+        if (!updateSecret(target, QStringLiteral("password"), newPassword,
+                          forgetPassword, &secretError)) {
+            QMessageBox::warning(this, tr("配置已保存，但密码存储失败"), secretError);
+            return;
+        }
+    }
+
+    m_password->clear();
     m_savedPath = target;
     accept();
 }
