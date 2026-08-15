@@ -33,9 +33,16 @@ QVariant ProfileModel::data(const QModelIndex &index, int role) const
     if (role == Qt::UserRole)
         return profile.filePath;
     if (role == Qt::DecorationRole && index.column() == NameColumn) {
-        const QString icon = profile.protocol.compare("RDP", Qt::CaseInsensitive) == 0
-            ? QStringLiteral("krdc") : QStringLiteral("network-server");
-        return QIcon::fromTheme(icon);
+        QString iconName = QStringLiteral("computer");
+        if (profile.protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0)
+            iconName = QStringLiteral("utilities-terminal");
+        else if (profile.protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0)
+            iconName = QStringLiteral("folder");
+        else if (profile.protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0)
+            iconName = QStringLiteral("computer");
+        else if (profile.protocol.compare(QStringLiteral("VNC"), Qt::CaseInsensitive) == 0)
+            iconName = QStringLiteral("preferences-desktop-display");
+        return QIcon::fromTheme(iconName, QIcon::fromTheme(QStringLiteral("computer")));
     }
     if (role != Qt::DisplayRole)
         return {};

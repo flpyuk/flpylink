@@ -12,10 +12,13 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.3.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.0"));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina")));
+    if (QIcon::themeName().isEmpty())
+        QIcon::setThemeName(QStringLiteral("breeze"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina"),
+                                       QIcon::fromTheme(QStringLiteral("computer"))));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Experimental Qt 6 shell for Remmina"));

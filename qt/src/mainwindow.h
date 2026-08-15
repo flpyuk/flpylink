@@ -7,7 +7,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QModelIndex;
-class QTableView;
+class QListView;
 class QToolBar;
 class ProfileFilterModel;
 class ProfileModel;
@@ -45,7 +45,7 @@ private:
     QString m_backend;
     ProfileModel *m_model = nullptr;
     ProfileFilterModel *m_proxy = nullptr;
-    QTableView *m_table = nullptr;
+    QListView *m_list = nullptr;
     QListWidget *m_groups = nullptr;
     QLineEdit *m_search = nullptr;
     QLabel *m_menuStatus = nullptr;

@@ -32,7 +32,10 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
-#include <QTableView>
+#include <QListView>
+#include <QPainter>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -63,6 +66,87 @@ protected:
 
 private:
     QString m_group;
+};
+
+class ConnectionCardDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    {
+        return QSize(option.rect.width(), 78);
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        const bool selected = option.state & QStyle::State_Selected;
+        QRect card = option.rect.adjusted(6, 4, -6, -4);
+        QColor background = selected ? option.palette.highlight().color()
+                                     : option.palette.base().color();
+        if (selected)
+            background.setAlpha(42);
+        QColor border = selected ? option.palette.highlight().color()
+                                 : option.palette.mid().color();
+        painter->setPen(QPen(border, selected ? 1.5 : 1.0));
+        painter->setBrush(background);
+        painter->drawRoundedRect(card, 8, 8);
+
+        const int iconSize = 36;
+        const QRect iconRect(card.left() + 14, card.center().y() - iconSize / 2,
+                             iconSize, iconSize);
+        const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+        icon.paint(painter, iconRect);
+
+        const QString name = index.data(Qt::DisplayRole).toString();
+        const QString group = index.sibling(index.row(), ProfileModel::GroupColumn).data().toString();
+        const QString server = index.sibling(index.row(), ProfileModel::ServerColumn).data().toString();
+        const QString protocol = index.sibling(index.row(), ProfileModel::ProtocolColumn).data().toString();
+        const QString lastUsed = index.sibling(index.row(), ProfileModel::LastUsedColumn).data().toString();
+
+        const int textLeft = iconRect.right() + 14;
+        const int rightPadding = 14;
+        QFont titleFont = option.font;
+        titleFont.setBold(true);
+        titleFont.setPointSizeF(titleFont.pointSizeF() + 0.8);
+        painter->setFont(titleFont);
+        painter->setPen(option.palette.text().color());
+        const QFontMetrics titleMetrics(titleFont);
+        const int badgeWidth = qMax(54, option.fontMetrics.horizontalAdvance(protocol) + 20);
+        QRect titleRect(textLeft, card.top() + 10,
+                        card.right() - textLeft - badgeWidth - 24, 24);
+        painter->drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
+                          titleMetrics.elidedText(name, Qt::ElideRight, titleRect.width()));
+
+        QFont detailFont = option.font;
+        detailFont.setPointSizeF(qMax(8.0, detailFont.pointSizeF() - 0.5));
+        painter->setFont(detailFont);
+        painter->setPen(option.palette.placeholderText().color());
+        QString detail = server;
+        if (!group.isEmpty())
+            detail += QStringLiteral("  ·  ") + group;
+        if (!lastUsed.isEmpty())
+            detail += QStringLiteral("  ·  ") + lastUsed;
+        const QFontMetrics detailMetrics(detailFont);
+        QRect detailRect(textLeft, card.top() + 38, card.right() - textLeft - rightPadding, 22);
+        painter->drawText(detailRect, Qt::AlignVCenter | Qt::AlignLeft,
+                          detailMetrics.elidedText(detail, Qt::ElideRight, detailRect.width()));
+
+        QRect badge(card.right() - badgeWidth - rightPadding, card.top() + 10, badgeWidth, 24);
+        QColor badgeColor = option.palette.alternateBase().color();
+        if (selected)
+            badgeColor = option.palette.highlight().color().lighter(145);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(badgeColor);
+        painter->drawRoundedRect(badge, 12, 12);
+        painter->setPen(option.palette.text().color());
+        painter->setFont(option.font);
+        painter->drawText(badge, Qt::AlignCenter, protocol);
+        painter->restore();
+    }
 };
 
 MainWindow::MainWindow(QString backend, QWidget *parent)
@@ -199,30 +283,23 @@ void MainWindow::setupUi()
     m_search->setPlaceholderText(tr("搜索名称、服务器、协议或分组…"));
     contentLayout->addWidget(m_search);
 
-    m_table = new QTableView(contentPane);
-    m_table->setModel(m_proxy);
-    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setShowGrid(false);
-    m_table->setSortingEnabled(true);
-    m_table->setAlternatingRowColors(false);
-    m_table->setContextMenuPolicy(Qt::ActionsContextMenu);
-    m_table->verticalHeader()->hide();
-    m_table->verticalHeader()->setDefaultSectionSize(44);
-    m_table->horizontalHeader()->setHighlightSections(false);
-    m_table->horizontalHeader()->setStretchLastSection(false);
-    m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::NameColumn, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::GroupColumn, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::ServerColumn, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::ProtocolColumn, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(ProfileModel::LastUsedColumn, QHeaderView::ResizeToContents);
-    m_table->addAction(m_connectAction);
-    m_table->addAction(m_sftpAction);
-    m_table->addAction(m_editAction);
-    m_table->addAction(m_duplicateAction);
-    m_table->addAction(m_deleteAction);
-    contentLayout->addWidget(m_table, 1);
+    m_list = new QListView(contentPane);
+    m_list->setModel(m_proxy);
+    m_list->setModelColumn(ProfileModel::NameColumn);
+    m_list->setItemDelegate(new ConnectionCardDelegate(m_list));
+    m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_list->setContextMenuPolicy(Qt::ActionsContextMenu);
+    m_list->setSpacing(2);
+    m_list->setResizeMode(QListView::Adjust);
+    m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->addAction(m_connectAction);
+    m_list->addAction(m_sftpAction);
+    m_list->addAction(m_editAction);
+    m_list->addAction(m_duplicateAction);
+    m_list->addAction(m_deleteAction);
+    contentLayout->addWidget(m_list, 1);
     splitter->addWidget(groupsPane);
     splitter->addWidget(contentPane);
     splitter->setStretchFactor(0, 0);
@@ -237,18 +314,18 @@ void MainWindow::setupUi()
         m_proxy->setGroup(item ? item->data(Qt::UserRole).toString() : QString());
         updateStatus();
     });
-    connect(m_table, &QTableView::doubleClicked, this, [this](const QModelIndex &) {
+    connect(m_list, &QListView::doubleClicked, this, [this](const QModelIndex &) {
         if (m_defaultActionMode == 1)
             editSelected();
         else
             connectSelected();
     });
-    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged,
+    connect(m_list->selectionModel(), &QItemSelectionModel::selectionChanged,
             this, [this] { updateStatus(); });
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, [this] { updateStatus(); });
     connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, [this] { updateStatus(); });
 
-    m_table->sortByColumn(ProfileModel::NameColumn, Qt::AscendingOrder);
+    m_proxy->sort(ProfileModel::NameColumn, Qt::AscendingOrder);
 }
 void MainWindow::reloadProfiles()
 {
@@ -346,8 +423,10 @@ void MainWindow::selectProfilePath(const QString &path)
             continue;
         const QModelIndex proxy = m_proxy->mapFromSource(source);
         if (proxy.isValid()) {
-            m_table->selectRow(proxy.row());
-            m_table->scrollTo(proxy, QAbstractItemView::PositionAtCenter);
+            m_list->setCurrentIndex(proxy);
+            m_list->selectionModel()->select(
+                proxy, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            m_list->scrollTo(proxy, QAbstractItemView::PositionAtCenter);
         }
         break;
     }
@@ -356,9 +435,9 @@ void MainWindow::selectProfilePath(const QString &path)
 
 const RemminaProfile *MainWindow::selectedProfile() const
 {
-    if (!m_table || !m_table->selectionModel()->hasSelection())
+    if (!m_list || !m_list->selectionModel()->hasSelection())
         return nullptr;
-    const QModelIndex proxyIndex = m_table->selectionModel()->selectedRows().constFirst();
+    const QModelIndex proxyIndex = m_list->selectionModel()->selectedRows().constFirst();
     const QModelIndex sourceIndex = m_proxy->mapToSource(proxyIndex);
     return m_model->profileAt(sourceIndex.row());
 }
