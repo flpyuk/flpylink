@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.10.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.10.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,19 @@ if(WITH_KIO_SFTP AND EXISTS "${REMMINA_KIO_DEPS}/include/KF6/KIOCore/KIO/ListJob
                 "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
             target_link_libraries(sftp-auth-smoke-test PRIVATE
                 Qt6::Core Qt6::Network
+                "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
+
+            add_executable(sftp-page-smoke-test
+                tests/sftp_page_smoke_test.cpp
+                src/sftpsessionpage.cpp src/sftpsessionpage.h
+                src/profiledocument.cpp src/profiledocument.h)
+            target_include_directories(sftp-page-smoke-test PRIVATE
+                src
+                "${REMMINA_KIO_DEPS}/include/KF6/KIO"
+                "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
+                "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
+            target_link_libraries(sftp-page-smoke-test PRIVATE
+                Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
                 "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
         endif()
         message(STATUS "Qt/KIO SFTP browser enabled")

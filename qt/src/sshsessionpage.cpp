@@ -5,7 +5,9 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
+#include <QFont>
 #include <QFontDatabase>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
@@ -26,13 +28,19 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
     layout->addWidget(m_terminal);
     m_terminal->setHistorySize(10000);
     m_terminal->setScrollBarPosition(QTermWidgetInterface::ScrollBarRight);
-    m_terminal->setTerminalFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    QFont terminalFont(QStringLiteral("Hack"));
+    terminalFont.setStyleHint(QFont::Monospace);
+    terminalFont.setFixedPitch(true);
+    terminalFont.setPointSize(10);
+    m_terminal->setTerminalFont(terminalFont);
     m_terminal->setBlinkingCursor(true);
     m_terminal->setMargin(4);
     m_terminal->setAutoClose(false);
+    m_terminal->setConfirmMultilinePaste(false);
     m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
     QTimer::singleShot(0, m_terminal, [this] {
         m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
+        configureTerminalInteraction();
     });
 
     connect(m_terminal, &QTermWidget::finished, this, &SshSessionPage::onFinished);
@@ -45,6 +53,49 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
             [](const QUrl &url, bool) { QDesktopServices::openUrl(url); });
 
     startSession();
+}
+
+void SshSessionPage::configureTerminalInteraction()
+{
+    const auto widgets = m_terminal->findChildren<QWidget *>();
+    for (QWidget *widget : widgets) {
+        const QString className = QString::fromLatin1(widget->metaObject()->className());
+        if (!className.contains(QStringLiteral("TerminalDisplay")))
+            continue;
+        widget->setAcceptDrops(false);
+        widget->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(widget, &QWidget::customContextMenuRequested, this,
+                [this, widget](const QPoint &pos) { showTerminalContextMenu(widget, pos); });
+    }
+}
+
+void SshSessionPage::showTerminalContextMenu(QWidget *target, const QPoint &localPos)
+{
+    QMenu menu(this);
+    const QPoint globalPos = target->mapToGlobal(localPos);
+    const QPoint terminalPos = m_terminal->mapFromGlobal(globalPos);
+    const auto linkActions = m_terminal->filterActions(terminalPos);
+    for (QAction *action : linkActions)
+        menu.addAction(action);
+    if (!linkActions.isEmpty())
+        menu.addSeparator();
+
+    auto *copyAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("复制"));
+    copyAction->setEnabled(!m_terminal->selectedText().isEmpty());
+    connect(copyAction, &QAction::triggered, m_terminal, &QTermWidget::copyClipboard);
+    auto *pasteAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), tr("粘贴"));
+    connect(pasteAction, &QAction::triggered, m_terminal, &QTermWidget::pasteClipboard);
+    auto *findAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-find")), tr("查找…"));
+    connect(findAction, &QAction::triggered, m_terminal, &QTermWidget::toggleShowSearchBar);
+    auto *clearAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("清屏"));
+    connect(clearAction, &QAction::triggered, m_terminal, &QTermWidget::clear);
+
+    menu.addSeparator();
+    auto *sftpAction = menu.addAction(QIcon::fromTheme(QStringLiteral("folder-remote")), tr("打开 SFTP 文件"));
+    connect(sftpAction, &QAction::triggered, this, &SshSessionPage::openSftp);
+    auto *reconnectAction = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("重新连接"));
+    connect(reconnectAction, &QAction::triggered, this, &SshSessionPage::reconnect);
+    menu.exec(globalPos);
 }
 
 QString SshSessionPage::displayName() const

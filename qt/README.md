@@ -98,3 +98,11 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - SFTP reuses the profile username and existing Remmina Secret Service password without exposing the password in the address bar or drag URLs.
 - The packaged QTermWidget color-scheme directory is explicitly registered; the default terminal uses the dark BreezeModified/Konsole-like palette.
 - A live read-only SFTP authentication smoke test confirms the saved 8SE credentials can list the remote root without another password prompt.
+
+## 0.10.1 stability fixes
+
+- Disables QTermWidget terminal drop targets to avoid the Qt6/Wayland selected-text drag crash path.
+- Adds a Konsole-style SSH terminal context menu for copy, paste, search, clear, SFTP and reconnect.
+- Uses a fixed-pitch Hack terminal font and keeps the BreezeModified dark color scheme.
+- Removes the KIO automatic UI delegate from SFTP jobs; saved Remmina credentials are supplied directly and failures stay inside the session tab.
+- Adds a page-level SFTP smoke test so the actual SftpSessionPage authentication path can be verified.

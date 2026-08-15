@@ -36,15 +36,28 @@ int main(int argc, char **argv)
 
     int sessionWindowCount = 0;
     int tabCount = -1;
+    bool terminalDisplayFound = false;
+    bool terminalDropDisabled = false;
+    bool terminalContextMenu = false;
     for (QWidget *widget : QApplication::topLevelWidgets()) {
         if (auto *window = qobject_cast<SessionWindow *>(widget)) {
             ++sessionWindowCount;
             if (auto *tabs = window->findChild<QTabWidget *>())
                 tabCount = tabs->count();
+            for (QWidget *child : window->findChildren<QWidget *>()) {
+                const QString className = QString::fromLatin1(child->metaObject()->className());
+                if (!className.contains(QStringLiteral("TerminalDisplay")))
+                    continue;
+                terminalDisplayFound = true;
+                terminalDropDisabled = !child->acceptDrops();
+                terminalContextMenu = child->contextMenuPolicy() == Qt::CustomContextMenu;
+            }
             window->close();
         }
     }
 
     QDir(configRoot).removeRecursively();
-    return sessionWindowCount == 1 && tabCount == 2 ? 0 : 2;
+    const bool ok = sessionWindowCount == 1 && tabCount == 2 &&
+                    terminalDisplayFound && terminalDropDisabled && terminalContextMenu;
+    return ok ? 0 : 2;
 }

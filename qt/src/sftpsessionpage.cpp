@@ -2,10 +2,8 @@
 
 #include <KIO/CopyJob>
 #include <KIO/ListJob>
-#include <KIO/JobUiDelegateFactory>
 #include <KIO/UDSEntry>
 #include <KJob>
-#include <KJobUiDelegate>
 
 #include <QAbstractItemView>
 #include <QCoreApplication>
@@ -19,7 +17,6 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
-#include <QLibrary>
 #include <QLocale>
 #include <QMessageBox>
 #include <QMimeData>
@@ -38,20 +35,6 @@
 namespace {
 constexpr int UrlRole = Qt::UserRole + 1;
 constexpr int DirectoryRole = Qt::UserRole + 2;
-
-void attachKioUi(KIO::Job *job, QWidget *window)
-{
-    static QLibrary widgets(QStringLiteral("KF6KIOWidgets"), 6);
-    static bool attempted = false;
-    if (!attempted) {
-        widgets.setLoadHints(QLibrary::PreventUnloadHint);
-        widgets.load();
-        attempted = true;
-    }
-    if (auto *delegate = KIO::createDefaultJobUiDelegate(
-            KJobUiDelegate::AutoHandlingEnabled, window))
-        job->setUiDelegate(delegate);
-}
 
 class RemoteModel final : public QStandardItemModel {
 public:
@@ -334,7 +317,6 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
         }
     });
 
-    attachKioUi(job, this);
     connect(job, &KJob::result, this, [this](KJob *finished) {
         QString status;
         if (finished->error()) {
@@ -393,7 +375,6 @@ void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destinatio
     QUrl target = destination.isValid() ? destination : m_currentUrl;
     target.setPassword({});
     auto *job = KIO::copy(sources, authenticatedUrl(target), KIO::HideProgressInfo);
-    attachKioUi(job, this);
     QString status = tr("正在传输 %1 个项目…").arg(sources.size());
     m_status->setText(status);
     emit statusChanged(status);

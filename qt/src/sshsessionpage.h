@@ -34,6 +34,8 @@ private slots:
 
 private:
     void startSession();
+    void configureTerminalInteraction();
+    void showTerminalContextMenu(QWidget *target, const QPoint &localPos);
     QStringList sshArguments() const;
     QStringList sshEnvironment() const;
     static void splitServer(const QString &server, QString *host, QString *port);
