@@ -33,3 +33,6 @@ build-qt/
 
 # Private KDE/KIO development headers
 .deps-kio/
+
+# Private QTermWidget development/runtime files
+.deps-terminal/

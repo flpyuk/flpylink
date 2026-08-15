@@ -76,3 +76,9 @@ Nothing is installed automatically during development.
 
 - Fixed a selection-change crash caused by assuming `selectedRows()` was non-empty whenever the selection model reported a selection.
 - Added a regression test covering transient/non-column-zero selection states.
+
+## Native Qt SSH sessions
+
+SSH profiles now open in a Qt/QTermWidget session window instead of the GTK Remmina connection window. The session uses the system OpenSSH client and keeps copy/paste, search, zoom, fullscreen, reconnect and SFTP actions in the menu bar. RDP/VNC/SPICE still fall back to the mature Remmina backend.
+
+For password-auth profiles, saved Remmina secrets are intentionally not decoded by the Qt frontend yet; OpenSSH may prompt for the password inside the terminal. SSH identity-file, agent, compression, X11 forwarding, proxy command, certificate and strict host-key options are mapped from the profile.

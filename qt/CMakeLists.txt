@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.7.1 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,7 +70,35 @@ else()
     message(STATUS "Qt/KIO SFTP browser disabled")
 endif()
 
-install(TARGETS remmina-qt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+set(REMMINA_QTERMWIDGET_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-terminal/usr" CACHE PATH
+    "Private QTermWidget headers/runtime used by the native SSH session")
+option(WITH_QTERMWIDGET "Build the native Qt SSH terminal" ON)
+
+if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6/qtermwidget.h")
+    find_library(QTERMWIDGET_LIBRARY NAMES qtermwidget6
+        PATHS "${REMMINA_QTERMWIDGET_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
+    if(QTERMWIDGET_LIBRARY)
+        target_sources(remmina-qt PRIVATE src/sshsessionwindow.cpp src/sshsessionwindow.h)
+        target_include_directories(remmina-qt PRIVATE
+            "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
+        target_link_libraries(remmina-qt PRIVATE "${QTERMWIDGET_LIBRARY}")
+        target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_QTERMWIDGET=1)
+        set_target_properties(remmina-qt PROPERTIES INSTALL_RPATH "$ORIGIN")
+        install(FILES "${REMMINA_QTERMWIDGET_DEPS}/lib/x86_64-linux-gnu/libqtermwidget6.so.2.4.0"
+            DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt RENAME libqtermwidget6.so.2)
+        install(DIRECTORY "${REMMINA_QTERMWIDGET_DEPS}/share/qtermwidget6/kb-layouts"
+            DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
+        install(DIRECTORY "${REMMINA_QTERMWIDGET_DEPS}/share/qtermwidget6/color-schemes"
+            DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
+        message(STATUS "Native Qt SSH terminal enabled")
+    else()
+        message(WARNING "QTermWidget library missing; native Qt SSH disabled")
+    endif()
+else()
+    message(STATUS "Native Qt SSH terminal disabled")
+endif()
+
+install(TARGETS remmina-qt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
 install(FILES org.remmina.RemminaQt.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 

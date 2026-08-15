@@ -106,6 +106,13 @@ void ProfileModel::reload()
             profile.server = document.value(QStringLiteral("server"));
             profile.protocol = document.value(QStringLiteral("protocol"));
             profile.username = document.value(QStringLiteral("username"));
+            profile.sshAuth = document.value(QStringLiteral("ssh_auth")).toInt();
+            profile.sshPrivateKey = document.value(QStringLiteral("ssh_privatekey"));
+            profile.sshCertFile = document.value(QStringLiteral("ssh_certfile"));
+            profile.sshProxyCommand = document.value(QStringLiteral("ssh_proxycommand"));
+            profile.sshCompression = document.value(QStringLiteral("ssh_compression")).toInt() != 0;
+            profile.sshStrictHostKeyCheck = document.value(QStringLiteral("ssh_stricthostkeycheck")).toInt() != 0;
+            profile.sshForwardX11 = document.value(QStringLiteral("ssh_forward_x11")).toInt() != 0;
             profile.sshTunnelEnabled = document.value(QStringLiteral("ssh_tunnel_enabled")).toInt() != 0;
             profile.lastUsed = QFileInfo(path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
             m_profiles.push_back(std::move(profile));

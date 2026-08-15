@@ -24,3 +24,4 @@ ln -sf /usr/bin/qtpaths6 "$deps/usr/bin/x86_64-linux-gnu-qtpaths6"
 echo "Qt development dependencies prepared in $deps"
 
 "$repo/dev/bootstrap-kio-deps.sh"
+"$repo/dev/bootstrap-terminal-deps.sh"

@@ -3,6 +3,9 @@
 #include "profileeditor.h"
 #include "preferencesdialog.h"
 #include "preferencesdocument.h"
+#ifdef REMMINA_HAVE_QTERMWIDGET
+#include "sshsessionwindow.h"
+#endif
 #ifdef REMMINA_HAVE_KIO
 #include "sftpwindow.h"
 #endif
@@ -544,8 +547,20 @@ void MainWindow::launchBackend(const QStringList &arguments) const
 
 void MainWindow::connectSelected()
 {
-    if (const auto *profile = selectedProfile())
-        launchBackend({QStringLiteral("-c"), profile->filePath});
+    const auto *profile = selectedProfile();
+    if (!profile)
+        return;
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    if (profile->protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 &&
+        !profile->sshTunnelEnabled) {
+        auto *window = new SshSessionWindow(*profile);
+        window->show();
+        window->raise();
+        window->activateWindow();
+        return;
+    }
+#endif
+    launchBackend({QStringLiteral("-c"), profile->filePath});
 }
 
 void MainWindow::openSftpProfilePath(const QString &path)
@@ -749,5 +764,13 @@ void MainWindow::connectProfilePath(const QString &input)
         showMainWindow();
         return;
     }
-    launchBackend({QStringLiteral("-c"), info.absoluteFilePath()});
+
+    const QString path = info.absoluteFilePath();
+    selectProfilePath(path);
+    const auto *profile = selectedProfile();
+    if (profile && QFileInfo(profile->filePath).absoluteFilePath() == path) {
+        connectSelected();
+        return;
+    }
+    launchBackend({QStringLiteral("-c"), path});
 }
