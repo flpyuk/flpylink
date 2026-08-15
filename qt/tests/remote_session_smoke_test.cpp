@@ -1,4 +1,5 @@
 #include "profiledocument.h"
+#include "protocolhelpers.h"
 #include "rdpsessionpage.h"
 #include "vncsessionpage.h"
 
@@ -12,12 +13,19 @@
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    qputenv("REMMINA_QT_TEST_NO_PROMPT", "1");
     if (argc != 3) return 2;
     const QString protocol = QString::fromLocal8Bit(argv[1]).toUpper();
     const QString path = QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath();
     ProfileDocument doc;
     QString error;
     if (!doc.load(path, &error)) return 3;
+    const QByteArray savedPassword = lookupProfileSecret(path);
+    if (savedPassword.isEmpty()) {
+        std::fprintf(stderr, "saved password missing for test profile\n");
+        return 6;
+    }
+
     RemminaProfile profile;
     profile.filePath = path;
     profile.name = doc.value(QStringLiteral("name"));

@@ -466,6 +466,8 @@ bool RdpSessionPage::confirmCertificate(const QString &host, quint16 port,
 
 QByteArray RdpSessionPage::requestPassword(const QString &prompt)
 {
+    if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_NO_PROMPT"))
+        qFatal("Interactive RDP password prompt attempted in no-prompt test mode");
     bool ok = false;
     const QString password = QInputDialog::getText(this, tr("RDP 身份验证"), prompt,
                                                    QLineEdit::Password, {}, &ok);
