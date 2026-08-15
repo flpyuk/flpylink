@@ -5,6 +5,7 @@
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QTableView>
+#include <QTreeWidget>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QItemSelectionModel>
@@ -55,6 +56,7 @@ int main(int argc, char **argv)
 
     auto *view = page.findChild<QTableView *>();
     const int rows = view && view->model() ? view->model()->rowCount() : -1;
+    if (!view || view->dragEnabled()) return 7;
     std::printf("sftp-page-rows=%d\n", rows);
     std::printf("sftp-page-status=%s\n", finalStatus.toUtf8().constData());
     auto *address = page.findChild<QLineEdit *>();
@@ -130,5 +132,9 @@ int main(int argc, char **argv)
     page.openSelectedItem();
     openLoop.exec();
     std::printf("sftp-open-status=%s\n", finalStatus.toUtf8().constData());
-    return finalStatus.startsWith(QStringLiteral("已下载")) ? 0 : 9;
+    auto *queue = page.findChild<QTreeWidget *>(QStringLiteral("sftpTransferQueue"));
+    if (!queue || queue->topLevelItemCount() < 1) return 14;
+    QTreeWidgetItem *last = queue->topLevelItem(queue->topLevelItemCount() - 1);
+    if (!last || last->text(3) != QStringLiteral("已完成")) return 15;
+    return finalStatus.startsWith(QStringLiteral("已下载")) ? 0 : 16;
 }

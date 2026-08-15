@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QUrl>
+#include <QHash>
 #include <QVector>
 #include <QWidget>
 
@@ -12,6 +13,10 @@ class QLineEdit;
 class QStandardItemModel;
 class QTableView;
 class QMenu;
+class QPushButton;
+class QTreeWidget;
+class QTreeWidgetItem;
+class KJob;
 
 class SftpSessionPage final : public QWidget {
     Q_OBJECT
@@ -50,6 +55,13 @@ private:
     void setStatus(const QString &status);
     void uploadUrls(const QList<QUrl> &urls, const QUrl &destination = {});
     void updateActions();
+    QTreeWidgetItem *trackTransfer(KJob *job, const QString &operation, const QString &name);
+    KJob *selectedTransferJob() const;
+    void updateTransferControls();
+    void pauseSelectedTransfer();
+    void resumeSelectedTransfer();
+    void cancelSelectedTransfer();
+    void clearFinishedTransfers();
     QUrl authenticatedUrl(const QUrl &url) const;
     QByteArray savedPassword() const;
     static QUrl profileUrl(const RemminaProfile &profile);
@@ -69,6 +81,12 @@ private:
     QAction *m_homeAction = nullptr;
     QAction *m_uploadAction = nullptr;
     QAction *m_refreshAction = nullptr;
+    QTreeWidget *m_transfers = nullptr;
+    QPushButton *m_pauseTransfer = nullptr;
+    QPushButton *m_resumeTransfer = nullptr;
+    QPushButton *m_cancelTransfer = nullptr;
+    QPushButton *m_clearTransfers = nullptr;
+    QHash<QTreeWidgetItem *, KJob *> m_transferJobs;
     mutable QByteArray m_cachedPassword;
     mutable bool m_passwordLoaded = false;
 };

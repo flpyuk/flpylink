@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.11.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -138,6 +138,15 @@ if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6
                 Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
             add_test(NAME terminal-default-is-dark COMMAND terminal-style-test)
             set_tests_properties(terminal-default-is-dark PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+            add_executable(terminal-keyboard-test tests/terminal_keyboard_test.cpp)
+            target_include_directories(terminal-keyboard-test PRIVATE
+                "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
+            target_link_libraries(terminal-keyboard-test PRIVATE
+                Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
+            add_test(NAME terminal-keyboard-semantics COMMAND terminal-keyboard-test)
+            set_tests_properties(terminal-keyboard-semantics PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         endif()
         message(STATUS "Native Qt SSH terminal enabled")

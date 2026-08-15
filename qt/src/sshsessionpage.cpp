@@ -25,6 +25,7 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
     QTermWidget::addCustomColorSchemeDir(
         QCoreApplication::applicationDirPath() + QStringLiteral("/color-schemes"));
     m_terminal = new QTermWidget(0, this);
+    m_terminal->setKeyBindings(QStringLiteral("default"));
     layout->addWidget(m_terminal);
     m_terminal->setHistorySize(10000);
     m_terminal->setScrollBarPosition(QTermWidgetInterface::ScrollBarRight);

@@ -114,3 +114,10 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - SFTP has a File menu, upload toolbar button, and context menu for open/download/upload/new-folder/rename/delete/refresh.
 - Double-clicking a remote file downloads it through Remmina's authenticated KIO path to a local cache, then opens the local copy, avoiding a second SFTP authentication prompt from external file managers.
 - Remote delete is permanent and always asks for confirmation.
+
+## 0.12 SFTP transfer and terminal input fixes
+
+- Bundled QTermWidget now falls back to the application-private `kb-layouts` directory on Linux, restoring the full default keytab for arrows, navigation/function keys and keypad/NumLock semantics.
+- SFTP remote rows are no longer drag sources; local-to-remote drop upload remains supported without leaking an `sftp://` URL to external KIO/Dolphin.
+- SFTP transfers are tracked in an in-window queue with progress plus pause, resume, cancel and clear-completed controls.
+- Download/open paths keep authentication and remote transfer inside Remmina Qt; only the completed local cached file is handed to the system opener.

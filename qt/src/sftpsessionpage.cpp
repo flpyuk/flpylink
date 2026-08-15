@@ -31,6 +31,8 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QProgressBar>
+#include <QPushButton>
 #include <QStandardPaths>
 #include <QInputDialog>
 #include <QSet>
@@ -38,6 +40,7 @@
 #include <QStandardItemModel>
 #include <QTableView>
 #include <QToolBar>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -50,29 +53,6 @@ constexpr int DirectoryRole = Qt::UserRole + 2;
 class RemoteModel final : public QStandardItemModel {
 public:
     using QStandardItemModel::QStandardItemModel;
-    Qt::ItemFlags flags(const QModelIndex &index) const override
-    {
-        Qt::ItemFlags result = QStandardItemModel::flags(index);
-        if (index.isValid()) result |= Qt::ItemIsDragEnabled;
-        return result;
-    }
-
-    QMimeData *mimeData(const QModelIndexList &indexes) const override
-    {
-        auto *mime = new QMimeData;
-        QSet<int> rows;
-        for (const QModelIndex &index : indexes) {
-            if (index.isValid()) rows.insert(index.row());
-        }
-        QList<QUrl> urls;
-        for (int row : std::as_const(rows)) {
-            QUrl url = this->index(row, 0).data(UrlRole).toUrl();
-            url.setPassword({});
-            if (url.isValid()) urls.append(url);
-        }
-        mime->setUrls(urls);
-        return mime;
-    }
 };
 
 class DropTableView final : public QTableView {
@@ -167,10 +147,10 @@ void SftpSessionPage::setupUi()
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_view->setShowGrid(false);
     m_view->setSortingEnabled(true);
-    m_view->setDragEnabled(true);
+    m_view->setDragEnabled(false);
     m_view->setAcceptDrops(true);
     m_view->viewport()->setAcceptDrops(true);
-    m_view->setDragDropMode(QAbstractItemView::DragDrop);
+    m_view->setDragDropMode(QAbstractItemView::DropOnly);
     m_view->setDefaultDropAction(Qt::CopyAction);
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->verticalHeader()->hide();
@@ -180,10 +160,41 @@ void SftpSessionPage::setupUi()
     m_view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     root->addWidget(m_view, 1);
 
-    m_status = new QLabel(tr("可从 Dolphin 拖入文件上传，也可把远端文件拖回 Dolphin"), this);
+    m_status = new QLabel(tr("可拖入本地文件上传；远端文件请使用打开或下载，避免外部再次认证"), this);
     m_status->setContentsMargins(8, 4, 8, 4);
     m_status->installEventFilter(this);
     root->addWidget(m_status);
+
+    m_transfers = new QTreeWidget(this);
+    m_transfers->setObjectName(QStringLiteral("sftpTransferQueue"));
+    m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("进度"), tr("状态")});
+    m_transfers->setRootIsDecorated(false);
+    m_transfers->setAlternatingRowColors(true);
+    m_transfers->setMaximumHeight(180);
+    m_transfers->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_transfers->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_transfers->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_transfers->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    root->addWidget(m_transfers);
+
+    auto *transferButtons = new QHBoxLayout;
+    transferButtons->setContentsMargins(8, 4, 8, 6);
+    m_pauseTransfer = new QPushButton(QIcon::fromTheme("media-playback-pause"), tr("暂停"), this);
+    m_resumeTransfer = new QPushButton(QIcon::fromTheme("media-playback-start"), tr("继续"), this);
+    m_cancelTransfer = new QPushButton(QIcon::fromTheme("process-stop"), tr("终止"), this);
+    m_clearTransfers = new QPushButton(QIcon::fromTheme("edit-clear-history"), tr("清理完成"), this);
+    transferButtons->addWidget(m_pauseTransfer);
+    transferButtons->addWidget(m_resumeTransfer);
+    transferButtons->addWidget(m_cancelTransfer);
+    transferButtons->addStretch(1);
+    transferButtons->addWidget(m_clearTransfers);
+    root->addLayout(transferButtons);
+    connect(m_transfers, &QTreeWidget::itemSelectionChanged, this, &SftpSessionPage::updateTransferControls);
+    connect(m_pauseTransfer, &QPushButton::clicked, this, &SftpSessionPage::pauseSelectedTransfer);
+    connect(m_resumeTransfer, &QPushButton::clicked, this, &SftpSessionPage::resumeSelectedTransfer);
+    connect(m_cancelTransfer, &QPushButton::clicked, this, &SftpSessionPage::cancelSelectedTransfer);
+    connect(m_clearTransfers, &QPushButton::clicked, this, &SftpSessionPage::clearFinishedTransfers);
+    updateTransferControls();
 
     view->onUrlsDropped = [this](const QList<QUrl> &urls, const QUrl &destination) {
         uploadUrls(urls, destination);
@@ -482,6 +493,7 @@ void SftpSessionPage::openRemoteFile(const QUrl &url)
     const QString localPath = QDir(cacheRoot).filePath(fileName);
     auto *job = KIO::file_copy(authenticatedUrl(url), QUrl::fromLocalFile(localPath), -1,
                                KIO::Overwrite | KIO::HideProgressInfo);
+    trackTransfer(job, tr("打开"), fileName);
     setStatus(tr("正在下载并打开 %1 …").arg(fileName));
     connect(job, &KJob::result, this, [this, localPath, fileName](KJob *finished) {
         if (finished->error()) {
@@ -518,6 +530,7 @@ void SftpSessionPage::downloadSelected()
     QList<QUrl> sources;
     for (const QUrl &url : cleanUrls) sources.append(authenticatedUrl(url));
     auto *job = KIO::copy(sources, QUrl::fromLocalFile(folder), KIO::HideProgressInfo);
+    trackTransfer(job, tr("下载"), tr("%1 个项目").arg(sources.size()));
     setStatus(tr("正在下载 %1 个项目…").arg(sources.size()));
     connect(job, &KJob::result, this, [this](KJob *finished) {
         setStatus(finished->error() ? tr("下载失败：%1").arg(finished->errorText())
@@ -623,6 +636,7 @@ void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destinatio
     QUrl target = destination.isValid() ? destination : m_currentUrl;
     target.setPassword({});
     auto *job = KIO::copy(sources, authenticatedUrl(target), KIO::HideProgressInfo);
+    trackTransfer(job, tr("上传"), tr("%1 个项目").arg(sources.size()));
     setStatus(tr("正在上传 %1 个项目…").arg(sources.size()));
     connect(job, &KJob::percentChanged, this,
             [this](KJob *, unsigned long percent) {
@@ -636,6 +650,101 @@ void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destinatio
         setStatus(tr("传输完成"));
         refresh();
     });
+}
+
+QTreeWidgetItem *SftpSessionPage::trackTransfer(KJob *job, const QString &operation,
+                                                   const QString &name)
+{
+    if (!job || !m_transfers) return nullptr;
+    auto *item = new QTreeWidgetItem(m_transfers, {operation, name, QStringLiteral("0%"), tr("传输中")});
+    item->setData(0, Qt::UserRole, QStringLiteral("active"));
+    m_transferJobs.insert(item, job);
+    m_transfers->setCurrentItem(item);
+    connect(job, &KJob::percentChanged, this,
+            [this, item](KJob *, unsigned long percent) {
+        if (!m_transferJobs.contains(item)) return;
+        item->setText(2, QStringLiteral("%1%").arg(percent));
+    });
+    connect(job, &KJob::result, this, [this, item](KJob *finished) {
+        if (!m_transferJobs.contains(item)) return;
+        if (finished->property("remminaCancelled").toBool()) {
+            item->setText(3, tr("已终止"));
+            item->setData(0, Qt::UserRole, QStringLiteral("cancelled"));
+        } else if (finished->error()) {
+            item->setText(3, tr("失败：%1").arg(finished->errorText()));
+            item->setData(0, Qt::UserRole, QStringLiteral("failed"));
+        } else {
+            item->setText(2, QStringLiteral("100%"));
+            item->setText(3, tr("已完成"));
+            item->setData(0, Qt::UserRole, QStringLiteral("finished"));
+        }
+        m_transferJobs[item] = nullptr;
+        updateTransferControls();
+    });
+    updateTransferControls();
+    return item;
+}
+
+KJob *SftpSessionPage::selectedTransferJob() const
+{
+    if (!m_transfers) return nullptr;
+    QTreeWidgetItem *item = m_transfers->currentItem();
+    return item ? m_transferJobs.value(item, nullptr) : nullptr;
+}
+
+void SftpSessionPage::updateTransferControls()
+{
+    const KJob *job = selectedTransferJob();
+    const QTreeWidgetItem *item = m_transfers ? m_transfers->currentItem() : nullptr;
+    const QString state = item ? item->data(0, Qt::UserRole).toString() : QString();
+    if (m_pauseTransfer) m_pauseTransfer->setEnabled(job && state == QStringLiteral("active"));
+    if (m_resumeTransfer) m_resumeTransfer->setEnabled(job && state == QStringLiteral("paused"));
+    if (m_cancelTransfer) m_cancelTransfer->setEnabled(job != nullptr);
+    if (m_clearTransfers) m_clearTransfers->setEnabled(m_transfers && m_transfers->topLevelItemCount() > 0);
+}
+
+void SftpSessionPage::pauseSelectedTransfer()
+{
+    KJob *job = selectedTransferJob();
+    QTreeWidgetItem *item = m_transfers ? m_transfers->currentItem() : nullptr;
+    if (!job || !item) return;
+    if (job->suspend()) {
+        item->setText(3, tr("已暂停"));
+        item->setData(0, Qt::UserRole, QStringLiteral("paused"));
+    }
+    updateTransferControls();
+}
+
+void SftpSessionPage::resumeSelectedTransfer()
+{
+    KJob *job = selectedTransferJob();
+    QTreeWidgetItem *item = m_transfers ? m_transfers->currentItem() : nullptr;
+    if (!job || !item) return;
+    if (job->resume()) {
+        item->setText(3, tr("传输中"));
+        item->setData(0, Qt::UserRole, QStringLiteral("active"));
+    }
+    updateTransferControls();
+}
+
+void SftpSessionPage::cancelSelectedTransfer()
+{
+    KJob *job = selectedTransferJob();
+    if (!job) return;
+    job->setProperty("remminaCancelled", true);
+    job->kill(KJob::EmitResult);
+}
+
+void SftpSessionPage::clearFinishedTransfers()
+{
+    if (!m_transfers) return;
+    for (int i = m_transfers->topLevelItemCount() - 1; i >= 0; --i) {
+        QTreeWidgetItem *item = m_transfers->topLevelItem(i);
+        if (m_transferJobs.value(item, nullptr)) continue;
+        m_transferJobs.remove(item);
+        delete m_transfers->takeTopLevelItem(i);
+    }
+    updateTransferControls();
 }
 
 void SftpSessionPage::updateActions()
