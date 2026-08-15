@@ -38,6 +38,8 @@
 #include <QStandardPaths>
 #include <QInputDialog>
 #include <QSet>
+#include <QSettings>
+#include <QSplitter>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QTableView>
@@ -291,20 +293,28 @@ void SftpSessionPage::setupUi()
     m_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_view->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    root->addWidget(m_view, 1);
+    auto *splitter = new QSplitter(Qt::Vertical, this);
+    splitter->setObjectName(QStringLiteral("sftpContentTransferSplitter"));
+    splitter->setChildrenCollapsible(false);
+    splitter->addWidget(m_view);
 
-    m_transfers = new QTreeWidget(this);
+    auto *transferPane = new QWidget(splitter);
+    auto *transferPaneLayout = new QVBoxLayout(transferPane);
+    transferPaneLayout->setContentsMargins(0, 0, 0, 0);
+    transferPaneLayout->setSpacing(0);
+
+    m_transfers = new QTreeWidget(transferPane);
     m_transfers->setObjectName(QStringLiteral("sftpTransferQueue"));
     m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("大小"), tr("已传输"),
                                   tr("速度"), tr("ETA"), tr("进度"), tr("状态")});
     m_transfers->setRootIsDecorated(false);
     m_transfers->setAlternatingRowColors(true);
-    m_transfers->setMaximumHeight(210);
+    m_transfers->setMinimumHeight(70);
     m_transfers->header()->setSectionResizeMode(TransferOperation, QHeaderView::ResizeToContents);
     m_transfers->header()->setSectionResizeMode(TransferName, QHeaderView::Stretch);
     for (int column = TransferSize; column < TransferColumnCount; ++column)
         m_transfers->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-    root->addWidget(m_transfers);
+    transferPaneLayout->addWidget(m_transfers, 1);
 
     auto *transferButtons = new QHBoxLayout;
     transferButtons->setContentsMargins(8, 4, 8, 6);
@@ -317,7 +327,24 @@ void SftpSessionPage::setupUi()
     transferButtons->addWidget(m_cancelTransfer);
     transferButtons->addStretch(1);
     transferButtons->addWidget(m_clearTransfers);
-    root->addLayout(transferButtons);
+    transferPaneLayout->addLayout(transferButtons);
+    splitter->addWidget(transferPane);
+    splitter->setStretchFactor(0, 4);
+    splitter->setStretchFactor(1, 1);
+    root->addWidget(splitter, 1);
+
+    QSettings splitterSettings;
+    const QByteArray splitterState = splitterSettings.value(
+        QStringLiteral("sftp/transferSplitterState")).toByteArray();
+    if (!splitterState.isEmpty())
+        splitter->restoreState(splitterState);
+    else
+        splitter->setSizes({640, 180});
+    connect(splitter, &QSplitter::splitterMoved, this, [splitter](int, int) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("sftp/transferSplitterState"), splitter->saveState());
+    });
+
     connect(m_transfers, &QTreeWidget::itemSelectionChanged, this, &SftpSessionPage::updateTransferControls);
     connect(m_pauseTransfer, &QPushButton::clicked, this, &SftpSessionPage::pauseSelectedTransfer);
     connect(m_resumeTransfer, &QPushButton::clicked, this, &SftpSessionPage::resumeSelectedTransfer);

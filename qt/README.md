@@ -145,3 +145,10 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - The SFTP transfer queue now shows total size, transferred bytes, live transfer speed, ETA, percentage progress and state for uploads, downloads and cached-open downloads.
 - Metrics come directly from KJob/KIO byte counters and speed signals rather than UI-side polling; ETA is recalculated from remaining bytes and current throughput.
 - Pausing clears the live speed/ETA display, resuming restarts measurement, and completed jobs retain final size/transferred/progress information.
+
+## 0.15 profile duplication and resizable transfer pane
+
+- Duplicating a connection now copies its Remmina Secret Service credentials to the new profile path without exposing secret values through the main UI, logs, or profile file.
+- Password, SSH private-key passphrase, and RDP gateway password entries are copied when present; duplicating a profile with no saved secret continues to work normally.
+- The SFTP file list and transfer queue now use a vertical splitter, so the transfer pane can be resized interactively instead of being capped at a fixed height.
+- The chosen SFTP transfer-pane split position is persisted through Qt settings and restored for future SFTP tabs.

@@ -30,6 +30,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSortFilterProxyModel>
 #include <QSettings>
 #include <QSize>
@@ -620,6 +621,30 @@ void MainWindow::duplicateSelected()
         QMessageBox::critical(this, tr("复制失败"), error);
         return;
     }
+
+    const QString helper = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/remmina-qt-askpass");
+    if (QFileInfo::exists(helper)) {
+        QProcess secretCopy;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), profile->filePath);
+        secretCopy.setProcessEnvironment(env);
+        secretCopy.start(helper, {QStringLiteral("--copy-profile-secrets"), target});
+        if (!secretCopy.waitForStarted(3000) || !secretCopy.waitForFinished(10000)
+            || secretCopy.exitCode() != 0) {
+            QFile::remove(target);
+            QMessageBox::critical(
+                this, tr("复制失败"),
+                tr("连接配置已复制，但保存的密码无法复制到新连接，因此已撤销复制。"));
+            return;
+        }
+    } else {
+        QFile::remove(target);
+        QMessageBox::critical(this, tr("复制失败"),
+                              tr("找不到 Secret Service helper，无法安全复制保存的密码。"));
+        return;
+    }
+
     reloadProfiles();
     selectProfilePath(target);
 }

@@ -69,6 +69,30 @@ static bool deleteSecret(const QByteArray &path, const QByteArray &key)
     return ok;
 }
 
+static bool copyProfileSecrets(const QByteArray &sourcePath, const QByteArray &targetPath)
+{
+    if (sourcePath.isEmpty() || targetPath.isEmpty())
+        return false;
+    static const QByteArray keys[] = {
+        QByteArrayLiteral("password"),
+        QByteArrayLiteral("ssh_passphrase"),
+        QByteArrayLiteral("gateway_password"),
+    };
+    QList<QByteArray> copiedKeys;
+    for (const QByteArray &key : keys) {
+        const QByteArray secret = lookupSecret(sourcePath, key);
+        if (secret.isEmpty())
+            continue;
+        if (!storeSecret(targetPath, key, secret)) {
+            for (const QByteArray &copiedKey : copiedKeys)
+                deleteSecret(targetPath, copiedKey);
+            return false;
+        }
+        copiedKeys.append(key);
+    }
+    return true;
+}
+
 static bool isHostConfirmation(const QString &prompt)
 {
     return prompt.contains(QStringLiteral("yes/no"), Qt::CaseInsensitive) ||
@@ -104,6 +128,8 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && std::strcmp(argv[1], "--delete") == 0)
         return deleteSecret(profilePath, requestedKey) ? 0 : 1;
+    if (argc > 2 && std::strcmp(argv[1], "--copy-profile-secrets") == 0)
+        return copyProfileSecrets(profilePath, QByteArray(argv[2])) ? 0 : 1;
 
     if (argc > 1 && std::strcmp(argv[1], "--check") == 0) {
         return lookupSecret(profilePath, requestedKey).isEmpty() ? 1 : 0;

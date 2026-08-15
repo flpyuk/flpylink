@@ -8,9 +8,11 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QSplitter>
 #include <QTableView>
 #include <QTreeWidget>
 #include <QLineEdit>
+#include <QLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QItemSelectionModel>
@@ -68,6 +70,18 @@ int main(int argc, char **argv)
     auto *view = page.findChild<QTableView *>();
     const int rows = view && view->model() ? view->model()->rowCount() : -1;
     if (!view) return 7;
+    auto *splitter = page.findChild<QSplitter *>(QStringLiteral("sftpContentTransferSplitter"));
+    if (!splitter || splitter->orientation() != Qt::Vertical) return 21;
+    page.resize(1000, 720);
+    if (page.layout()) page.layout()->activate();
+    splitter->setSizes({520, 120});
+    QApplication::processEvents();
+    const QList<int> smallQueue = splitter->sizes();
+    splitter->setSizes({260, 380});
+    QApplication::processEvents();
+    const QList<int> largeQueue = splitter->sizes();
+    if (smallQueue.size() != 2 || largeQueue.size() != 2 || largeQueue[1] <= smallQueue[1]) return 22;
+    std::printf("sftp-splitter-small=%d large=%d\n", smallQueue[1], largeQueue[1]);
     std::printf("sftp-page-rows=%d\n", rows);
     std::printf("sftp-page-first-status=%s\n", firstStatus.toUtf8().constData());
     std::printf("sftp-page-status=%s\n", finalStatus.toUtf8().constData());
