@@ -8,7 +8,6 @@
 #include "profilemodel.h"
 
 class QAction;
-class QLabel;
 class QLineEdit;
 class QStandardItemModel;
 class QTableView;
@@ -81,7 +80,6 @@ private:
     QLineEdit *m_address = nullptr;
     QTableView *m_view = nullptr;
     QStandardItemModel *m_model = nullptr;
-    QLabel *m_status = nullptr;
     QAction *m_backAction = nullptr;
     QAction *m_upAction = nullptr;
     QAction *m_forwardAction = nullptr;
@@ -98,6 +96,7 @@ private:
     QString m_sshfsMountDir;
     QString m_sshfsUnitName;
     bool m_sshfsReady = false;
+    bool m_suppressesSshAgent = false;
     bool m_sshfsStarting = false;
     int m_sshfsPollCount = 0;
     mutable QByteArray m_cachedPassword;

@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "sshagentenvironment.h"
 
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
@@ -23,7 +24,6 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QItemSelectionModel>
-#include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
@@ -170,8 +170,12 @@ protected:
 SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
     : QWidget(parent), m_profile(profile)
 {
+    if (m_profile.sshAuth == 0 || m_profile.sshAuth == 5) {
+        RemminaQtSshAgent::acquirePasswordSftpSuppression();
+        m_suppressesSshAgent = true;
+    }
     setupUi();
-    loadUrl(profileUrl(profile), false);
+    QTimer::singleShot(0, this, [this] { loadUrl(profileUrl(m_profile), false); });
 }
 
 SftpSessionPage::~SftpSessionPage()
@@ -181,6 +185,8 @@ SftpSessionPage::~SftpSessionPage()
     // logout. Tests request explicit cleanup through this environment switch.
     if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_CLEANUP_SSHFS"))
         stopSshfsMount();
+    if (m_suppressesSshAgent)
+        RemminaQtSshAgent::releasePasswordSftpSuppression();
 }
 
 QString SftpSessionPage::displayName() const
@@ -250,11 +256,6 @@ void SftpSessionPage::setupUi()
     m_view->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     root->addWidget(m_view, 1);
-
-    m_status = new QLabel(tr("可拖入本地文件上传；正在准备安全的远端拖出挂载…"), this);
-    m_status->setContentsMargins(8, 4, 8, 4);
-    m_status->installEventFilter(this);
-    root->addWidget(m_status);
 
     m_transfers = new QTreeWidget(this);
     m_transfers->setObjectName(QStringLiteral("sftpTransferQueue"));
@@ -390,7 +391,6 @@ QUrl SftpSessionPage::authenticatedUrl(const QUrl &url) const
 
 void SftpSessionPage::setStatus(const QString &status)
 {
-    m_status->setText(status);
     emit statusChanged(status);
 }
 

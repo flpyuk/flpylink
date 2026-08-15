@@ -1,4 +1,5 @@
 #include "sshsessionpage.h"
+#include "sshagentenvironment.h"
 
 #include <qtermwidget.h>
 
@@ -167,6 +168,11 @@ QStringList SshSessionPage::sshArguments() const
 QStringList SshSessionPage::sshEnvironment() const
 {
     QStringList env = QProcessEnvironment::systemEnvironment().toStringList();
+    const QByteArray agentSocket = RemminaQtSshAgent::socketForSshChild();
+    if (!agentSocket.isEmpty()) {
+        env.removeIf([](const QString &entry) { return entry.startsWith(QStringLiteral("SSH_AUTH_SOCK=")); });
+        env << (QStringLiteral("SSH_AUTH_SOCK=") + QString::fromLocal8Bit(agentSocket));
+    }
     const QString askpass = QCoreApplication::applicationDirPath()
         + QStringLiteral("/remmina-qt-askpass");
     if (QFileInfo::exists(askpass)) {

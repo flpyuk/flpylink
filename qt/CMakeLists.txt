@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.13.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.13.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,13 @@ include(CTest)
 include(GNUInstallDirs)
 
 find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets DBus Network)
+
+if(BUILD_TESTING)
+    add_executable(sshagent-environment-test tests/sshagent_environment_test.cpp)
+    target_include_directories(sshagent-environment-test PRIVATE src)
+    target_link_libraries(sshagent-environment-test PRIVATE Qt6::Core)
+    add_test(NAME sshagent-password-sftp-isolation COMMAND sshagent-environment-test)
+endif()
 
 qt_add_executable(remmina-qt
     src/main.cpp

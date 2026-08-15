@@ -132,3 +132,10 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - SSHFS mounts are read-only: explicit uploads, renames and deletes continue through Remmina Qt's authenticated KIO transfer path.
 - The mount is profile-level and intentionally survives closing an SFTP tab so an external copy is not interrupted; the user service lifetime naturally ends at logout.
 - If `sshfs` or user-systemd is unavailable, browsing/open/download/upload continue to work and remote drag-out remains disabled.
+
+## 0.13.1 SFTP authentication reliability
+
+- Password/keyboard-interactive SFTP pages isolate KF6/libssh from `SSH_AUTH_SOCK`, preventing GCR SSH Agent probing from delaying the connection and eventually producing a false authentication failure.
+- Native SSH terminals preserve the original agent socket for agent/key-based SSH sessions even while a password SFTP tab is open.
+- SFTP status text now appears only in the SessionWindow status bar; the duplicate page-level status label was removed.
+- Initial SFTP loading is deferred until the page is attached to the SessionWindow, so the bottom status bar receives the first “正在读取…” message.

@@ -11,6 +11,7 @@
 #include <QTableView>
 #include <QTreeWidget>
 #include <QLineEdit>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QItemSelectionModel>
 #include <QTimer>
@@ -46,6 +47,7 @@ int main(int argc, char **argv)
     SftpSessionPage page(profile);
     QEventLoop loop;
     QString finalStatus;
+    QString firstStatus;
     bool listingSucceeded = false;
     QTimer timeout;
     timeout.setSingleShot(true);
@@ -53,6 +55,7 @@ int main(int argc, char **argv)
 
     QObject::connect(&page, &SftpSessionPage::statusChanged, &loop,
                      [&](const QString &status) {
+        if (firstStatus.isEmpty()) firstStatus = status;
         finalStatus = status;
         if (status.contains(QStringLiteral("个项目")))
             listingSucceeded = true;
@@ -66,12 +69,19 @@ int main(int argc, char **argv)
     const int rows = view && view->model() ? view->model()->rowCount() : -1;
     if (!view) return 7;
     std::printf("sftp-page-rows=%d\n", rows);
+    std::printf("sftp-page-first-status=%s\n", firstStatus.toUtf8().constData());
     std::printf("sftp-page-status=%s\n", finalStatus.toUtf8().constData());
+    const auto directLabels = page.findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
+    std::printf("sftp-page-direct-labels=%d\n", int(directLabels.size()));
     auto *address = page.findChild<QLineEdit *>();
     if (address) std::printf("sftp-page-address=%s\n", address->text().toUtf8().constData());
 
     if (finalStatus.isEmpty())
         return 4;
+    if (!firstStatus.startsWith(QStringLiteral("正在读取")))
+        return 18;
+    if (!directLabels.isEmpty())
+        return 19;
     if (finalStatus.startsWith(QStringLiteral("读取失败")))
         return 5;
     if (!listingSucceeded || rows < 0)
