@@ -6,18 +6,22 @@
 
 class QTabWidget;
 class SshSessionPage;
+class SftpSessionPage;
 
 class SessionWindow final : public QMainWindow {
     Q_OBJECT
 
 public:
     static void openSshSession(const RemminaProfile &profile);
+    static void openSftpSession(const RemminaProfile &profile);
 
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
     void addSshSession(const RemminaProfile &profile);
+    void addSftpSession(const RemminaProfile &profile);
     SshSessionPage *currentSshPage() const;
+    SftpSessionPage *currentSftpPage() const;
     void updateWindowTitle();
     static QString registryKeyFor(const RemminaProfile &profile, int tabMode);
 

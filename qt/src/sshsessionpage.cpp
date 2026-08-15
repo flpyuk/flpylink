@@ -2,10 +2,6 @@
 
 #include <qtermwidget.h>
 
-#ifdef REMMINA_HAVE_KIO
-#include "sftpwindow.h"
-#endif
-
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
@@ -13,6 +9,7 @@
 #include <QMessageBox>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -23,6 +20,8 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
+    QTermWidget::addCustomColorSchemeDir(
+        QCoreApplication::applicationDirPath() + QStringLiteral("/color-schemes"));
     m_terminal = new QTermWidget(0, this);
     layout->addWidget(m_terminal);
     m_terminal->setHistorySize(10000);
@@ -31,8 +30,10 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
     m_terminal->setBlinkingCursor(true);
     m_terminal->setMargin(4);
     m_terminal->setAutoClose(false);
-    if (m_terminal->getAvailableColorSchemes().contains(QStringLiteral("WhiteOnBlack")))
-        m_terminal->setColorScheme(QStringLiteral("WhiteOnBlack"));
+    m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
+    QTimer::singleShot(0, m_terminal, [this] {
+        m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
+    });
 
     connect(m_terminal, &QTermWidget::finished, this, &SshSessionPage::onFinished);
     connect(m_terminal, &QTermWidget::titleChanged, this, [this] {
@@ -165,12 +166,5 @@ void SshSessionPage::zoomOut() { m_terminal->zoomOut(); }
 
 void SshSessionPage::openSftp()
 {
-#ifdef REMMINA_HAVE_KIO
-    auto *window = new SftpWindow(m_profile, this);
-    window->show();
-    window->raise();
-    window->activateWindow();
-#else
-    QMessageBox::information(this, tr("SFTP 未启用"), tr("当前构建没有启用 KIO SFTP。"));
-#endif
+    emit sftpRequested(m_profile);
 }

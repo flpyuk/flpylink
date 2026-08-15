@@ -4,7 +4,7 @@ This directory contains the experimental Qt 6 / KDE frontend for Remmina.
 It is built as a standalone target so the mature GTK/protocol implementation
 can keep working while UI pieces are migrated incrementally.
 
-## Current stage (0.6)
+## Current stage (0.10)
 
 - Native Qt Widgets/Breeze main window with groups, search and sorting.
 - Modern card-based connection list instead of the legacy spreadsheet-style table.
@@ -21,10 +21,10 @@ can keep working while UI pieces are migrated incrementally.
 - Password/passphrase fields are preserved as opaque text and never parsed,
   displayed or changed by the Qt editor.
 - Duplicate profiles and recoverable removal into `remmina/.trash`.
-- KIO-powered SFTP browser for SSH/SFTP profiles.
+- KIO-powered SFTP session pages for SSH/SFTP profiles, integrated into the shared tabbed session window.
 - Dolphin → SFTP drag-and-drop upload, including dropping onto subfolders.
 - SFTP → Dolphin URI drag-out for KDE-native downloads/copies.
-- Actual RDP/SSH desktop sessions still launch through the Remmina backend.
+- SSH sessions are native Qt/QTermWidget tabs; RDP/VNC/SPICE still use the Remmina backend.
 ## Development
 
 ```bash
@@ -45,8 +45,8 @@ Set `REMMINA_BACKEND=/path/to/remmina` to test another backend build.
 
 ## Current limitations
 
-- The remote desktop/session window itself is not Qt yet.
-- Password storage and authentication prompts remain owned by Remmina/KDE.
+- RDP/VNC/SPICE session pages are not Qt yet; SSH and SFTP are native Qt tabs.
+- Remmina libsecret passwords are reused by Qt SSH and SFTP; RDP/VNC credentials remain owned by the legacy backend.
 - KIO SFTP currently supports direct SSH/SFTP profiles only; Remmina-specific
   SSH tunnel configuration is detected and refused instead of being bypassed.
 - Protocol-specific advanced editor pages are still being migrated.
@@ -81,7 +81,7 @@ Nothing is installed automatically during development.
 
 SSH profiles now open in a Qt/QTermWidget session window instead of the GTK Remmina connection window. The session uses the system OpenSSH client and keeps copy/paste, search, zoom, fullscreen, reconnect and SFTP actions in the menu bar. RDP/VNC/SPICE still fall back to the mature Remmina backend.
 
-For password-auth profiles, saved Remmina secrets are intentionally not decoded by the Qt frontend yet; OpenSSH may prompt for the password inside the terminal. SSH identity-file, agent, compression, X11 forwarding, proxy command, certificate and strict host-key options are mapped from the profile.
+For password-auth profiles, saved Remmina secrets are reused through the original `org.remmina.Password` Secret Service schema. SSH identity-file, agent, compression, X11 forwarding, proxy command, certificate and strict host-key options are mapped from the profile.
 
 ## Native session framework
 
@@ -91,3 +91,10 @@ For password-auth profiles, saved Remmina secrets are intentionally not decoded 
 - SSH_ASKPASS keeps saved passwords out of argv, environment values, logs, and `.remmina` files.
 - The Qt profile editor can replace/store passwords in the same Secret Service; leaving the field empty preserves the existing secret.
 - RDP/VNC/SPICE still fall back to the legacy backend until their Qt session pages are implemented.
+
+## 0.10 session integration
+
+- SFTP now opens as a tab in the shared Qt SessionWindow instead of a separate window.
+- SFTP reuses the profile username and existing Remmina Secret Service password without exposing the password in the address bar or drag URLs.
+- The packaged QTermWidget color-scheme directory is explicitly registered; the default terminal uses the dark BreezeModified/Konsole-like palette.
+- A live read-only SFTP authentication smoke test confirms the saved 8SE credentials can list the remote root without another password prompt.

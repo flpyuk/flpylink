@@ -6,9 +6,6 @@
 #ifdef REMMINA_HAVE_QTERMWIDGET
 #include "sessionwindow.h"
 #endif
-#ifdef REMMINA_HAVE_KIO
-#include "sftpwindow.h"
-#endif
 
 #include <QAction>
 #include <QApplication>
@@ -583,14 +580,11 @@ void MainWindow::openSftp()
                "因此不会绕过隧道直接连接。普通 Remmina 连接仍可正常使用。"));
         return;
     }
-#ifdef REMMINA_HAVE_KIO
-    auto *window = new SftpWindow(*profile, this);
-    window->show();
-    window->raise();
-    window->activateWindow();
+#if defined(REMMINA_HAVE_KIO) && defined(REMMINA_HAVE_QTERMWIDGET)
+    SessionWindow::openSftpSession(*profile);
 #else
     QMessageBox::information(this, tr("SFTP 未启用"),
-                             tr("当前构建没有启用 KDE KIO SFTP 支持。"));
+                             tr("当前构建没有启用 Qt 标签页 SFTP 支持。"));
 #endif
 }
 

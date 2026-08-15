@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.9.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.10.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,7 +44,7 @@ if(WITH_KIO_SFTP AND EXISTS "${REMMINA_KIO_DEPS}/include/KF6/KIOCore/KIO/ListJob
     find_library(KF6_COREADDONS_LIBRARY NAMES KF6CoreAddons
         PATHS "${REMMINA_KIO_DEPS}/lib/x86_64-linux-gnu" NO_DEFAULT_PATH)
     if(KF6_KIOCORE_LIBRARY AND KF6_COREADDONS_LIBRARY)
-        target_sources(remmina-qt PRIVATE src/sftpwindow.cpp src/sftpwindow.h)
+        target_sources(remmina-qt PRIVATE src/sftpsessionpage.cpp src/sftpsessionpage.h)
         target_include_directories(remmina-qt PRIVATE
             "${REMMINA_KIO_DEPS}/include/KF6/KIO"
             "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
@@ -61,6 +61,18 @@ if(WITH_KIO_SFTP AND EXISTS "${REMMINA_KIO_DEPS}/include/KF6/KIOCore/KIO/ListJob
             target_link_libraries(kio-smoke-test PRIVATE Qt6::Core Qt6::Network
                 "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
             add_test(NAME kio-copy-list-smoke COMMAND kio-smoke-test)
+
+            add_executable(sftp-auth-smoke-test
+                tests/sftp_auth_smoke_test.cpp
+                src/profiledocument.cpp src/profiledocument.h)
+            target_include_directories(sftp-auth-smoke-test PRIVATE
+                src
+                "${REMMINA_KIO_DEPS}/include/KF6/KIO"
+                "${REMMINA_KIO_DEPS}/include/KF6/KIOCore"
+                "${REMMINA_KIO_DEPS}/include/KF6/KCoreAddons")
+            target_link_libraries(sftp-auth-smoke-test PRIVATE
+                Qt6::Core Qt6::Network
+                "${KF6_KIOCORE_LIBRARY}" "${KF6_COREADDONS_LIBRARY}")
         endif()
         message(STATUS "Qt/KIO SFTP browser enabled")
     else()
@@ -104,6 +116,15 @@ if(WITH_QTERMWIDGET AND EXISTS "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6
                 Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
             add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
             set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+            add_executable(terminal-style-test tests/terminal_style_test.cpp)
+            target_include_directories(terminal-style-test PRIVATE
+                "${REMMINA_QTERMWIDGET_DEPS}/include/qtermwidget6")
+            target_link_libraries(terminal-style-test PRIVATE
+                Qt6::Core Qt6::Gui Qt6::Widgets "${QTERMWIDGET_LIBRARY}")
+            add_test(NAME terminal-default-is-dark COMMAND terminal-style-test)
+            set_tests_properties(terminal-default-is-dark PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         endif()
         message(STATUS "Native Qt SSH terminal enabled")

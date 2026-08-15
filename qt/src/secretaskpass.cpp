@@ -108,6 +108,14 @@ int main(int argc, char **argv)
     if (argc > 1 && std::strcmp(argv[1], "--check") == 0) {
         return lookupSecret(profilePath, requestedKey).isEmpty() ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "--lookup") == 0) {
+        const QByteArray secret = lookupSecret(profilePath, requestedKey);
+        if (secret.isEmpty())
+            return 1;
+        std::fwrite(secret.constData(), 1, size_t(secret.size()), stdout);
+        std::fflush(stdout);
+        return 0;
+    }
 
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Remmina Qt Askpass"));

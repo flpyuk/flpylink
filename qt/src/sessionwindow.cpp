@@ -2,6 +2,9 @@
 
 #include "preferencesdocument.h"
 #include "sshsessionpage.h"
+#ifdef REMMINA_HAVE_KIO
+#include "sftpsessionpage.h"
+#endif
 
 #include <QAction>
 #include <QHash>
@@ -53,6 +56,32 @@ void SessionWindow::openSshSession(const RemminaProfile &profile)
     window->activateWindow();
 }
 
+#ifdef REMMINA_HAVE_KIO
+void SessionWindow::openSftpSession(const RemminaProfile &profile)
+{
+    PreferencesDocument preferences;
+    preferences.load();
+    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
+    RemminaProfile routed = profile;
+    routed.protocol = QStringLiteral("SFTP");
+    const QString key = registryKeyFor(routed, tabMode);
+
+    SessionWindow *window = nullptr;
+    if (!key.isEmpty()) window = sessionWindows().value(key);
+    if (!window) {
+        window = new SessionWindow(key);
+        if (!key.isEmpty()) sessionWindows().insert(key, window);
+    }
+    window->addSftpSession(profile);
+    window->show();
+    if (window->isMinimized()) window->showNormal();
+    window->raise();
+    window->activateWindow();
+}
+#else
+void SessionWindow::openSftpSession(const RemminaProfile &) {}
+#endif
+
 SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
     : QMainWindow(parent), m_registryKey(std::move(registryKey))
 {
@@ -100,20 +129,64 @@ void SessionWindow::addSshSession(const RemminaProfile &profile)
         if (page == currentSshPage())
             statusBar()->showMessage(status);
     });
+#ifdef REMMINA_HAVE_KIO
+    connect(page, &SshSessionPage::sftpRequested, this,
+            [this](const RemminaProfile &requested) { addSftpSession(requested); });
+#endif
     updateWindowTitle();
 }
+
+#ifdef REMMINA_HAVE_KIO
+void SessionWindow::addSftpSession(const RemminaProfile &profile)
+{
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto *existing = qobject_cast<SftpSessionPage *>(m_tabs->widget(i))) {
+            if (existing->profile().filePath == profile.filePath) {
+                m_tabs->setCurrentIndex(i);
+                return;
+            }
+        }
+    }
+    auto *page = new SftpSessionPage(profile, m_tabs);
+    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("folder-remote")),
+                                     tr("SFTP %1").arg(profile.name));
+    m_tabs->setCurrentIndex(index);
+    m_tabs->setTabToolTip(index, profile.server);
+    connect(page, &SftpSessionPage::statusChanged, this,
+            [this, page](const QString &status) {
+        if (page == currentSftpPage()) statusBar()->showMessage(status);
+    });
+    updateWindowTitle();
+}
+#else
+void SessionWindow::addSftpSession(const RemminaProfile &) {}
+#endif
 
 SshSessionPage *SessionWindow::currentSshPage() const
 {
     return qobject_cast<SshSessionPage *>(m_tabs ? m_tabs->currentWidget() : nullptr);
 }
 
+SftpSessionPage *SessionWindow::currentSftpPage() const
+{
+#ifdef REMMINA_HAVE_KIO
+    return qobject_cast<SftpSessionPage *>(m_tabs ? m_tabs->currentWidget() : nullptr);
+#else
+    return nullptr;
+#endif
+}
+
 void SessionWindow::updateWindowTitle()
 {
-    if (auto *page = currentSshPage())
+    if (auto *page = currentSshPage()) {
         setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
-    else
+#ifdef REMMINA_HAVE_KIO
+    } else if (auto *page = currentSftpPage()) {
+        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+#endif
+    } else {
         setWindowTitle(tr("Remmina 会话"));
+    }
 }
 void SessionWindow::setupMenus()
 {
@@ -191,10 +264,16 @@ void SessionWindow::previousTab()
 void SessionWindow::reconnectCurrent()
 {
     if (auto *page = currentSshPage()) page->reconnect();
+#ifdef REMMINA_HAVE_KIO
+    else if (auto *page = currentSftpPage()) page->refresh();
+#endif
 }
 void SessionWindow::openCurrentSftp()
 {
     if (auto *page = currentSshPage()) page->openSftp();
+#ifdef REMMINA_HAVE_KIO
+    else if (auto *page = currentSftpPage()) page->refresh();
+#endif
 }
 void SessionWindow::copyCurrent()
 {

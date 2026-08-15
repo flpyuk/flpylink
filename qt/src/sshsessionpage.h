@@ -27,6 +27,7 @@ signals:
     void displayTitleChanged(const QString &title);
     void statusChanged(const QString &status);
     void sessionEnded();
+    void sftpRequested(const RemminaProfile &profile);
 
 private slots:
     void onFinished();
