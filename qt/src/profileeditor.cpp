@@ -16,6 +16,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QScrollArea>
+#include <QSet>
 #include <QSizePolicy>
 #include <QTabWidget>
 #include <QTimer>
@@ -35,6 +36,22 @@ bool profileBool(const ProfileDocument &document, const QString &key, bool fallb
 void setProfileBool(ProfileDocument &document, const QString &key, bool value)
 {
     document.setValue(key, value ? QStringLiteral("1") : QStringLiteral("0"));
+}
+
+QString normalizeLabels(const QString &raw)
+{
+    QStringList result;
+    QSet<QString> seen;
+    const QStringList parts = raw.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString label = part.trimmed();
+        if (label.isEmpty()) continue;
+        const QString key = label.toCaseFolded();
+        if (seen.contains(key)) continue;
+        seen.insert(key);
+        result.append(label);
+    }
+    return result.join(QLatin1Char(','));
 }
 } // namespace
 ProfileEditor::ProfileEditor(const QString &filePath,
@@ -78,6 +95,12 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_group->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_group->addItems(groups);
     m_form->addRow(tr("分组"), m_group);
+
+    m_labels = new QLineEdit(basic);
+    m_labels->setObjectName(QStringLiteral("labelsField"));
+    m_labels->setPlaceholderText(tr("例如：生产, ARM, 重要"));
+    m_labels->setToolTip(tr("多个标签用英文逗号分隔；与原版 Remmina 的 labels= 字段兼容"));
+    m_form->addRow(tr("标签"), m_labels);
 
     m_protocol = new QComboBox(basic);
     m_protocol->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -272,6 +295,7 @@ void ProfileEditor::loadFields()
     m_username->setText(m_document.value(QStringLiteral("username")));
     m_domain->setText(m_document.value(QStringLiteral("domain")));
     m_group->setCurrentText(m_document.value(QStringLiteral("group")));
+    m_labels->setText(m_document.value(QStringLiteral("labels")));
 
     QString protocol = m_document.value(QStringLiteral("protocol"));
     if (protocol.isEmpty())
@@ -385,6 +409,7 @@ void ProfileEditor::saveProfile()
     const QString server = m_server->text().trimmed();
     const QString protocol = m_protocol->currentText().trimmed();
     const QString group = m_group->currentText().trimmed();
+    const QString labels = normalizeLabels(m_labels->text());
     const QString username = m_username->text().trimmed();
     const QString newPassword = m_password->text();
     bool forgetPassword = false;
@@ -397,6 +422,7 @@ void ProfileEditor::saveProfile()
 
     m_document.setValue(QStringLiteral("name"), name);
     m_document.setValue(QStringLiteral("group"), group);
+    m_document.setValue(QStringLiteral("labels"), labels);
     m_document.setValue(QStringLiteral("protocol"), protocol);
     m_document.setValue(QStringLiteral("server"), server);
     m_document.setValue(QStringLiteral("username"), username);

@@ -40,6 +40,7 @@ int main(int argc, char **argv)
     doc.setValue(QStringLiteral("name"), QStringLiteral("New Name"));
     doc.setValue(QStringLiteral("server"), QStringLiteral("new.example:2222"));
     doc.setValue(QStringLiteral("group"), QStringLiteral("Test Group"));
+    doc.setValue(QStringLiteral("labels"), QStringLiteral("生产,ARM,重要"));
     doc.setValue(QStringLiteral("ssh_compression"), QStringLiteral("1"));
     doc.setValue(QStringLiteral("gateway_server"), QStringLiteral("gateway.example"));
     doc.setValue(QStringLiteral("multimon"), QStringLiteral("1"));
@@ -53,6 +54,7 @@ int main(int argc, char **argv)
     if (!saved.contains("name=New Name\n") ||
         !saved.contains("server=new.example:2222\n") ||
         !saved.contains("group=Test Group\n") ||
+        !saved.contains("labels=生产,ARM,重要\n") ||
         !saved.contains("ssh_compression=1\n") ||
         !saved.contains("gateway_server=gateway.example\n") ||
         !saved.contains("multimon=1\n") ||

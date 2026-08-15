@@ -152,3 +152,10 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - Password, SSH private-key passphrase, and RDP gateway password entries are copied when present; duplicating a profile with no saved secret continues to work normally.
 - The SFTP file list and transfer queue now use a vertical splitter, so the transfer pane can be resized interactively instead of being capped at a fixed height.
 - The chosen SFTP transfer-pane split position is persisted through Qt settings and restored for future SFTP tabs.
+
+## 0.16 Remmina-compatible profile labels
+
+- Restored upstream Remmina `labels=` support in the Qt profile model and editor. Multiple tags remain comma-separated for full compatibility with legacy Remmina profiles.
+- Connection cards render labels as compact badges, and the main search now matches labels in addition to name, server, protocol and group.
+- The sidebar now exposes an independent label filter that can be combined with the existing group filter.
+- Tag input is normalized on save by trimming whitespace, removing empty entries and de-duplicating labels case-insensitively while preserving the first spelling.

@@ -58,6 +58,15 @@ public:
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
     }
 
+    void setLabel(const QString &label)
+    {
+        if (m_label == label)
+            return;
+        beginFilterChange();
+        m_label = label;
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    }
+
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override
     {
@@ -67,20 +76,33 @@ protected:
             return false;
         if (!m_group.isEmpty() && profile->group != m_group)
             return false;
+        if (!m_label.isEmpty()) {
+            bool found = false;
+            const QStringList labels = profile->labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
+            for (const QString &label : labels) {
+                if (label.trimmed().compare(m_label, Qt::CaseInsensitive) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return false;
+        }
         return QSortFilterProxyModel::filterAcceptsRow(sourceRow, sourceParent);
     }
 
 private:
     QString m_group;
+    QString m_label;
 };
 
 class ConnectionCardDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        return QSize(option.rect.width(), 78);
+        const QString labels = index.sibling(index.row(), ProfileModel::LabelsColumn).data().toString();
+        return QSize(option.rect.width(), labels.trimmed().isEmpty() ? 78 : 104);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -109,6 +131,7 @@ public:
 
         const QString name = index.data(Qt::DisplayRole).toString();
         const QString group = index.sibling(index.row(), ProfileModel::GroupColumn).data().toString();
+        const QString labels = index.sibling(index.row(), ProfileModel::LabelsColumn).data().toString();
         const QString server = index.sibling(index.row(), ProfileModel::ServerColumn).data().toString();
         const QString protocol = index.sibling(index.row(), ProfileModel::ProtocolColumn).data().toString();
         const QString lastUsed = index.sibling(index.row(), ProfileModel::LastUsedColumn).data().toString();
@@ -140,6 +163,33 @@ public:
         QRect detailRect(textLeft, card.top() + 38, card.right() - textLeft - rightPadding, 22);
         painter->drawText(detailRect, Qt::AlignVCenter | Qt::AlignLeft,
                           detailMetrics.elidedText(detail, Qt::ElideRight, detailRect.width()));
+
+        if (!labels.trimmed().isEmpty()) {
+            QFont tagFont = detailFont;
+            tagFont.setPointSizeF(qMax(7.5, tagFont.pointSizeF() - 0.5));
+            painter->setFont(tagFont);
+            const QFontMetrics tagMetrics(tagFont);
+            int x = textLeft;
+            const int y = card.top() + 64;
+            const int height = 20;
+            const int right = card.right() - rightPadding;
+            const QStringList tags = labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
+            for (const QString &rawTag : tags) {
+                const QString tag = rawTag.trimmed();
+                if (tag.isEmpty()) continue;
+                const int width = tagMetrics.horizontalAdvance(tag) + 18;
+                if (x + width > right) break;
+                QRect tagRect(x, y, width, height);
+                QColor tagBackground = option.palette.alternateBase().color();
+                if (selected) tagBackground = option.palette.highlight().color().lighter(165);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(tagBackground);
+                painter->drawRoundedRect(tagRect, 9, 9);
+                painter->setPen(option.palette.text().color());
+                painter->drawText(tagRect, Qt::AlignCenter, tag);
+                x += width + 6;
+            }
+        }
 
         QRect badge(card.right() - badgeWidth - rightPadding, card.top() + 10, badgeWidth, 24);
         QColor badgeColor = option.palette.alternateBase().color();
@@ -288,6 +338,10 @@ void MainWindow::setupUi()
     m_groups = new QListWidget(groupsPane);
     m_groups->setFrameShape(QFrame::NoFrame);
     groupsLayout->addWidget(m_groups, 1);
+    groupsLayout->addWidget(new QLabel(tr("标签"), groupsPane));
+    m_tags = new QListWidget(groupsPane);
+    m_tags->setFrameShape(QFrame::NoFrame);
+    groupsLayout->addWidget(m_tags, 1);
 
     auto *contentPane = new QWidget(splitter);
     auto *contentLayout = new QVBoxLayout(contentPane);
@@ -296,7 +350,7 @@ void MainWindow::setupUi()
 
     m_search = new QLineEdit(contentPane);
     m_search->setClearButtonEnabled(true);
-    m_search->setPlaceholderText(tr("搜索名称、服务器、协议或分组…"));
+    m_search->setPlaceholderText(tr("搜索名称、服务器、协议、分组或标签…"));
     contentLayout->addWidget(m_search);
 
     m_list = new QListView(contentPane);
@@ -330,6 +384,10 @@ void MainWindow::setupUi()
         m_proxy->setGroup(item ? item->data(Qt::UserRole).toString() : QString());
         updateStatus();
     });
+    connect(m_tags, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
+        m_proxy->setLabel(item ? item->data(Qt::UserRole).toString() : QString());
+        updateStatus();
+    });
     connect(m_list, &QListView::doubleClicked, this, [this](const QModelIndex &) {
         if (m_defaultActionMode == 1)
             editSelected();
@@ -347,11 +405,19 @@ void MainWindow::reloadProfiles()
 {
     const QString oldGroup = m_groups && m_groups->currentItem()
         ? m_groups->currentItem()->data(Qt::UserRole).toString() : QString();
+    const QString oldLabel = m_tags && m_tags->currentItem()
+        ? m_tags->currentItem()->data(Qt::UserRole).toString() : QString();
     m_model->reload();
     updateGroups();
     for (int row = 0; row < m_groups->count(); ++row) {
         if (m_groups->item(row)->data(Qt::UserRole).toString() == oldGroup) {
             m_groups->setCurrentRow(row);
+            break;
+        }
+    }
+    for (int row = 0; row < m_tags->count(); ++row) {
+        if (m_tags->item(row)->data(Qt::UserRole).toString() == oldLabel) {
+            m_tags->setCurrentRow(row);
             break;
         }
     }
@@ -371,6 +437,17 @@ void MainWindow::updateGroups()
         m_groups->addItem(item);
     }
     m_groups->setCurrentRow(0);
+
+    m_tags->clear();
+    auto *allTags = new QListWidgetItem(QIcon::fromTheme("tag"), tr("全部标签"));
+    allTags->setData(Qt::UserRole, QString());
+    m_tags->addItem(allTags);
+    for (const QString &label : m_model->labels()) {
+        auto *item = new QListWidgetItem(QIcon::fromTheme("tag"), label);
+        item->setData(Qt::UserRole, label);
+        m_tags->addItem(item);
+    }
+    m_tags->setCurrentRow(0);
 }
 void MainWindow::applyPreferences()
 {
@@ -479,6 +556,7 @@ void MainWindow::selectProfilePath(const QString &path)
     if (path.isEmpty())
         return;
     m_groups->setCurrentRow(0);
+    if (m_tags) m_tags->setCurrentRow(0);
     for (int row = 0; row < m_model->rowCount(); ++row) {
         const QModelIndex source = m_model->index(row, ProfileModel::NameColumn);
         if (source.data(Qt::UserRole).toString() != path)

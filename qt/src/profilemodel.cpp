@@ -50,6 +50,7 @@ QVariant ProfileModel::data(const QModelIndex &index, int role) const
     switch (index.column()) {
     case NameColumn: return profile.name;
     case GroupColumn: return profile.group;
+    case LabelsColumn: return profile.labels;
     case ServerColumn: return profile.server;
     case ProtocolColumn: return profile.protocol;
     case LastUsedColumn: return profile.lastUsed;
@@ -65,6 +66,7 @@ QVariant ProfileModel::headerData(int section, Qt::Orientation orientation,
     switch (section) {
     case NameColumn: return tr("名称");
     case GroupColumn: return tr("分组");
+    case LabelsColumn: return tr("标签");
     case ServerColumn: return tr("服务器");
     case ProtocolColumn: return tr("协议");
     case LastUsedColumn: return tr("最近修改");
@@ -103,6 +105,7 @@ void ProfileModel::reload()
             if (profile.name.isEmpty())
                 profile.name = QFileInfo(path).baseName();
             profile.group = document.value(QStringLiteral("group"));
+            profile.labels = document.value(QStringLiteral("labels"));
             profile.server = document.value(QStringLiteral("server"));
             profile.protocol = document.value(QStringLiteral("protocol"));
             profile.username = document.value(QStringLiteral("username"));
@@ -137,6 +140,21 @@ QStringList ProfileModel::groups() const
     for (const auto &profile : m_profiles) {
         if (!profile.group.trimmed().isEmpty())
             values.insert(profile.group.trimmed());
+    }
+    QStringList result(values.begin(), values.end());
+    result.sort(Qt::CaseInsensitive);
+    return result;
+}
+
+QStringList ProfileModel::labels() const
+{
+    QSet<QString> values;
+    for (const auto &profile : m_profiles) {
+        const QStringList parts = profile.labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        for (const QString &part : parts) {
+            const QString label = part.trimmed();
+            if (!label.isEmpty()) values.insert(label);
+        }
     }
     QStringList result(values.begin(), values.end());
     result.sort(Qt::CaseInsensitive);

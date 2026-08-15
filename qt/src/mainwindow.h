@@ -60,6 +60,7 @@ private:
     ProfileFilterModel *m_proxy = nullptr;
     QListView *m_list = nullptr;
     QListWidget *m_groups = nullptr;
+    QListWidget *m_tags = nullptr;
     QLineEdit *m_search = nullptr;
     QLabel *m_menuStatus = nullptr;
     QToolBar *m_toolbar = nullptr;

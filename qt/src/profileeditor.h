@@ -43,6 +43,7 @@ private:
     int m_rdpTabIndex = -1;
     QFormLayout *m_form = nullptr;    QLineEdit *m_name = nullptr;
     QComboBox *m_group = nullptr;
+    QLineEdit *m_labels = nullptr;
     QComboBox *m_protocol = nullptr;
     QLineEdit *m_server = nullptr;
     QLineEdit *m_username = nullptr;

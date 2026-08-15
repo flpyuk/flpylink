@@ -13,7 +13,7 @@ const QSet<QString> &ProfileDocument::editableKeys()
 {
     static const QSet<QString> keys = {
         QStringLiteral("name"), QStringLiteral("group"),
-        QStringLiteral("server"), QStringLiteral("protocol"),
+        QStringLiteral("labels"), QStringLiteral("server"), QStringLiteral("protocol"),
         QStringLiteral("username"), QStringLiteral("domain"),
         QStringLiteral("ssh_auth"), QStringLiteral("ssh_privatekey"),
         QStringLiteral("ssh_certfile"), QStringLiteral("ssh_tunnel_enabled"),

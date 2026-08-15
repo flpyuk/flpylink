@@ -8,6 +8,7 @@ struct RemminaProfile {
     QString filePath;
     QString name;
     QString group;
+    QString labels;
     QString server;
     QString protocol;
     QString username;
@@ -29,6 +30,7 @@ public:
     enum Column {
         NameColumn,
         GroupColumn,
+        LabelsColumn,
         ServerColumn,
         ProtocolColumn,
         LastUsedColumn,
@@ -45,6 +47,7 @@ public:
     void reload();
     const RemminaProfile *profileAt(int row) const;
     QStringList groups() const;
+    QStringList labels() const;
 
 private:
     QVector<RemminaProfile> m_profiles;

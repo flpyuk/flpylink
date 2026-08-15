@@ -6,6 +6,7 @@
 #include <QItemSelectionModel>
 #include <QListView>
 #include <QListWidget>
+#include <QLineEdit>
 #include <QTemporaryDir>
 
 int main(int argc, char **argv)
@@ -22,7 +23,7 @@ int main(int argc, char **argv)
     QFile profile(QDir(profileDir).filePath("test.remmina"));
     if (!profile.open(QIODevice::WriteOnly | QIODevice::Text))
         return 3;
-    profile.write("[remmina]\nname=Regression\nserver=example.invalid\nprotocol=SSH\n");
+    profile.write("[remmina]\nname=Regression\ngroup=Lab\nlabels=生产,ARM\nserver=example.invalid\nprotocol=SSH\n");
     profile.close();
 
     QApplication app(argc, argv);
@@ -36,6 +37,49 @@ int main(int argc, char **argv)
     }
     if (!connections || connections->model()->rowCount() < 1)
         return 4;
+
+    QLineEdit *search = nullptr;
+    for (QLineEdit *edit : window.findChildren<QLineEdit *>()) {
+        if (edit->placeholderText().contains(QStringLiteral("标签"))) {
+            search = edit;
+            break;
+        }
+    }
+    if (!search) return 7;
+    search->setText(QStringLiteral("ARM"));
+    QApplication::processEvents();
+    bool foundRegression = false;
+    for (int row = 0; row < connections->model()->rowCount(); ++row) {
+        if (connections->model()->index(row, 0).data().toString() == QStringLiteral("Regression")) {
+            foundRegression = true;
+            break;
+        }
+    }
+    if (!foundRegression) return 8;
+    search->clear();
+    QApplication::processEvents();
+
+    bool tagListed = false;
+    for (QListWidget *list : window.findChildren<QListWidget *>()) {
+        for (int row = 0; row < list->count(); ++row) {
+            if (list->item(row)->text() == QStringLiteral("ARM")) {
+                tagListed = true;
+                list->setCurrentRow(row);
+                QApplication::processEvents();
+                break;
+            }
+        }
+        if (tagListed) break;
+    }
+    if (!tagListed) return 9;
+    bool filteredRegression = false;
+    for (int row = 0; row < connections->model()->rowCount(); ++row) {
+        if (connections->model()->index(row, 0).data().toString() == QStringLiteral("Regression")) {
+            filteredRegression = true;
+            break;
+        }
+    }
+    if (!filteredRegression) return 10;
 
     QItemSelectionModel *selection = connections->selectionModel();
     if (!selection)

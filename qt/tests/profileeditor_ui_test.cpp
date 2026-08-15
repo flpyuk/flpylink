@@ -14,8 +14,11 @@ int main(int argc, char **argv)
     if (!tabs || tabs->count() != 3)
         return 1;
     auto *password = editor.findChild<QLineEdit *>(QStringLiteral("passwordField"));
+    auto *labels = editor.findChild<QLineEdit *>(QStringLiteral("labelsField"));
     if (!password || password->echoMode() != QLineEdit::Password)
         return 7;
+    if (!labels || !labels->placeholderText().contains(QStringLiteral("生产")))
+        return 8;
     if (tabs->tabText(0) != QStringLiteral("基本") ||
         tabs->tabText(1) != QStringLiteral("SSH") ||
         tabs->tabText(2) != QStringLiteral("RDP"))
