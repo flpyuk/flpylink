@@ -1813,6 +1813,36 @@ gboolean remmina_main_on_window_state_event(GtkWidget *widget, GdkEventWindowSta
 	return FALSE;
 }
 
+static void remmina_main_apply_modern_style(void)
+{
+	static GtkCssProvider *provider = NULL;
+	GdkScreen *screen;
+	GError *error = NULL;
+	const gchar *css =
+		".remmina-quick-connect entry, .remmina-quick-connect combobox button { min-height: 34px; padding: 4px 8px; }\n"
+		".remmina-connections-list { -GtkTreeView-horizontal-separator: 7; -GtkTreeView-vertical-separator: 8; }\n"
+		".remmina-connections-list header button { min-height: 34px; padding: 4px 8px; }\n"
+		".remmina-connections-card { border-radius: 8px; }\n"
+		"headerbar button { min-width: 32px; min-height: 32px; }\n"
+		"statusbar { padding: 3px 8px; }\n";
+
+	if (provider)
+		return;
+
+	provider = gtk_css_provider_new();
+	if (!gtk_css_provider_load_from_data(provider, css, -1, &error)) {
+		REMMINA_WARNING("Unable to load modern main-window CSS: %s", error ? error->message : "unknown error");
+		g_clear_error(&error);
+		g_clear_object(&provider);
+		return;
+	}
+
+	screen = gtk_widget_get_screen(GTK_WIDGET(remminamain->window));
+	if (screen)
+		gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(provider),
+			GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
 /* Remmina main window initialization */
 static void remmina_main_init(void)
 {
@@ -1825,6 +1855,7 @@ static void remmina_main_init(void)
 	 * otherwise use the manually configured dark_theme setting. This also starts
 	 * monitoring the desktop so Remmina switches live when the OS toggles. */
 	remmina_theme_init();
+	remmina_main_apply_modern_style();
 
 	REMMINA_DEBUG ("Initializing monitor");
 	remminamain->monitor = remmina_network_monitor_new();
@@ -1834,6 +1865,11 @@ static void remmina_main_init(void)
 		gtk_window_set_title(remminamain->window, _("Remmina Remote Desktop Client"));
 	else
 		gtk_window_set_title(remminamain->window, _("Remmina Kiosk"));
+
+	GtkHeaderBar *main_headerbar = GTK_HEADER_BAR(RM_GET_OBJECT("main_headerbar"));
+	gtk_header_bar_set_title(main_headerbar, kioskmode ? _("Remmina Kiosk") : _("Remmina"));
+	gtk_header_bar_set_subtitle(main_headerbar, kioskmode ? NULL : _("Remote Desktop Client"));
+
 	if (!kioskmode && kioskmode == FALSE) {
 		gtk_window_set_default_size(remminamain->window, remmina_pref.main_width, remmina_pref.main_height);
 		if (remmina_pref.main_maximize)
