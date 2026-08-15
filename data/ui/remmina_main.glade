@@ -62,11 +62,21 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
         <property name="visible">True</property>
         <property name="can-focus">False</property>
         <property name="orientation">vertical</property>
+        <style>
+          <class name="remmina-main-content"/>
+        </style>
         <child>
           <object class="GtkSearchBar" id="search_bar">
             <property name="visible">True</property>
             <property name="can-focus">False</property>
             <property name="search-mode-enabled">True</property>
+            <property name="margin-start">12</property>
+            <property name="margin-end">12</property>
+            <property name="margin-top">8</property>
+            <property name="margin-bottom">8</property>
+            <style>
+              <class name="remmina-quick-connect"/>
+            </style>
             <child>
               <object class="GtkBox" id="box_quick_connect">
                 <property name="visible">True</property>
@@ -455,12 +465,25 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
           <object class="GtkScrolledWindow" id="scrolled_files_list">
             <property name="visible">True</property>
             <property name="can-focus">True</property>
+            <property name="margin-start">12</property>
+            <property name="margin-end">12</property>
+            <property name="margin-top">4</property>
+            <property name="margin-bottom">8</property>
+            <property name="shadow-type">in</property>
+            <style>
+              <class name="remmina-connections-card"/>
+            </style>
             <child>
               <object class="GtkTreeView" id="tree_files_list">
                 <property name="visible">True</property>
                 <property name="can-focus">True</property>
                 <property name="search-column">3</property>
-                <property name="enable-grid-lines">both</property>
+                <property name="enable-grid-lines">horizontal</property>
+                <property name="headers-clickable">True</property>
+                <property name="activate-on-single-click">False</property>
+                <style>
+                  <class name="remmina-connections-list"/>
+                </style>
                 <signal name="button-press-event" handler="remmina_main_file_list_on_button_press" swapped="no"/>
                 <signal name="key-press-event" handler="remmina_main_file_list_on_key_press" swapped="no"/>
                 <signal name="row-activated" handler="remmina_main_file_list_on_row_activated" swapped="no"/>
@@ -615,8 +638,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
       <object class="GtkHeaderBar" id="main_headerbar">
         <property name="visible">True</property>
         <property name="can-focus">False</property>
-        <property name="title">Remmina - Remote Desktop Client</property>
-        <property name="has-subtitle">False</property>
+        <property name="title">Remmina</property>
+        <property name="subtitle" translatable="yes">Remote Desktop Client</property>
+        <property name="has-subtitle">True</property>
         <property name="spacing">10</property>
         <property name="show-close-button">True</property>
         <child>

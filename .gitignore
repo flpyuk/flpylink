@@ -23,3 +23,8 @@ generated
 CMakeSettings.json
 .vs
 .vscode
+
+# Local development dependencies and build output
+.deps/
+build-modern/
+.run/
