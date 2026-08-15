@@ -1,0 +1,23 @@
+# Releases
+
+## Versioning
+
+During the migration period, Remmina Qt uses `0.x.y` versions:
+
+- minor releases (`0.x.0`) mark user-visible migration/features;
+- patch releases (`0.x.y`) contain focused fixes that should not change the compatibility contract;
+- Git tags use `vX.Y.Z`.
+
+A 1.0 version is reserved for the Qt-only core-protocol criteria described in [ROADMAP.md](ROADMAP.md).
+
+## Release artifacts
+
+Binary artifacts are platform-specific and must state the distribution/architecture they were built and tested on. Release notes should include a SHA-256 checksum for manually downloaded packages.
+
+The source tree remains the authoritative source for license and build instructions. Release packages must not silently bundle credentials, user profiles or machine-specific configuration.
+
+## First release
+
+- [v0.16.0 release notes](releases/v0.16.0.md)
+
+v0.16.0 is the first public Remmina Qt release and establishes the SSH/SFTP-focused baseline before native RDP work begins.

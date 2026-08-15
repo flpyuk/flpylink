@@ -1,0 +1,45 @@
+# Security model
+
+Remmina Qt inherits sensitive connection data from existing Remmina installations. Preserving that data without widening exposure is a core design constraint.
+
+## Credentials
+
+Saved credentials remain in the desktop Secret Service under the upstream Remmina schema:
+
+- schema: `org.remmina.Password`
+- profile identity: absolute `.remmina` path
+- common keys: `password`, `ssh_passphrase`, `gateway_password`
+
+A `.remmina` profile may contain a marker such as `password=.`, but the actual password is not written there by the Qt frontend.
+
+## Askpass helper
+
+`remmina-qt-askpass` is the narrow bridge between OpenSSH/SSHFS and Secret Service. Saved credentials are looked up without placing them in process arguments, URLs or logs.
+
+When a saved password is available, the helper returns it before initializing the GUI platform. This allows headless/transient SSHFS authentication without requiring an X11/Wayland prompt.
+## Profile editing and duplication
+
+`ProfileDocument` only updates allowlisted non-secret keys and preserves unknown lines. Existing profiles are backed up before edits.
+
+Duplicating a profile copies secrets **inside Secret Service** from the source profile path to the new profile path. Secret values are not routed through the main-window UI and are not serialized into the copied profile.
+
+## SFTP
+
+KIO receives authenticated internal URLs only inside the process/job boundary. Displayed URLs, item-model URLs and external drag MIME must never include passwords.
+
+External SFTP drag-out uses a **read-only SSHFS mount** and gives the receiving application a local `file://` path. This prevents Dolphin or another application from opening a fresh `sftp://` connection and asking for credentials again.
+
+Password/keyboard-interactive SFTP temporarily isolates KIO/libssh from `SSH_AUTH_SOCK` to avoid slow or incorrect SSH-Agent authentication paths. Native SSH sessions retain the original agent socket.
+## Rules for contributors
+
+Changes touching credentials or remote URLs must preserve these invariants:
+
+1. Never put passwords, passphrases or gateway passwords in argv, log output or visible URLs.
+2. Never convert saved secrets into plaintext `.remmina` values.
+3. Do not expose authenticated `sftp://user:password@host/...` URLs through drag-and-drop, clipboard or desktop services.
+4. Tests may check whether a secret exists or whether two temporary test secrets match, but must not print real credential values.
+5. Preserve unknown profile fields and avoid destructive migrations without an explicit backup/rollback path.
+
+## Reporting security issues
+
+Do not post credentials, private keys, host secrets or sensitive profile contents in public issues. Use GitHub private security reporting when available; otherwise open a minimal public issue asking for a private contact channel without including the sensitive details.
