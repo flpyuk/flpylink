@@ -53,6 +53,42 @@ namespace {
 constexpr int UrlRole = Qt::UserRole + 1;
 constexpr int DirectoryRole = Qt::UserRole + 2;
 
+enum TransferColumn {
+    TransferOperation = 0,
+    TransferName,
+    TransferSize,
+    TransferDone,
+    TransferSpeed,
+    TransferEta,
+    TransferProgress,
+    TransferState,
+    TransferColumnCount
+};
+
+QString formatTransferBytes(qulonglong bytes)
+{
+    return QLocale().formattedDataSize(static_cast<qint64>(bytes));
+}
+
+QString formatTransferSpeed(qulonglong bytesPerSecond)
+{
+    if (bytesPerSecond == 0) return QStringLiteral("—");
+    return QLocale().formattedDataSize(static_cast<qint64>(bytesPerSecond)) + QStringLiteral("/s");
+}
+
+QString formatTransferEta(qulonglong total, qulonglong done, qulonglong bytesPerSecond)
+{
+    if (total == 0 || bytesPerSecond == 0 || done > total) return QStringLiteral("—");
+    qulonglong seconds = (total - done + bytesPerSecond - 1) / bytesPerSecond;
+    if (seconds == 0) return QStringLiteral("0 秒");
+    const qulonglong hours = seconds / 3600;
+    seconds %= 3600;
+    const qulonglong minutes = seconds / 60;
+    seconds %= 60;
+    if (hours) return QStringLiteral("%1:%2:%3").arg(hours).arg(minutes, 2, 10, QLatin1Char('0')).arg(seconds, 2, 10, QLatin1Char('0'));
+    return QStringLiteral("%1:%2").arg(minutes, 2, 10, QLatin1Char('0')).arg(seconds, 2, 10, QLatin1Char('0'));
+}
+
 bool mountInfoContains(const QString &mountInfoPath, const QString &mountDir)
 {
     QFile mounts(mountInfoPath);
@@ -259,14 +295,15 @@ void SftpSessionPage::setupUi()
 
     m_transfers = new QTreeWidget(this);
     m_transfers->setObjectName(QStringLiteral("sftpTransferQueue"));
-    m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("进度"), tr("状态")});
+    m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("大小"), tr("已传输"),
+                                  tr("速度"), tr("ETA"), tr("进度"), tr("状态")});
     m_transfers->setRootIsDecorated(false);
     m_transfers->setAlternatingRowColors(true);
-    m_transfers->setMaximumHeight(180);
-    m_transfers->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_transfers->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_transfers->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_transfers->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    m_transfers->setMaximumHeight(210);
+    m_transfers->header()->setSectionResizeMode(TransferOperation, QHeaderView::ResizeToContents);
+    m_transfers->header()->setSectionResizeMode(TransferName, QHeaderView::Stretch);
+    for (int column = TransferSize; column < TransferColumnCount; ++column)
+        m_transfers->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     root->addWidget(m_transfers);
 
     auto *transferButtons = new QHBoxLayout;
@@ -748,31 +785,69 @@ QTreeWidgetItem *SftpSessionPage::trackTransfer(KJob *job, const QString &operat
                                                    const QString &name)
 {
     if (!job || !m_transfers) return nullptr;
-    auto *item = new QTreeWidgetItem(m_transfers, {operation, name, QStringLiteral("0%"), tr("传输中")});
-    item->setData(0, Qt::UserRole, QStringLiteral("active"));
+    auto *item = new QTreeWidgetItem(m_transfers, {
+        operation, name, QStringLiteral("—"), QStringLiteral("0 B"),
+        QStringLiteral("—"), QStringLiteral("—"), QStringLiteral("0%"), tr("传输中")
+    });
+    item->setData(TransferOperation, Qt::UserRole, QStringLiteral("active"));
     m_transferJobs.insert(item, job);
     m_transfers->setCurrentItem(item);
+
+    const auto updateAmounts = [item, job] {
+        const qulonglong total = job->totalAmount(KJob::Bytes);
+        const qulonglong done = job->processedAmount(KJob::Bytes);
+        const qulonglong speed = job->property("remminaTransferSpeed").toULongLong();
+        item->setText(TransferSize, total ? formatTransferBytes(total) : QStringLiteral("—"));
+        item->setText(TransferDone, formatTransferBytes(done));
+        item->setText(TransferEta, formatTransferEta(total, done, speed));
+    };
+
+    connect(job, &KJob::totalAmountChanged, this,
+            [this, item, updateAmounts](KJob *, KJob::Unit unit, qulonglong) {
+        if (unit == KJob::Bytes && m_transferJobs.contains(item)) updateAmounts();
+    });
+    connect(job, &KJob::processedAmountChanged, this,
+            [this, item, updateAmounts](KJob *, KJob::Unit unit, qulonglong) {
+        if (unit == KJob::Bytes && m_transferJobs.contains(item)) updateAmounts();
+    });
+    connect(job, &KJob::speed, this,
+            [this, item, job, updateAmounts](KJob *, unsigned long bytesPerSecond) {
+        if (!m_transferJobs.contains(item)) return;
+        job->setProperty("remminaTransferSpeed", qulonglong(bytesPerSecond));
+        item->setText(TransferSpeed, formatTransferSpeed(bytesPerSecond));
+        updateAmounts();
+    });
     connect(job, &KJob::percentChanged, this,
             [this, item](KJob *, unsigned long percent) {
         if (!m_transferJobs.contains(item)) return;
-        item->setText(2, QStringLiteral("%1%").arg(percent));
+        item->setText(TransferProgress, QStringLiteral("%1%").arg(percent));
     });
     connect(job, &KJob::result, this, [this, item](KJob *finished) {
         if (!m_transferJobs.contains(item)) return;
+        const qulonglong total = finished->totalAmount(KJob::Bytes);
+        const qulonglong done = finished->processedAmount(KJob::Bytes);
+        if (total) item->setText(TransferSize, formatTransferBytes(total));
+        item->setText(TransferDone, formatTransferBytes(done));
+        item->setText(TransferSpeed, QStringLiteral("—"));
         if (finished->property("remminaCancelled").toBool()) {
-            item->setText(3, tr("已终止"));
-            item->setData(0, Qt::UserRole, QStringLiteral("cancelled"));
+            item->setText(TransferEta, QStringLiteral("—"));
+            item->setText(TransferState, tr("已终止"));
+            item->setData(TransferOperation, Qt::UserRole, QStringLiteral("cancelled"));
         } else if (finished->error()) {
-            item->setText(3, tr("失败：%1").arg(finished->errorText()));
-            item->setData(0, Qt::UserRole, QStringLiteral("failed"));
+            item->setText(TransferEta, QStringLiteral("—"));
+            item->setText(TransferState, tr("失败：%1").arg(finished->errorText()));
+            item->setData(TransferOperation, Qt::UserRole, QStringLiteral("failed"));
         } else {
-            item->setText(2, QStringLiteral("100%"));
-            item->setText(3, tr("已完成"));
-            item->setData(0, Qt::UserRole, QStringLiteral("finished"));
+            item->setText(TransferProgress, QStringLiteral("100%"));
+            if (total) item->setText(TransferDone, formatTransferBytes(total));
+            item->setText(TransferEta, QStringLiteral("0 秒"));
+            item->setText(TransferState, tr("已完成"));
+            item->setData(TransferOperation, Qt::UserRole, QStringLiteral("finished"));
         }
         m_transferJobs[item] = nullptr;
         updateTransferControls();
     });
+    updateAmounts();
     updateTransferControls();
     return item;
 }
@@ -788,7 +863,7 @@ void SftpSessionPage::updateTransferControls()
 {
     const KJob *job = selectedTransferJob();
     const QTreeWidgetItem *item = m_transfers ? m_transfers->currentItem() : nullptr;
-    const QString state = item ? item->data(0, Qt::UserRole).toString() : QString();
+    const QString state = item ? item->data(TransferOperation, Qt::UserRole).toString() : QString();
     if (m_pauseTransfer) m_pauseTransfer->setEnabled(job && state == QStringLiteral("active"));
     if (m_resumeTransfer) m_resumeTransfer->setEnabled(job && state == QStringLiteral("paused"));
     if (m_cancelTransfer) m_cancelTransfer->setEnabled(job != nullptr);
@@ -801,8 +876,11 @@ void SftpSessionPage::pauseSelectedTransfer()
     QTreeWidgetItem *item = m_transfers ? m_transfers->currentItem() : nullptr;
     if (!job || !item) return;
     if (job->suspend()) {
-        item->setText(3, tr("已暂停"));
-        item->setData(0, Qt::UserRole, QStringLiteral("paused"));
+        job->setProperty("remminaTransferSpeed", qulonglong(0));
+        item->setText(TransferSpeed, QStringLiteral("—"));
+        item->setText(TransferEta, QStringLiteral("—"));
+        item->setText(TransferState, tr("已暂停"));
+        item->setData(TransferOperation, Qt::UserRole, QStringLiteral("paused"));
     }
     updateTransferControls();
 }
@@ -813,8 +891,11 @@ void SftpSessionPage::resumeSelectedTransfer()
     QTreeWidgetItem *item = m_transfers ? m_transfers->currentItem() : nullptr;
     if (!job || !item) return;
     if (job->resume()) {
-        item->setText(3, tr("传输中"));
-        item->setData(0, Qt::UserRole, QStringLiteral("active"));
+        job->setProperty("remminaTransferSpeed", qulonglong(0));
+        item->setText(TransferSpeed, QStringLiteral("—"));
+        item->setText(TransferEta, QStringLiteral("—"));
+        item->setText(TransferState, tr("传输中"));
+        item->setData(TransferOperation, Qt::UserRole, QStringLiteral("active"));
     }
     updateTransferControls();
 }

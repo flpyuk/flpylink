@@ -188,7 +188,18 @@ int main(int argc, char **argv)
     std::printf("sftp-open-status=%s\n", finalStatus.toUtf8().constData());
     auto *queue = page.findChild<QTreeWidget *>(QStringLiteral("sftpTransferQueue"));
     if (!queue || queue->topLevelItemCount() < 1) return 14;
+    const QStringList expectedHeaders = {QStringLiteral("操作"), QStringLiteral("名称"), QStringLiteral("大小"),
+        QStringLiteral("已传输"), QStringLiteral("速度"), QStringLiteral("ETA"), QStringLiteral("进度"), QStringLiteral("状态")};
+    if (queue->columnCount() != expectedHeaders.size()) return 21;
+    for (int i = 0; i < expectedHeaders.size(); ++i)
+        if (queue->headerItem()->text(i) != expectedHeaders.at(i)) return 22;
     QTreeWidgetItem *last = queue->topLevelItem(queue->topLevelItemCount() - 1);
-    if (!last || last->text(3) != QStringLiteral("已完成")) return 15;
+    if (!last || last->text(7) != QStringLiteral("已完成")) return 15;
+    if (last->text(2).isEmpty() || last->text(3).isEmpty() || last->text(4).isEmpty() ||
+        last->text(5) != QStringLiteral("0 秒") || last->text(6) != QStringLiteral("100%")) return 23;
+    std::printf("sftp-transfer-size=%s done=%s speed=%s eta=%s progress=%s state=%s\n",
+                last->text(2).toUtf8().constData(), last->text(3).toUtf8().constData(),
+                last->text(4).toUtf8().constData(), last->text(5).toUtf8().constData(),
+                last->text(6).toUtf8().constData(), last->text(7).toUtf8().constData());
     return finalStatus.startsWith(QStringLiteral("已下载")) ? 0 : 16;
 }

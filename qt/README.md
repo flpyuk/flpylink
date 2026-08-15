@@ -139,3 +139,9 @@ For password-auth profiles, saved Remmina secrets are reused through the origina
 - Native SSH terminals preserve the original agent socket for agent/key-based SSH sessions even while a password SFTP tab is open.
 - SFTP status text now appears only in the SessionWindow status bar; the duplicate page-level status label was removed.
 - Initial SFTP loading is deferred until the page is attached to the SessionWindow, so the bottom status bar receives the first “正在读取…” message.
+
+## 0.14 transfer metrics
+
+- The SFTP transfer queue now shows total size, transferred bytes, live transfer speed, ETA, percentage progress and state for uploads, downloads and cached-open downloads.
+- Metrics come directly from KJob/KIO byte counters and speed signals rather than UI-side polling; ETA is recalculated from remaining bytes and current throughput.
+- Pausing clears the live speed/ETA display, resuming restarts measurement, and completed jobs retain final size/transferred/progress information.
