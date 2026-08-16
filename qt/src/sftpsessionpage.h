@@ -9,6 +9,7 @@
 
 class QAction;
 class QLineEdit;
+class QFileSystemWatcher;
 class QStandardItemModel;
 class QTableView;
 class QMenu;
@@ -52,6 +53,16 @@ private:
     void goUp();
     void openSelected(const QModelIndex &index);
     void openRemoteFile(const QUrl &url);
+    void registerOpenedRemoteFile(const QUrl &remoteUrl, const QString &localPath,
+                                  qint64 remoteSize, qint64 remoteModified);
+    void noteOpenedRemoteFileChanged(const QString &path);
+    void scanOpenedRemoteFiles();
+    void maybePromptChangedRemoteFiles();
+    void promptChangedRemoteFile(const QString &localPath);
+    void checkRemoteAndUploadOpenedFile(const QString &localPath);
+    void uploadOpenedFile(const QString &localPath);
+    void refreshOpenedRemoteBaseline(const QString &localPath);
+    static QByteArray fileSha256(const QString &path);
     void showContextMenu(const QPoint &pos);
     QList<QUrl> selectedRemoteUrls() const;
     QUrl selectedRemoteUrl() const;
@@ -77,6 +88,18 @@ private:
     QByteArray savedPassword() const;
     static QUrl profileUrl(const RemminaProfile &profile);
 
+    struct OpenedRemoteFile {
+        QUrl remoteUrl;
+        QString localPath;
+        QByteArray syncedHash;
+        QByteArray currentHash;
+        qint64 remoteSize = -1;
+        qint64 remoteModified = 0;
+        bool dirty = false;
+        bool checkingRemote = false;
+        bool uploading = false;
+    };
+
     RemminaProfile m_profile;
     QUrl m_currentUrl;
     QVector<QUrl> m_history;
@@ -95,6 +118,10 @@ private:
     QAction *m_cutAction = nullptr;
     QAction *m_pasteAction = nullptr;
     QTreeWidget *m_transfers = nullptr;
+    QFileSystemWatcher *m_openFileWatcher = nullptr;
+    QTimer *m_openFileDebounce = nullptr;
+    QHash<QString, OpenedRemoteFile> m_openedRemoteFiles;
+    bool m_openFilePromptActive = false;
     QPushButton *m_pauseTransfer = nullptr;
     QPushButton *m_resumeTransfer = nullptr;
     QPushButton *m_cancelTransfer = nullptr;

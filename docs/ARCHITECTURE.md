@@ -48,7 +48,7 @@ Saved passwords are supplied through `SSH_ASKPASS` using `remmina-qt-askpass`, s
 
 ## SFTP
 
-The SFTP page uses KDE KIO jobs for directory listing, upload, download, rename, delete and cached-open operations. KJob byte counters and speed signals feed the in-window transfer queue.
+The SFTP page uses KDE KIO jobs for directory listing, upload, download, rename, delete and cached-open operations. KJob byte counters and speed signals feed the in-window transfer queue. Cached files opened in local applications are watched with `QFileSystemWatcher`; content changes are confirmed by SHA-256 rather than timestamps alone. When the application becomes active again, the page can offer to upload the edited cache file, and performs a KIO stat check against the download-time remote size/mtime before overwriting.
 
 For password/keyboard-interactive SFTP, the page isolates the KIO/libssh worker from `SSH_AUTH_SOCK` to prevent slow/false GCR SSH-Agent authentication paths while preserving the original agent socket for native SSH sessions.
 

@@ -45,6 +45,7 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - **Credential-safe duplication**: copying a profile also copies saved password, SSH passphrase and gateway password entries inside Secret Service.
 - **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen and SFTP integration.
 - **SFTP file manager** with back/forward/home navigation, mouse side buttons, upload/download, rename, delete and context menus.
+- **Remote file edit sync**: files opened through SFTP are watched locally; changed content is offered for upload when Remmina becomes active again, with a remote-change conflict check before overwrite.
 - **Transfer queue** with size, transferred bytes, live speed, ETA, progress, pause/resume/cancel and a resizable pane.
 - **External SFTP drag-out** through a read-only SSHFS-backed local `file://` path, avoiding a second Dolphin/KIO login.
 - **Single-instance + tray integration** for Plasma desktop use.

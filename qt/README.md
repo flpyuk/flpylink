@@ -44,4 +44,5 @@ SSH, SFTP, direct RDP and VNC are native Qt sessions. RDP uses FreeRDP 3 with a 
 
 - External file drops now highlight the actual remote directory target; dropping over non-directory space is visually distinguished as the current directory.
 - SFTP remote items support internal copy/cut/paste with `Ctrl+C`, `Ctrl+X` and `Ctrl+V`; cut/paste uses KIO move so correcting a wrong remote upload does not require uploading the data again.
+- Files opened from SFTP are downloaded to the local cache and watched for edits. When Remmina regains focus after a content change, the user can upload/overwrite, skip the sync, or defer the decision; a remote stat conflict check runs before overwrite.
 - Cut items are shown in a subdued italic state until moved or replaced in the internal remote clipboard.

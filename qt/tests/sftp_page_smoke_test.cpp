@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QMimeData>
 #include <QProcess>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QSplitter>
 #include <QTableView>
@@ -256,6 +257,9 @@ int main(int argc, char **argv)
     page.openSelectedItem();
     openLoop.exec();
     std::printf("sftp-open-status=%s\n", finalStatus.toUtf8().constData());
+    const bool openSucceeded = finalStatus.startsWith(QStringLiteral("已下载"));
+    const QString openedLocalPath = page.property("remminaLastOpenedLocalPath").toString();
+    if (!openSucceeded || openedLocalPath.isEmpty() || !QFileInfo::exists(openedLocalPath)) return 32;
     auto *queue = page.findChild<QTreeWidget *>(QStringLiteral("sftpTransferQueue"));
     if (!queue || queue->topLevelItemCount() < 1) return 14;
     const QStringList expectedHeaders = {QStringLiteral("操作"), QStringLiteral("名称"), QStringLiteral("大小"),
@@ -271,5 +275,33 @@ int main(int argc, char **argv)
                 last->text(2).toUtf8().constData(), last->text(3).toUtf8().constData(),
                 last->text(4).toUtf8().constData(), last->text(5).toUtf8().constData(),
                 last->text(6).toUtf8().constData(), last->text(7).toUtf8().constData());
-    return finalStatus.startsWith(QStringLiteral("已下载")) ? 0 : 16;
+
+    qputenv("REMMINA_QT_TEST_REMOTE_EDIT_DECISION", QByteArrayLiteral("skip"));
+    QString editStatus;
+    QEventLoop editLoop;
+    auto editConnection = QObject::connect(&page, &SftpSessionPage::statusChanged, &editLoop,
+        [&](const QString &status) {
+            editStatus = status;
+            if (status.startsWith(QStringLiteral("保留")) && status.contains(QStringLiteral("本次不上传")))
+                editLoop.quit();
+        });
+    QFile original(openedLocalPath);
+    if (!original.open(QIODevice::ReadOnly)) return 33;
+    const QByteArray originalData = original.readAll();
+    original.close();
+    QSaveFile edited(openedLocalPath);
+    if (!edited.open(QIODevice::WriteOnly)) return 33;
+    edited.write(originalData);
+    edited.write("\n# remmina-qt atomic local edit watcher smoke\n");
+    if (!edited.commit()) return 33;
+    QTimer editTimeout;
+    editTimeout.setSingleShot(true);
+    editTimeout.start(5000);
+    QObject::connect(&editTimeout, &QTimer::timeout, &editLoop, &QEventLoop::quit);
+    editLoop.exec();
+    QObject::disconnect(editConnection);
+    qunsetenv("REMMINA_QT_TEST_REMOTE_EDIT_DECISION");
+    std::printf("sftp-edit-watch-status=%s\n", editStatus.toUtf8().constData());
+    if (!editStatus.startsWith(QStringLiteral("保留")) || !editStatus.contains(QStringLiteral("本次不上传"))) return 34;
+    return openSucceeded ? 0 : 16;
 }

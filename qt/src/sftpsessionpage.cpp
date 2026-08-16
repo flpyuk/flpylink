@@ -6,11 +6,13 @@
 #include <KIO/FileCopyJob>
 #include <KIO/MkdirJob>
 #include <KIO/ListJob>
+#include <KIO/StatJob>
 #include <KIO/UDSEntry>
 #include <KJob>
 
 #include <QAbstractItemView>
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -20,6 +22,7 @@
 #include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFile>
 #include <QFileDialog>
 #include <QHeaderView>
@@ -59,6 +62,8 @@
 namespace {
 constexpr int UrlRole = Qt::UserRole + 1;
 constexpr int DirectoryRole = Qt::UserRole + 2;
+constexpr int SizeRole = Qt::UserRole + 3;
+constexpr int ModifiedRole = Qt::UserRole + 4;
 
 enum TransferColumn {
     TransferOperation = 0,
@@ -446,6 +451,20 @@ void SftpSessionPage::setupUi()
     connect(m_clearTransfers, &QPushButton::clicked, this, &SftpSessionPage::clearFinishedTransfers);
     updateTransferControls();
 
+    m_openFileWatcher = new QFileSystemWatcher(this);
+    m_openFileDebounce = new QTimer(this);
+    m_openFileDebounce->setSingleShot(true);
+    m_openFileDebounce->setInterval(700);
+    connect(m_openFileWatcher, &QFileSystemWatcher::fileChanged,
+            this, &SftpSessionPage::noteOpenedRemoteFileChanged);
+    connect(m_openFileWatcher, &QFileSystemWatcher::directoryChanged,
+            this, &SftpSessionPage::noteOpenedRemoteFileChanged);
+    connect(m_openFileDebounce, &QTimer::timeout, this, &SftpSessionPage::scanOpenedRemoteFiles);
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive)
+            QTimer::singleShot(500, this, &SftpSessionPage::maybePromptChangedRemoteFiles);
+    });
+
     view->onUrlsDropped = [this](const QList<QUrl> &urls, const QUrl &destination) {
         uploadUrls(urls, destination);
     };
@@ -619,9 +638,11 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
             nameItem->setData(directory, DirectoryRole);
 
             const qint64 size = entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1);
+            nameItem->setData(size, SizeRole);
             auto *sizeItem = new QStandardItem(directory || size < 0
                 ? QStringLiteral("—") : QLocale().formattedDataSize(size));
             const qint64 modified = entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0);
+            nameItem->setData(modified, ModifiedRole);
             auto *timeItem = new QStandardItem(modified > 0
                 ? QDateTime::fromSecsSinceEpoch(modified).toString(QStringLiteral("yyyy-MM-dd HH:mm"))
                 : QString());
@@ -746,19 +767,275 @@ void SftpSessionPage::openRemoteFile(const QUrl &url)
         return;
     }
     const QString localPath = QDir(cacheRoot).filePath(fileName);
+    auto existing = m_openedRemoteFiles.find(localPath);
+    if (existing != m_openedRemoteFiles.end()) {
+        const QByteArray currentHash = fileSha256(localPath);
+        const bool hasUnsyncedLocalChanges = !currentHash.isEmpty() && currentHash != existing->syncedHash;
+        if (hasUnsyncedLocalChanges && !qEnvironmentVariableIsSet("REMMINA_QT_TEST_REMOTE_EDIT_DECISION")) {
+            const auto answer = QMessageBox::warning(
+                this, tr("本地修改尚未同步"),
+                tr("%1 的本地缓存还有未上传的修改。重新打开会重新下载远端版本并覆盖这些本地修改。是否继续？")
+                    .arg(fileName),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (answer != QMessageBox::Yes) {
+                setStatus(tr("已保留 %1 的本地修改，没有重新下载。 ").arg(fileName).trimmed());
+                return;
+            }
+        }
+        if (m_openFileWatcher && m_openFileWatcher->files().contains(localPath))
+            m_openFileWatcher->removePath(localPath);
+        m_openedRemoteFiles.erase(existing);
+    }
+    qint64 remoteSize = -1;
+    qint64 remoteModified = 0;
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        const QModelIndex item = m_model->index(row, 0);
+        QUrl itemUrl = item.data(UrlRole).toUrl();
+        itemUrl.setPassword({});
+        if (itemUrl == url) {
+            remoteSize = item.data(SizeRole).toLongLong();
+            remoteModified = item.data(ModifiedRole).toLongLong();
+            break;
+        }
+    }
     auto *job = KIO::file_copy(authenticatedUrl(url), QUrl::fromLocalFile(localPath), -1,
                                KIO::Overwrite | KIO::HideProgressInfo);
     trackTransfer(job, tr("打开"), fileName);
     setStatus(tr("正在下载并打开 %1 …").arg(fileName));
-    connect(job, &KJob::result, this, [this, localPath, fileName](KJob *finished) {
+    connect(job, &KJob::result, this, [this, url, localPath, fileName, remoteSize, remoteModified](KJob *finished) {
         if (finished->error()) {
             setStatus(tr("打开失败：%1").arg(finished->errorText()));
             return;
         }
-        setStatus(tr("已下载 %1，正在打开…").arg(fileName));
+        registerOpenedRemoteFile(url, localPath, remoteSize, remoteModified);
+        setProperty("remminaLastOpenedLocalPath", localPath);
+        setStatus(tr("已下载 %1，正在打开…；本地修改会在返回 Remmina 后询问是否同步").arg(fileName));
         if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_NO_OPEN")) return;
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(localPath)))
             setStatus(tr("文件已下载，但没有找到可打开它的本地应用：%1").arg(localPath));
+    });
+}
+
+QByteArray SftpSessionPage::fileSha256(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file)) return {};
+    return hash.result();
+}
+
+void SftpSessionPage::registerOpenedRemoteFile(const QUrl &remoteUrl, const QString &localPath,
+                                               qint64 remoteSize, qint64 remoteModified)
+{
+    OpenedRemoteFile state;
+    state.remoteUrl = remoteUrl;
+    state.remoteUrl.setPassword({});
+    state.localPath = localPath;
+    state.syncedHash = fileSha256(localPath);
+    state.currentHash = state.syncedHash;
+    state.remoteSize = remoteSize;
+    state.remoteModified = remoteModified;
+    m_openedRemoteFiles.insert(localPath, state);
+
+    if (m_openFileWatcher) {
+        if (QFileInfo::exists(localPath) && !m_openFileWatcher->files().contains(localPath))
+            m_openFileWatcher->addPath(localPath);
+        const QString directory = QFileInfo(localPath).absolutePath();
+        if (!m_openFileWatcher->directories().contains(directory))
+            m_openFileWatcher->addPath(directory);
+    }
+}
+
+void SftpSessionPage::noteOpenedRemoteFileChanged(const QString &path)
+{
+    Q_UNUSED(path)
+    if (m_openFileWatcher) {
+        for (auto it = m_openedRemoteFiles.cbegin(); it != m_openedRemoteFiles.cend(); ++it) {
+            if (QFileInfo::exists(it.key()) && !m_openFileWatcher->files().contains(it.key()))
+                m_openFileWatcher->addPath(it.key());
+        }
+    }
+    if (m_openFileDebounce)
+        m_openFileDebounce->start();
+}
+
+void SftpSessionPage::scanOpenedRemoteFiles()
+{
+    bool newlyDirty = false;
+    for (auto it = m_openedRemoteFiles.begin(); it != m_openedRemoteFiles.end(); ++it) {
+        if (it->uploading) continue;
+        const QByteArray hash = fileSha256(it.key());
+        if (hash.isEmpty()) continue;
+        it->currentHash = hash;
+        const bool dirty = hash != it->syncedHash;
+        if (dirty && !it->dirty) newlyDirty = true;
+        it->dirty = dirty;
+    }
+    if (newlyDirty)
+        setStatus(tr("检测到已打开的远程文件有本地修改；返回 Remmina 后会询问是否上传覆盖。"));
+
+    if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_REMOTE_EDIT_DECISION") ||
+        qApp->applicationState() == Qt::ApplicationActive)
+        QTimer::singleShot(400, this, &SftpSessionPage::maybePromptChangedRemoteFiles);
+}
+
+void SftpSessionPage::maybePromptChangedRemoteFiles()
+{
+    if (m_openFilePromptActive) return;
+    if (!qEnvironmentVariableIsSet("REMMINA_QT_TEST_REMOTE_EDIT_DECISION") &&
+        qApp->applicationState() != Qt::ApplicationActive)
+        return;
+    for (auto it = m_openedRemoteFiles.cbegin(); it != m_openedRemoteFiles.cend(); ++it) {
+        if (it->dirty && !it->checkingRemote && !it->uploading) {
+            promptChangedRemoteFile(it.key());
+            return;
+        }
+    }
+}
+
+void SftpSessionPage::promptChangedRemoteFile(const QString &localPath)
+{
+    auto it = m_openedRemoteFiles.find(localPath);
+    if (it == m_openedRemoteFiles.end() || !it->dirty) return;
+    const QString fileName = QFileInfo(localPath).fileName();
+    const QByteArray testDecision = qgetenv("REMMINA_QT_TEST_REMOTE_EDIT_DECISION").toLower();
+    if (!testDecision.isEmpty()) {
+        if (testDecision == "upload") checkRemoteAndUploadOpenedFile(localPath);
+        else if (testDecision == "skip") {
+            it->syncedHash = it->currentHash;
+            it->dirty = false;
+            setStatus(tr("保留 %1 的本地修改，本次不上传。 ").arg(fileName).trimmed());
+        }
+        return;
+    }
+
+    m_openFilePromptActive = true;
+    QMessageBox box(QMessageBox::Question, tr("远程文件已修改"),
+                    tr("%1 的本地缓存内容已经改变。是否将修改上传并覆盖远程文件？")
+                        .arg(fileName),
+                    QMessageBox::NoButton, this);
+    auto *upload = box.addButton(tr("上传并覆盖"), QMessageBox::AcceptRole);
+    auto *skip = box.addButton(tr("这次不上传"), QMessageBox::DestructiveRole);
+    auto *later = box.addButton(tr("稍后询问"), QMessageBox::RejectRole);
+    box.setDefaultButton(upload);
+    box.exec();
+    m_openFilePromptActive = false;
+
+    bool promptNextDirtyFile = true;
+    if (box.clickedButton() == upload) {
+        checkRemoteAndUploadOpenedFile(localPath);
+    } else if (box.clickedButton() == skip) {
+        it = m_openedRemoteFiles.find(localPath);
+        if (it != m_openedRemoteFiles.end()) {
+            it->syncedHash = it->currentHash;
+            it->dirty = false;
+        }
+        setStatus(tr("保留 %1 的本地修改，本次不上传。").arg(fileName));
+    } else if (box.clickedButton() == later) {
+        promptNextDirtyFile = false;
+        setStatus(tr("%1 的本地修改仍待同步；下次返回 Remmina 时会再次询问。").arg(fileName));
+    }
+    if (promptNextDirtyFile)
+        QTimer::singleShot(0, this, &SftpSessionPage::maybePromptChangedRemoteFiles);
+}
+
+void SftpSessionPage::checkRemoteAndUploadOpenedFile(const QString &localPath)
+{
+    auto it = m_openedRemoteFiles.find(localPath);
+    if (it == m_openedRemoteFiles.end() || it->checkingRemote || it->uploading) return;
+    it->checkingRemote = true;
+    const QUrl cleanRemote = it->remoteUrl;
+    auto *job = KIO::stat(authenticatedUrl(cleanRemote), KIO::StatJob::SourceSide,
+                          KIO::StatBasic | KIO::StatTime, KIO::HideProgressInfo);
+    connect(job, &KJob::result, this, [this, localPath](KJob *finished) {
+        auto it = m_openedRemoteFiles.find(localPath);
+        if (it == m_openedRemoteFiles.end()) return;
+        it->checkingRemote = false;
+
+        const bool statFailed = finished->error();
+        bool conflict = false;
+        if (!statFailed) {
+            auto *statJob = qobject_cast<KIO::StatJob *>(finished);
+            if (statJob) {
+                const KIO::UDSEntry &entry = statJob->statResult();
+                const qint64 size = entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1);
+                const qint64 modified = entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0);
+                conflict = (it->remoteSize >= 0 && size >= 0 && it->remoteSize != size) ||
+                           (it->remoteModified > 0 && modified > 0 && it->remoteModified != modified);
+            }
+        }
+
+        if (statFailed && !qEnvironmentVariableIsSet("REMMINA_QT_TEST_REMOTE_EDIT_DECISION")) {
+            const auto answer = QMessageBox::warning(
+                this, tr("无法确认远端文件状态"),
+                tr("覆盖前无法读取远端 %1 的最新状态：%2\n\n仍然继续上传并覆盖吗？")
+                    .arg(QFileInfo(localPath).fileName(), finished->errorText()),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (answer != QMessageBox::Yes) {
+                setStatus(tr("已取消覆盖；本地修改仍保留。"));
+                return;
+            }
+        }
+
+        if (conflict && !qEnvironmentVariableIsSet("REMMINA_QT_TEST_REMOTE_EDIT_DECISION")) {
+            const auto answer = QMessageBox::warning(
+                this, tr("远端文件也发生了变化"),
+                tr("在你编辑本地副本期间，远端的 %1 似乎也被修改过。继续上传会覆盖远端的新版本。是否仍然覆盖？")
+                    .arg(QFileInfo(localPath).fileName()),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (answer != QMessageBox::Yes) {
+                setStatus(tr("已取消覆盖；本地修改仍保留。"));
+                return;
+            }
+        }
+        uploadOpenedFile(localPath);
+    });
+}
+
+void SftpSessionPage::uploadOpenedFile(const QString &localPath)
+{
+    auto it = m_openedRemoteFiles.find(localPath);
+    if (it == m_openedRemoteFiles.end() || it->uploading) return;
+    it->uploading = true;
+    const QUrl remote = it->remoteUrl;
+    const QString fileName = QFileInfo(localPath).fileName();
+    auto *job = KIO::file_copy(QUrl::fromLocalFile(localPath), authenticatedUrl(remote), -1,
+                               KIO::Overwrite | KIO::HideProgressInfo);
+    trackTransfer(job, tr("同步"), fileName);
+    setStatus(tr("正在将 %1 的本地修改上传到远端…").arg(fileName));
+    connect(job, &KJob::result, this, [this, localPath, fileName](KJob *finished) {
+        auto it = m_openedRemoteFiles.find(localPath);
+        if (it == m_openedRemoteFiles.end()) return;
+        it->uploading = false;
+        if (finished->error()) {
+            it->dirty = true;
+            setStatus(tr("同步失败：%1").arg(finished->errorText()));
+            return;
+        }
+        it->syncedHash = fileSha256(localPath);
+        it->currentHash = it->syncedHash;
+        it->dirty = false;
+        setStatus(tr("已将 %1 的修改同步到远端。").arg(fileName));
+        refreshOpenedRemoteBaseline(localPath);
+    });
+}
+
+void SftpSessionPage::refreshOpenedRemoteBaseline(const QString &localPath)
+{
+    auto it = m_openedRemoteFiles.find(localPath);
+    if (it == m_openedRemoteFiles.end()) return;
+    const QUrl remote = it->remoteUrl;
+    auto *job = KIO::stat(authenticatedUrl(remote), KIO::StatJob::SourceSide,
+                          KIO::StatBasic | KIO::StatTime, KIO::HideProgressInfo);
+    connect(job, &KJob::result, this, [this, localPath](KJob *finished) {
+        auto it = m_openedRemoteFiles.find(localPath);
+        if (it == m_openedRemoteFiles.end() || finished->error()) return;
+        auto *statJob = qobject_cast<KIO::StatJob *>(finished);
+        if (!statJob) return;
+        const KIO::UDSEntry &entry = statJob->statResult();
+        it->remoteSize = entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1);
+        it->remoteModified = entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0);
     });
 }
 
