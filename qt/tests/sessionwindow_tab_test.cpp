@@ -1,6 +1,8 @@
 #include "sessionwindow.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QKeySequence>
 #include <QDir>
 #include <QFile>
 #include <QTabWidget>
@@ -39,11 +41,27 @@ int main(int argc, char **argv)
     bool terminalDisplayFound = false;
     bool terminalDropDisabled = false;
     bool terminalContextMenu = false;
+    bool noPlainCtrlWindowShortcuts = true;
+    bool closeShortcutIsShifted = false;
+    bool findShortcutIsShifted = false;
     for (QWidget *widget : QApplication::topLevelWidgets()) {
         if (auto *window = qobject_cast<SessionWindow *>(widget)) {
             ++sessionWindowCount;
             if (auto *tabs = window->findChild<QTabWidget *>())
                 tabCount = tabs->count();
+            for (QAction *action : window->findChildren<QAction *>()) {
+                const QKeySequence shortcut = action->shortcut();
+                if (!shortcut.isEmpty()) {
+                    const auto modifiers = shortcut[0].keyboardModifiers();
+                    if (modifiers.testFlag(Qt::ControlModifier) &&
+                        !modifiers.testFlag(Qt::ShiftModifier))
+                        noPlainCtrlWindowShortcuts = false;
+                }
+                if (action->text().contains(QStringLiteral("关闭当前标签页")))
+                    closeShortcutIsShifted = shortcut == QKeySequence(QStringLiteral("Ctrl+Shift+W"));
+                if (action->text().contains(QStringLiteral("查找")))
+                    findShortcutIsShifted = shortcut == QKeySequence(QStringLiteral("Ctrl+Shift+F"));
+            }
             for (QWidget *child : window->findChildren<QWidget *>()) {
                 const QString className = QString::fromLatin1(child->metaObject()->className());
                 if (!className.contains(QStringLiteral("TerminalDisplay")))
@@ -58,6 +76,7 @@ int main(int argc, char **argv)
 
     QDir(configRoot).removeRecursively();
     const bool ok = sessionWindowCount == 1 && tabCount == 2 &&
-                    terminalDisplayFound && terminalDropDisabled && terminalContextMenu;
+                    terminalDisplayFound && terminalDropDisabled && terminalContextMenu &&
+                    noPlainCtrlWindowShortcuts && closeShortcutIsShifted && findShortcutIsShifted;
     return ok ? 0 : 2;
 }

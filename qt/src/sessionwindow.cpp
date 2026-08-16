@@ -329,18 +329,18 @@ void SessionWindow::setupMenus()
     reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
     connect(reconnect, &QAction::triggered, this, &SessionWindow::reconnectCurrent);
     auto *sftp = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开 SFTP 文件"));
-    sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+    sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     connect(sftp, &QAction::triggered, this, &SessionWindow::openCurrentSftp);
     sessionMenu->addSeparator();
     auto *previous = sessionMenu->addAction(tr("上一个标签页"));
-    previous->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")));
+    previous->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+PgUp")));
     connect(previous, &QAction::triggered, this, &SessionWindow::previousTab);
     auto *next = sessionMenu->addAction(tr("下一个标签页"));
-    next->setShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")));
+    next->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+PgDown")));
     connect(next, &QAction::triggered, this, &SessionWindow::nextTab);
     sessionMenu->addSeparator();
     auto *close = sessionMenu->addAction(QIcon::fromTheme("tab-close"), tr("关闭当前标签页"));
-    close->setShortcut(QKeySequence::Close);
+    close->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+W")));
     connect(close, &QAction::triggered, this, &SessionWindow::closeCurrentTab);
 
     auto *editMenu = menuBar()->addMenu(tr("编辑(&E)"));
@@ -354,15 +354,15 @@ void SessionWindow::setupMenus()
     paste->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
     connect(paste, &QAction::triggered, this, &SessionWindow::pasteCurrent);
     auto *find = editMenu->addAction(QIcon::fromTheme("edit-find"), tr("查找…"));
-    find->setShortcut(QKeySequence::Find);
+    find->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
     connect(find, &QAction::triggered, this, &SessionWindow::findCurrent);
 
     auto *viewMenu = menuBar()->addMenu(tr("视图(&V)"));
     auto *zoomIn = viewMenu->addAction(QIcon::fromTheme("zoom-in"), tr("放大字体"));
-    zoomIn->setShortcut(QKeySequence::ZoomIn);
+    zoomIn->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+=")));
     connect(zoomIn, &QAction::triggered, this, &SessionWindow::zoomInCurrent);
     auto *zoomOut = viewMenu->addAction(QIcon::fromTheme("zoom-out"), tr("缩小字体"));
-    zoomOut->setShortcut(QKeySequence::ZoomOut);
+    zoomOut->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+-")));
     connect(zoomOut, &QAction::triggered, this, &SessionWindow::zoomOutCurrent);
     viewMenu->addSeparator();
     auto *fullscreen = viewMenu->addAction(QIcon::fromTheme("view-fullscreen"), tr("全屏"));
