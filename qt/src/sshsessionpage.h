@@ -22,6 +22,7 @@ public slots:
     void find();
     void zoomIn();
     void zoomOut();
+    void focusTerminal();
 
 signals:
     void displayTitleChanged(const QString &title);

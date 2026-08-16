@@ -26,7 +26,8 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 - `SessionWindow`: shared tabbed native-session container.
 - `SshSessionPage`: QTermWidget + system OpenSSH.
 - `SftpSessionPage`: KIO file manager, transfer queue and SSHFS external drag-out.
-- `remmina-qt-askpass`: Secret Service bridge for OpenSSH/SSHFS.
+- `remmina-qtctl`: profile-driven SSH/SFTP automation CLI.
+- `remmina-qt-askpass`: Secret Service bridge for OpenSSH/SSHFS and non-interactive CLI authentication.
 
 ## Tests
 
@@ -34,13 +35,13 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 ctest --test-dir build-qt --output-on-failure
 ```
 
-Some SFTP smoke targets require a real desktop session, a reachable saved profile and Secret Service; these are intentionally separate from the normal hermetic CTest suite.
+Network smoke targets are intentionally separate from the hermetic CTest suite. `dev/test-servers/up.sh` starts rootless OpenSSH/XRDP/TigerVNC fixtures, and `dev/test-servers/cli-smoke.sh` validates profile-based CLI exec/transfers plus SFTP Enter-key navigation with a temporary SSH key.
 
 ## Current boundary
 
 SSH, SFTP, direct RDP and VNC are native Qt sessions. RDP uses FreeRDP 3 with a worker-thread event loop and Qt framebuffer/input integration; VNC uses LibVNCClient with the same worker/GUI split. SPICE and advanced RDP channels remain pending.
 
-## Development after v0.16.0 / 0.17 baseline
+## Development after v0.16.0 / 0.18 baseline
 
 - External file drops now highlight the actual remote directory target; dropping over non-directory space is visually distinguished as the current directory.
 - SFTP remote items support internal copy/cut/paste with `Ctrl+C`, `Ctrl+X` and `Ctrl+V`; cut/paste uses KIO move so correcting a wrong remote upload does not require uploading the data again.

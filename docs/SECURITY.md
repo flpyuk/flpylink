@@ -17,6 +17,15 @@ A `.remmina` profile may contain a marker such as `password=.`, but the actual p
 `remmina-qt-askpass` is the narrow bridge between OpenSSH/SSHFS and Secret Service. Saved credentials are looked up without placing them in process arguments, URLs or logs.
 
 When a saved password is available, the helper returns it before initializing the GUI platform. This allows headless/transient SSHFS authentication without requiring an X11/Wayland prompt.
+
+For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the helper may return an already-stored credential, but it must not open a password dialog when no saved credential is available.
+
+## Automation CLI
+
+`remmina-qtctl` treats a profile name/path as a credential handle. It reads only the profile fields needed to configure OpenSSH and delegates saved-password lookup to `remmina-qt-askpass`. There is intentionally no `--password` option. Passwords and passphrases must never be copied into argv, command output or temporary profile fields.
+
+The CLI sanitizes inherited Remmina secret-selection environment variables before launching OpenSSH. Missing password credentials fail before a connection attempt instead of requesting interactive input. File transfer uses system OpenSSH/SCP (SFTP protocol on modern OpenSSH) with the same profile authentication boundary.
+
 ## Profile editing and duplication
 
 `ProfileDocument` only updates allowlisted non-secret keys and preserves unknown lines. Existing profiles are backed up before edits.

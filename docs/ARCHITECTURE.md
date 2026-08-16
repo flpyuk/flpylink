@@ -33,11 +33,15 @@ flowchart TD
 - creates `.bak` before editing an existing profile;
 - keeps secret markers such as `password=.` separate from the actual Secret Service value.
 
-The profile model exposes Remmina-compatible `group=` and comma-separated `labels=` metadata. Tag normalization only occurs when the Qt editor explicitly saves the labels field.
+The profile model exposes Remmina-compatible `group=` and comma-separated `labels=` metadata. Tag normalization only occurs when the Qt editor explicitly saves the labels field. `ProfileConnection` is the shared non-GUI adapter that discovers/resolves profiles and translates SSH-related fields into safe OpenSSH/SCP arguments and environment settings.
+
+## Automation layer
+
+`remmina-qtctl` is a small `QCoreApplication` frontend over `ProfileConnection`. It selects a saved profile by name or path, then either replaces itself with OpenSSH/SFTP/SCP for interactive/process-correct behavior or builds a remote command for non-interactive operations. Credential values are never part of the CLI contract; password authentication is delegated to `remmina-qt-askpass` and automation sets a no-prompt guard so missing credentials fail closed.
 
 ## Session layer
 
-`SessionWindow` is the shared top-level window for native sessions. It uses movable/closable Qt tabs and honors Remmina's existing `tab_mode` preference (group, protocol, all, or separate windows).
+`SessionWindow` is the shared top-level window for native sessions. It uses movable/closable Qt tabs and honors Remmina's existing `tab_mode` preference (group, protocol, all, or separate windows). Tab switches restore SSH terminal focus, middle-click closes a tab, cloning recreates the active page from the same in-memory profile, and the session menu can surface the existing connection manager for opening another saved profile.
 
 SSH, SFTP, RDP and VNC are separate native page types inside the same `SessionWindow`. RDP and VNC keep their blocking protocol event loops on worker threads and marshal framebuffer updates to the GUI thread. A shared session-page capability contract remains a future cleanup for title, reconnect, fullscreen/scaling, clipboard and lifecycle behavior.
 ## SSH
@@ -63,7 +67,7 @@ See [SECURITY.md](SECURITY.md) for the rules that changes in this area must pres
 
 ## Packaging boundary
 
-Release packages install the Qt executable and helper under `/usr/libexec/remmina-qt`, a `/usr/bin/remmina-qt` launcher, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
+Release packages install the Qt executable, `remmina-qtctl` and askpass helper under `/usr/libexec/remmina-qt`, `/usr/bin/remmina-qt` and `/usr/bin/remmina-qtctl` launchers, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
 
 The Debian 13 CI package relies on Debian 13 system Qt/KF6/KIO/QTermWidget/FreeRDP/LibVNCClient/OpenSSH/SSHFS libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
 

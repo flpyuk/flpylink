@@ -4,22 +4,24 @@ Remmina Qt is being migrated incrementally. Compatibility with existing Remmina 
 
 This roadmap describes direction, not a promise of release dates.
 
-## Current baseline — 0.17 development
+## Current baseline — 0.18 development
 
-The Qt shell is usable as a daily SSH/SFTP client:
+The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-safe automation CLI:
 
 - Qt connection manager, profile editor, settings and tray;
 - groups, Remmina-compatible `labels=` tags and search;
 - single-instance D-Bus activation;
-- shared movable/closable `SessionWindow` tabs honoring `tab_mode`;
+- shared movable/closable `SessionWindow` tabs honoring `tab_mode`, with cloning, middle-click close and terminal focus restoration;
+- connection-manager access from active session windows;
 - native SSH through QTermWidget + OpenSSH;
-- native SFTP through KIO;
+- native SFTP through KIO, including keyboard Enter-to-open navigation;
+- `remmina-qtctl` profile-based SSH exec/shell and remote file operations without plaintext password argv;
 - transfer queue with speed/ETA/pause/resume/cancel;
 - read-only SSHFS-backed external drag-out;
 - Secret Service compatibility and safe profile duplication;
 - native direct RDP through FreeRDP 3 with framebuffer, mouse/keyboard, saved password and certificate handling;
 - native VNC through LibVNCClient with framebuffer, mouse/keyboard and saved password;
-- rootless Podman XRDP/TigerVNC integration fixtures;
+- rootless Podman OpenSSH/XRDP/TigerVNC integration fixtures;
 - Debian 13 CI/CD build, tests and `.deb` artifacts.
 
 ## Milestone 1 — RDP and VNC feature completeness

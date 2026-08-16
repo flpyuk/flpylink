@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.17.2 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.18.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,9 @@ qt_add_executable(remmina-qt
     src/preferencesdialog.h
     src/profilemodel.cpp
     src/profilemodel.h
+    src/profiletypes.h
+    src/profileconnection.cpp
+    src/profileconnection.h
     src/protocolhelpers.cpp
     src/protocolhelpers.h
 )
@@ -38,6 +41,17 @@ qt_add_executable(remmina-qt
 target_link_libraries(remmina-qt PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
 )
+
+qt_add_executable(remmina-qtctl
+    src/climain.cpp
+    src/profiletypes.h
+    src/profiledocument.cpp src/profiledocument.h
+    src/profileconnection.cpp src/profileconnection.h
+    src/protocolhelpers.cpp src/protocolhelpers.h
+)
+target_include_directories(remmina-qtctl PRIVATE src)
+target_link_libraries(remmina-qtctl PRIVATE Qt6::Core)
+target_compile_definitions(remmina-qtctl PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
 
 set_target_properties(remmina-qt PROPERTIES
     INSTALL_RPATH ""
@@ -112,6 +126,17 @@ if(REMMINA_KIO_ENABLED)
             target_include_directories(sftp-page-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
         endif()
         target_link_libraries(sftp-page-smoke-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
+
+        add_executable(sftp-enter-smoke-test
+            tests/sftp_enter_smoke_test.cpp
+            src/sftpsessionpage.cpp src/sftpsessionpage.h
+            src/profiledocument.cpp src/profiledocument.h)
+        target_include_directories(sftp-enter-smoke-test PRIVATE src)
+        if(REMMINA_KIO_INCLUDES)
+            target_include_directories(sftp-enter-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
+        endif()
+        target_link_libraries(sftp-enter-smoke-test PRIVATE
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
     endif()
     message(STATUS "Qt/KIO SFTP browser enabled")
@@ -354,11 +379,22 @@ if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
     endif()
 endif()
 
-install(TARGETS remmina-qt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
+install(TARGETS remmina-qt remmina-qtctl
+        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
 install(FILES org.remmina.RemminaQt.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 if(BUILD_TESTING)
+    add_executable(profileconnection-test
+        tests/profileconnection_test.cpp
+        src/profiletypes.h
+        src/profileconnection.cpp src/profileconnection.h
+        src/profiledocument.cpp src/profiledocument.h
+        src/protocolhelpers.cpp src/protocolhelpers.h)
+    target_include_directories(profileconnection-test PRIVATE src)
+    target_link_libraries(profileconnection-test PRIVATE Qt6::Core)
+    add_test(NAME profileconnection-redacts-secrets COMMAND profileconnection-test)
+
     add_executable(profiledocument-test
         tests/profiledocument_test.cpp
         src/profiledocument.cpp
@@ -393,6 +429,9 @@ if(BUILD_TESTING)
         tests/selection_regression_test.cpp
         src/mainwindow.cpp src/mainwindow.h
         src/profilemodel.cpp src/profilemodel.h
+        src/profiletypes.h
+        src/profileconnection.cpp src/profileconnection.h
+        src/protocolhelpers.cpp src/protocolhelpers.h
         src/profiledocument.cpp src/profiledocument.h
         src/profileeditor.cpp src/profileeditor.h
         src/preferencesdocument.cpp src/preferencesdocument.h

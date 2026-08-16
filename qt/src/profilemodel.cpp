@@ -1,5 +1,5 @@
 #include "profilemodel.h"
-#include "profiledocument.h"
+#include "profileconnection.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -77,53 +77,7 @@ QVariant ProfileModel::headerData(int section, Qt::Orientation orientation,
 void ProfileModel::reload()
 {
     beginResetModel();
-    m_profiles.clear();
-
-    QSet<QString> seen;
-    QStringList dirs = QStandardPaths::locateAll(
-        QStandardPaths::GenericDataLocation, QStringLiteral("remmina"),
-        QStandardPaths::LocateDirectory);
-    const QString fallback = QDir::homePath() + QStringLiteral("/.local/share/remmina");
-    if (QDir(fallback).exists() && !dirs.contains(fallback))
-        dirs.append(fallback);
-
-    for (const QString &dirPath : std::as_const(dirs)) {
-        const QDir dir(dirPath);
-        for (const QString &fileName : dir.entryList({QStringLiteral("*.remmina")}, QDir::Files)) {
-            const QString path = dir.absoluteFilePath(fileName);
-            const QString canonical = QFileInfo(path).canonicalFilePath();
-            if (seen.contains(canonical))
-                continue;
-            seen.insert(canonical);
-
-            ProfileDocument document;
-            if (!document.load(path))
-                continue;
-            RemminaProfile profile;
-            profile.filePath = path;
-            profile.name = document.value(QStringLiteral("name"));
-            if (profile.name.isEmpty())
-                profile.name = QFileInfo(path).baseName();
-            profile.group = document.value(QStringLiteral("group"));
-            profile.labels = document.value(QStringLiteral("labels"));
-            profile.server = document.value(QStringLiteral("server"));
-            profile.protocol = document.value(QStringLiteral("protocol"));
-            profile.username = document.value(QStringLiteral("username"));
-            profile.sshAuth = document.value(QStringLiteral("ssh_auth")).toInt();
-            profile.sshPrivateKey = document.value(QStringLiteral("ssh_privatekey"));
-            profile.sshCertFile = document.value(QStringLiteral("ssh_certfile"));
-            profile.sshProxyCommand = document.value(QStringLiteral("ssh_proxycommand"));
-            profile.sshCompression = document.value(QStringLiteral("ssh_compression")).toInt() != 0;
-            profile.sshStrictHostKeyCheck = document.value(QStringLiteral("ssh_stricthostkeycheck")).toInt() != 0;
-            profile.sshForwardX11 = document.value(QStringLiteral("ssh_forward_x11")).toInt() != 0;
-            profile.sshTunnelEnabled = document.value(QStringLiteral("ssh_tunnel_enabled")).toInt() != 0;
-            profile.lastUsed = QFileInfo(path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
-            m_profiles.push_back(std::move(profile));
-        }
-    }
-    std::sort(m_profiles.begin(), m_profiles.end(), [](const auto &a, const auto &b) {
-        return a.name.localeAwareCompare(b.name) < 0;
-    });
+    m_profiles = discoverRemminaProfiles();
     endResetModel();
 }
 

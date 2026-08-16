@@ -29,6 +29,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QLocale>
@@ -704,7 +705,13 @@ void SftpSessionPage::goUp()
 
 bool SftpSessionPage::eventFilter(QObject *watched, QEvent *event)
 {
-    Q_UNUSED(watched)
+    if ((watched == m_view || watched == m_view->viewport()) && event->type() == QEvent::KeyPress) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+            openSelectedItem();
+            return true;
+        }
+    }
     if (event->type() == QEvent::MouseButtonRelease) {
         auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::BackButton) {

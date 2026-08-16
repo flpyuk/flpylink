@@ -1,0 +1,16 @@
+FROM debian:13-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openssh-server ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -s /bin/bash remtest \
+    && mkdir -p /home/remtest/enter-test-dir /run/sshd \
+    && chown -R remtest:remtest /home/remtest/enter-test-dir
+
+COPY entrypoint-ssh.sh /usr/local/bin/remmina-test-ssh
+RUN chmod 0755 /usr/local/bin/remmina-test-ssh
+
+EXPOSE 22
+ENTRYPOINT ["/usr/local/bin/remmina-test-ssh"]

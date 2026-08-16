@@ -13,13 +13,18 @@
 #endif
 
 #include <QAction>
+#include <QApplication>
 #include <QHash>
 #include <QIcon>
 #include <QKeySequence>
 #include <QMenuBar>
+#include <QMetaObject>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
+#include <QTimer>
 
 namespace {
 QHash<QString, QPointer<SessionWindow>> &sessionWindows()
@@ -143,6 +148,7 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
     m_tabs->setMovable(true);
     m_tabs->setDocumentMode(true);
     m_tabs->setElideMode(Qt::ElideRight);
+    m_tabs->tabBar()->installEventFilter(this);
     setCentralWidget(m_tabs);
     setupMenus();
 
@@ -151,13 +157,28 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
         updateWindowTitle();
         if (m_fileMenu) m_fileMenu->setEnabled(currentSftpPage() != nullptr);
         if (auto *page = currentSshPage())
-            page->setFocus();
+            QTimer::singleShot(0, page, &SshSessionPage::focusTerminal);
     });
     connect(this, &QObject::destroyed, this, [key = m_registryKey] {
         if (!key.isEmpty())
             sessionWindows().remove(key);
     });
     updateWindowTitle();
+}
+
+bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_tabs && watched == m_tabs->tabBar() && event->type() == QEvent::MouseButtonRelease) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::MiddleButton) {
+            const int index = m_tabs->tabBar()->tabAt(mouse->position().toPoint());
+            if (index >= 0) {
+                closeTab(index);
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void SessionWindow::addSshSession(const RemminaProfile &profile)
@@ -188,13 +209,15 @@ void SessionWindow::addSshSession(const RemminaProfile &profile)
 }
 
 #ifdef REMMINA_HAVE_KIO
-void SessionWindow::addSftpSession(const RemminaProfile &profile)
+void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDuplicate)
 {
-    for (int i = 0; i < m_tabs->count(); ++i) {
-        if (auto *existing = qobject_cast<SftpSessionPage *>(m_tabs->widget(i))) {
-            if (existing->profile().filePath == profile.filePath) {
-                m_tabs->setCurrentIndex(i);
-                return;
+    if (!allowDuplicate) {
+        for (int i = 0; i < m_tabs->count(); ++i) {
+            if (auto *existing = qobject_cast<SftpSessionPage *>(m_tabs->widget(i))) {
+                if (existing->profile().filePath == profile.filePath) {
+                    m_tabs->setCurrentIndex(i);
+                    return;
+                }
             }
         }
     }
@@ -211,7 +234,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile)
     updateWindowTitle();
 }
 #else
-void SessionWindow::addSftpSession(const RemminaProfile &) {}
+void SessionWindow::addSftpSession(const RemminaProfile &, bool) {}
 #endif
 
 #ifdef REMMINA_HAVE_VNC
@@ -325,6 +348,13 @@ void SessionWindow::setupMenus()
             &QAction::triggered, this, &SessionWindow::reconnectCurrent);
     m_fileMenu->setEnabled(false);
     auto *sessionMenu = menuBar()->addMenu(tr("会话(&S)"));
+    auto *manager = sessionMenu->addAction(QIcon::fromTheme("network-server"), tr("打开连接管理器…"));
+    manager->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
+    connect(manager, &QAction::triggered, this, &SessionWindow::showConnectionManager);
+    auto *clone = sessionMenu->addAction(QIcon::fromTheme("tab-duplicate"), tr("克隆当前会话"));
+    clone->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")));
+    connect(clone, &QAction::triggered, this, &SessionWindow::cloneCurrentSession);
+    sessionMenu->addSeparator();
     auto *reconnect = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
     reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
     connect(reconnect, &QAction::triggered, this, &SessionWindow::reconnectCurrent);
@@ -397,6 +427,41 @@ void SessionWindow::previousTab()
     if (m_tabs->count() > 1)
         m_tabs->setCurrentIndex((m_tabs->currentIndex() - 1 + m_tabs->count()) % m_tabs->count());
 }
+
+void SessionWindow::showConnectionManager()
+{
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        if (widget && widget->inherits("MainWindow")) {
+            QMetaObject::invokeMethod(widget, "showMainWindow", Qt::QueuedConnection);
+            return;
+        }
+    }
+}
+
+void SessionWindow::cloneCurrentSession()
+{
+    if (auto *page = currentSshPage()) {
+        addSshSession(page->profile());
+        return;
+    }
+#ifdef REMMINA_HAVE_KIO
+    if (auto *page = currentSftpPage()) {
+        addSftpSession(page->profile(), true);
+        return;
+    }
+#endif
+#ifdef REMMINA_HAVE_VNC
+    if (auto *page = currentVncPage()) {
+        addVncSession(page->profile());
+        return;
+    }
+#endif
+#ifdef REMMINA_HAVE_RDP
+    if (auto *page = currentRdpPage())
+        addRdpSession(page->profile());
+#endif
+}
+
 void SessionWindow::reconnectCurrent()
 {
     if (auto *page = currentSshPage()) page->reconnect();

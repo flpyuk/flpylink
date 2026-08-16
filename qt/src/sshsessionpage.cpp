@@ -220,6 +220,11 @@ void SshSessionPage::paste() { m_terminal->pasteClipboard(); }
 void SshSessionPage::find() { m_terminal->toggleShowSearchBar(); }
 void SshSessionPage::zoomIn() { m_terminal->zoomIn(); }
 void SshSessionPage::zoomOut() { m_terminal->zoomOut(); }
+void SshSessionPage::focusTerminal()
+{
+    if (m_terminal)
+        m_terminal->setFocus(Qt::OtherFocusReason);
+}
 
 void SshSessionPage::openSftp()
 {

@@ -157,6 +157,11 @@ int main(int argc, char **argv)
         }
     }
 
+    // CLI automation must never fall back to a password dialog. It either uses
+    // an already stored secret or fails cleanly without exposing credentials.
+    if (qEnvironmentVariableIsSet("REMMINA_ASKPASS_NO_PROMPT"))
+        return 1;
+
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Remmina Qt Askpass"));
 

@@ -6,6 +6,7 @@
 
 class QTabWidget;
 class QMenu;
+class QEvent;
 class SshSessionPage;
 class SftpSessionPage;
 class VncSessionPage;
@@ -20,11 +21,14 @@ public:
     static void openVncSession(const RemminaProfile &profile);
     static void openRdpSession(const RemminaProfile &profile);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
     void addSshSession(const RemminaProfile &profile);
-    void addSftpSession(const RemminaProfile &profile);
+    void addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false);
     void addVncSession(const RemminaProfile &profile);
     void addRdpSession(const RemminaProfile &profile);
     SshSessionPage *currentSshPage() const;
@@ -39,6 +43,8 @@ private slots:
     void closeTab(int index);
     void nextTab();
     void previousTab();
+    void showConnectionManager();
+    void cloneCurrentSession();
     void reconnectCurrent();
     void openCurrentSftp();
     void copyCurrent();

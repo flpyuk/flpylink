@@ -9,9 +9,10 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 [![Debian 13 CI/CD](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml/badge.svg)](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml)
 [![License](https://img.shields.io/badge/license-GPL--2.0%2B-blue)](COPYING)
 
-**Latest release: v0.16.0 · `main` development version: 0.17.0**
+**Latest release: v0.16.0 · `main` development version: 0.18.0**
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
+- Profile-driven `remmina-qtctl` automation for SSH commands and remote file operations without putting passwords on argv.
 - Native SSH sessions using QTermWidget + system OpenSSH.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue.
 - Remmina-compatible groups and `labels=` tags.
@@ -43,12 +44,28 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - **Qt-native connection manager** with groups, tag filters, search, card-based profiles and KDE Global Menu support.
 - **Compatible profile editor** that preserves unknown Remmina keys and writes backups before edits.
 - **Credential-safe duplication**: copying a profile also copies saved password, SSH passphrase and gateway password entries inside Secret Service.
-- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen and SFTP integration.
-- **SFTP file manager** with back/forward/home navigation, mouse side buttons, upload/download, rename, delete and context menus.
+- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen, SFTP integration, automatic focus on tab switches, cloning and middle-click close.
+- **Session connection manager access** from an already-connected window, so another saved profile can be opened without returning manually to the original window.
+- **SFTP file manager** with back/forward/home navigation, mouse side buttons, Enter-to-open, upload/download, rename, delete and context menus.
 - **Remote file edit sync**: files opened through SFTP are watched locally; changed content is offered for upload when Remmina becomes active again, with a remote-change conflict check before overwrite.
 - **Transfer queue** with size, transferred bytes, live speed, ETA, progress, pause/resume/cancel and a resizable pane.
 - **External SFTP drag-out** through a read-only SSHFS-backed local `file://` path, avoiding a second Dolphin/KIO login.
 - **Single-instance + tray integration** for Plasma desktop use.
+
+## Command-line automation
+
+`remmina-qtctl` resolves the same saved profiles as the GUI. Credentials stay behind the existing Secret Service / askpass boundary: passwords are not accepted as CLI arguments and the automation path refuses to fall back to a password dialog.
+
+```bash
+remmina-qtctl profile list
+remmina-qtctl exec "My server" -- uptime
+remmina-qtctl shell "My server"
+remmina-qtctl sftp ls "My server" /var/log
+remmina-qtctl sftp get "My server" /var/log/example.log ./example.log
+remmina-qtctl sftp put "My server" ./config.yml /tmp/config.yml
+```
+
+`exec`, `shell`, `connect` and SFTP operations reuse the profile host, port, username, authentication mode, private key/certificate, proxy command and related SSH settings. Interactive CLI automation will only use already-available authentication material; it does not prompt for a missing password.
 
 ## Install
 
@@ -99,6 +116,7 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and acceptance criteria.
 - [Architecture](docs/ARCHITECTURE.md)
 - [Security model](docs/SECURITY.md)
 - [Release policy and history](docs/RELEASES.md)
+- [Development TODO](docs/TODO.md)
 - [中文说明](README.zh-CN.md)
 
 ## Contributing

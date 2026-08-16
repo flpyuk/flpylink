@@ -5,11 +5,12 @@
 
 > 这是独立 fork，**不是 Remmina 官方发布版本**。
 
-最新公开版本：**v0.16.0**；`main` 当前开发版：**0.17.0**。
+最新公开版本：**v0.16.0**；`main` 当前开发版：**0.18.0**。
 
 目前已经原生完成：
 
 - Qt 连接管理器、配置编辑器、设置、托盘和统一会话窗口；
+- `remmina-qtctl`：直接按 Remmina profile 执行 SSH 命令和远程文件操作，密码不会出现在命令行参数中；
 - SSH：QTermWidget + 系统 OpenSSH；
 - SFTP：KIO 文件管理、传输队列、SSHFS 外部拖放；
 - Remmina `group=` 分组与 `labels=` 标签；
@@ -26,6 +27,21 @@
 | X2Go / WWW / EXEC | ⏳ 尚未迁移 |
 
 Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 RDP 和 VNC 已经原生化；SPICE 与 RDP 高级通道功能仍待迁移。
+
+## 命令行自动化
+
+`remmina-qtctl` 与 GUI 共用同一批 Remmina profile。密码仍由 Secret Service / askpass 边界管理：CLI 不接受 `--password` 之类的明文密码参数，自动化模式也不会在缺少密码时弹出输入框。
+
+```bash
+remmina-qtctl profile list
+remmina-qtctl exec "我的服务器" -- uptime
+remmina-qtctl shell "我的服务器"
+remmina-qtctl sftp ls "我的服务器" /var/log
+remmina-qtctl sftp get "我的服务器" /var/log/example.log ./example.log
+remmina-qtctl sftp put "我的服务器" ./config.yml /tmp/config.yml
+```
+
+SSH/SFTP 命令会自动复用 profile 中的主机、端口、用户名、认证方式、私钥/证书、代理命令等设置。这样自动化工具只需要知道 profile 名称，不需要读取或复制真实凭据。
 
 ## 安装
 
@@ -54,8 +70,9 @@ Remmina Qt 继续使用原版数据格式：
 
 - 卡片式连接列表、分组 + Tag 组合筛选、全文搜索；
 - 单实例、KDE 全局菜单与系统托盘；
-- SSH 标签页、复制粘贴、搜索、重连和 SFTP 入口；
-- SFTP 前进/后退/Home、侧键、上传下载、重命名、删除和右键菜单；
+- SSH 标签页、复制粘贴、搜索、重连和 SFTP 入口；切换标签自动恢复终端焦点，支持克隆会话和中键关闭标签；
+- 已连接的会话窗口可以直接呼出连接管理器，方便继续打开其他 profile；
+- SFTP 前进/后退/Home、侧键、Enter 打开选中项、上传下载、重命名、删除和右键菜单；
 - 远程文件本地编辑同步：打开的 SFTP 文件会监控本地内容变化，返回 Remmina 后询问是否上传覆盖，并在覆盖前检查远端是否也发生变化；
 - 文件传输队列显示大小、已传输、速度、ETA、进度和状态，并支持暂停/继续/终止；
 - SFTP 拖到 Dolphin 时通过只读 SSHFS 暴露本地 `file://`，避免二次认证；
@@ -77,6 +94,7 @@ RDP/VNC MVP 已经接入统一 `SessionWindow`。下一阶段优先补齐 RDP �
 - [安装与迁移](docs/INSTALL.md)
 - [安全模型](docs/SECURITY.md)
 - [发布策略](docs/RELEASES.md)
+- [开发代办](docs/TODO.md)
 
 ## 上游与许可证
 

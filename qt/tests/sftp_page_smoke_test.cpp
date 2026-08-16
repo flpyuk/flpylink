@@ -21,6 +21,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QTimer>
 
@@ -188,6 +189,34 @@ int main(int argc, char **argv)
         QObject::disconnect(connection);
         return matched;
     };
+
+    if (directoryRow < 0) return 35;
+    const QModelIndex directoryIndex = view->model()->index(directoryRow, 0);
+    view->setCurrentIndex(directoryIndex);
+    view->selectionModel()->select(directoryIndex,
+        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    const QString addressBeforeEnter = address->text();
+    QKeyEvent enterEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(view, &enterEvent);
+    QEventLoop enterLoop;
+    QTimer enterTimeout;
+    enterTimeout.setSingleShot(true);
+    enterTimeout.start(15000);
+    bool enterNavigated = false;
+    auto enterConnection = QObject::connect(&page, &SftpSessionPage::statusChanged, &enterLoop,
+        [&](const QString &status) {
+            if (status.contains(QStringLiteral("个项目"))) {
+                enterNavigated = address->text() != addressBeforeEnter;
+                enterLoop.quit();
+            }
+        });
+    QObject::connect(&enterTimeout, &QTimer::timeout, &enterLoop, &QEventLoop::quit);
+    enterLoop.exec();
+    QObject::disconnect(enterConnection);
+    if (!enterNavigated) return 36;
+    address->setText(QStringLiteral("~/"));
+    QMetaObject::invokeMethod(address, "returnPressed", Qt::DirectConnection);
+    if (!waitForListing(QStringLiteral("~/"))) return 37;
 
     address->setText(QStringLiteral("/"));
     QMetaObject::invokeMethod(address, "returnPressed", Qt::DirectConnection);
