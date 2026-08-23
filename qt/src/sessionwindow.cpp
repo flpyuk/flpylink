@@ -14,9 +14,11 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QHash>
 #include <QIcon>
 #include <QKeySequence>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMetaObject>
 #include <QMouseEvent>
@@ -168,12 +170,30 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
 
 bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    if (m_tabs && watched == m_tabs->tabBar() && event->type() == QEvent::MouseButtonRelease) {
-        const auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->button() == Qt::MiddleButton) {
-            const int index = m_tabs->tabBar()->tabAt(mouse->position().toPoint());
+    if (m_tabs && watched == m_tabs->tabBar()) {
+        if (event->type() == QEvent::MouseButtonRelease) {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::MiddleButton) {
+                const int index = m_tabs->tabBar()->tabAt(mouse->position().toPoint());
+                if (index >= 0) {
+                    closeTab(index);
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::ContextMenu) {
+            const auto *context = static_cast<QContextMenuEvent *>(event);
+            const int index = m_tabs->tabBar()->tabAt(context->pos());
             if (index >= 0) {
-                closeTab(index);
+                m_tabs->setCurrentIndex(index);
+                QMenu menu(this);
+                auto *duplicate = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")),
+                                                 tr("Duplicate Tab"));
+                connect(duplicate, &QAction::triggered, this, &SessionWindow::cloneCurrentSession);
+                menu.addSeparator();
+                auto *close = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-close")),
+                                             tr("关闭标签页"));
+                connect(close, &QAction::triggered, this, [this, index] { closeTab(index); });
+                menu.exec(context->globalPos());
                 return true;
             }
         }
@@ -201,6 +221,8 @@ void SessionWindow::addSshSession(const RemminaProfile &profile)
         if (page == currentSshPage())
             statusBar()->showMessage(status);
     });
+    connect(page, &SshSessionPage::duplicateRequested, this,
+            [this](const RemminaProfile &requested) { addSshSession(requested); });
 #ifdef REMMINA_HAVE_KIO
     connect(page, &SshSessionPage::sftpRequested, this,
             [this](const RemminaProfile &requested) { addSftpSession(requested); });

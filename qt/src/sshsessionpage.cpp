@@ -3,6 +3,7 @@
 
 #include <qtermwidget.h>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
@@ -51,7 +52,10 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
             emit displayTitleChanged(title);
     });
     connect(m_terminal, &QTermWidget::urlActivated, this,
-            [](const QUrl &url, bool) { QDesktopServices::openUrl(url); });
+            [](const QUrl &url, bool fromContextMenu) {
+        if (fromContextMenu || QApplication::keyboardModifiers().testFlag(Qt::ControlModifier))
+            QDesktopServices::openUrl(url);
+    });
 
     startSession();
 }
@@ -96,6 +100,8 @@ void SshSessionPage::showTerminalContextMenu(QWidget *target, const QPoint &loca
     connect(sftpAction, &QAction::triggered, this, &SshSessionPage::openSftp);
     auto *reconnectAction = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("重新连接"));
     connect(reconnectAction, &QAction::triggered, this, &SshSessionPage::reconnect);
+    auto *duplicateAction = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")), tr("Duplicate Tab"));
+    connect(duplicateAction, &QAction::triggered, this, [this] { emit duplicateRequested(m_profile); });
     menu.exec(globalPos);
 }
 
@@ -214,7 +220,14 @@ void SshSessionPage::onFinished()
     emit sessionEnded();
 }
 
-void SshSessionPage::reconnect() { startSession(); }
+void SshSessionPage::reconnect()
+{
+    // QTermWidget with auto-close disabled intentionally keeps the terminal view
+    // after the child process exits, but it does not emit finished().  Do not let
+    // the cached running flag block a new OpenSSH process after a disconnect.
+    m_running = false;
+    startSession();
+}
 void SshSessionPage::copy() { m_terminal->copyClipboard(); }
 void SshSessionPage::paste() { m_terminal->pasteClipboard(); }
 void SshSessionPage::find() { m_terminal->toggleShowSearchBar(); }

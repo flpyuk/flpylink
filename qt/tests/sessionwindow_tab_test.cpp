@@ -5,12 +5,59 @@
 #include <QApplication>
 #include <QKeySequence>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextStream>
+#include <QThread>
+
+#include <qtermwidget.h>
+
+
+static int counterLines(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return 0;
+    int lines = 0;
+    while (!file.atEnd()) {
+        file.readLine();
+        ++lines;
+    }
+    return lines;
+}
+
+static bool waitForCounter(const QString &path, int expected)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        if (counterLines(path) >= expected)
+            return true;
+        QThread::msleep(10);
+    }
+    return false;
+}
+
+static bool waitForTerminalStop(SshSessionPage *page)
+{
+    auto *terminal = page ? page->findChild<QTermWidget *>() : nullptr;
+    if (!terminal)
+        return false;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        if (terminal->getShellPID() <= 0)
+            return true;
+        QThread::msleep(10);
+    }
+    return false;
+}
 
 int main(int argc, char **argv)
 {
@@ -18,7 +65,16 @@ int main(int argc, char **argv)
         QStringLiteral("remmina-qt-session-tabs-%1").arg(QCoreApplication::applicationPid()));
     QDir().mkpath(configRoot + QStringLiteral("/remmina"));
     qputenv("XDG_CONFIG_HOME", configRoot.toUtf8());
-    qputenv("REMMINA_QT_SSH", QByteArrayLiteral("/bin/true"));
+    const QString sshCounter = configRoot + QStringLiteral("/ssh-runs.txt");
+    const QString fakeSsh = configRoot + QStringLiteral("/fake-ssh.sh");
+    QFile fakeSshFile(fakeSsh);
+    if (!fakeSshFile.open(QIODevice::WriteOnly | QIODevice::Text))
+        return 1;
+    QTextStream(&fakeSshFile) << "#!/bin/sh\nprintf 'run\n' >> \"$REMMINA_QT_TEST_COUNTER\"\n";
+    fakeSshFile.close();
+    QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    qputenv("REMMINA_QT_SSH", fakeSsh.toUtf8());
+    qputenv("REMMINA_QT_TEST_COUNTER", sshCounter.toUtf8());
 
     QFile pref(configRoot + QStringLiteral("/remmina/remmina.pref"));
     if (!pref.open(QIODevice::WriteOnly | QIODevice::Text))
@@ -39,6 +95,7 @@ int main(int argc, char **argv)
     SessionWindow::openSshSession(first);
     SessionWindow::openSshSession(second);
     QCoreApplication::processEvents();
+    const bool initialSshRuns = waitForCounter(sshCounter, 2);
 
     int sessionWindowCount = 0;
     int initialTabCount = -1;
@@ -53,6 +110,8 @@ int main(int argc, char **argv)
     bool managerActionFound = false;
     bool cloneActionFound = false;
     bool focusFollowedSelectedTab = false;
+    bool cloneStartedNewSsh = false;
+    bool reconnectStartedNewSsh = false;
 
     QList<QPointer<SessionWindow>> windows;
     for (QWidget *widget : QApplication::topLevelWidgets()) {
@@ -109,6 +168,12 @@ int main(int argc, char **argv)
                     cloneAction->trigger();
                     QCoreApplication::processEvents();
                     clonedTabCount = tabs->count();
+                    cloneStartedNewSsh = waitForCounter(sshCounter, 3);
+                    auto *clonedPage = qobject_cast<SshSessionPage *>(tabs->currentWidget());
+                    if (waitForTerminalStop(clonedPage)) {
+                        clonedPage->reconnect();
+                        reconnectStartedNewSsh = waitForCounter(sshCounter, 4);
+                    }
                 }
 
                 if (auto *tabBar = tabs->tabBar(); tabBar && tabs->count() >= 3) {
@@ -130,6 +195,7 @@ int main(int argc, char **argv)
                     clonedTabCount == 3 && middleClosedTabCount == 2 &&
                     terminalDisplayFound && terminalDropDisabled && terminalContextMenu &&
                     noPlainCtrlWindowShortcuts && closeShortcutIsShifted && findShortcutIsShifted &&
-                    managerActionFound && cloneActionFound && focusFollowedSelectedTab;
+                    managerActionFound && cloneActionFound && focusFollowedSelectedTab &&
+                    initialSshRuns && cloneStartedNewSsh && reconnectStartedNewSsh;
     return ok ? 0 : 2;
 }
