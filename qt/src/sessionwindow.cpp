@@ -139,6 +139,75 @@ void SessionWindow::openRdpSession(const RemminaProfile &profile)
 void SessionWindow::openRdpSession(const RemminaProfile &) {}
 #endif
 
+QStringList SessionWindow::agentSshSessions()
+{
+    QStringList result;
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<SessionWindow *>(top);
+        if (!window || !window->m_tabs) continue;
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
+            if (!page) continue;
+            const bool active = window->isActiveWindow() && window->m_tabs->currentIndex() == i;
+            const QString state = page->agentSessionRunning()
+                ? (active ? QStringLiteral("active") : QStringLiteral("background"))
+                : QStringLiteral("ended");
+            auto field = [](QString value) {
+                value.replace(QLatin1Char('\t'), QLatin1Char(' '));
+                value.replace(QLatin1Char('\n'), QLatin1Char(' '));
+                value.replace(QLatin1Char('\r'), QLatin1Char(' '));
+                return value;
+            };
+            result << QStringLiteral("%1\t%2\t%3\t%4")
+                          .arg(page->agentSessionId(), field(page->profile().name),
+                               field(page->displayName()), state);
+        }
+    }
+    return result;
+}
+
+QString SessionWindow::agentSshVisibleText(const QString &sessionId)
+{
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<SessionWindow *>(top);
+        if (!window || !window->m_tabs) continue;
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
+            if (page && page->agentSessionId() == sessionId)
+                return page->visibleTerminalText();
+        }
+    }
+    return {};
+}
+
+bool SessionWindow::agentSshSendText(const QString &sessionId, const QString &text)
+{
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<SessionWindow *>(top);
+        if (!window || !window->m_tabs) continue;
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
+            if (page && page->agentSessionId() == sessionId)
+                return page->sendAgentText(text);
+        }
+    }
+    return false;
+}
+
+bool SessionWindow::agentSshSendKey(const QString &sessionId, const QString &key)
+{
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<SessionWindow *>(top);
+        if (!window || !window->m_tabs) continue;
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
+            if (page && page->agentSessionId() == sessionId)
+                return page->sendAgentKey(key);
+        }
+    }
+    return false;
+}
+
 SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
     : QMainWindow(parent), m_registryKey(std::move(registryKey))
 {

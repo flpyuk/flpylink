@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "profileconnection.h"
 #include "sshagentenvironment.h"
 
 #include <KIO/CopyJob>
@@ -1109,37 +1110,154 @@ void SftpSessionPage::pasteClipboard()
         return;
 
     const QList<QUrl> cleanSources = m_remoteClipboard;
+    if (!m_remoteClipboardCut) {
+        copyRemoteItemsServerSide(cleanSources);
+        return;
+    }
+
     QList<QUrl> sources;
     sources.reserve(cleanSources.size());
     for (const QUrl &url : cleanSources)
         sources.append(authenticatedUrl(url));
 
-    const bool moveItems = m_remoteClipboardCut;
-    const QUrl destination = authenticatedUrl(m_currentUrl);
-    KIO::CopyJob *job = moveItems
-        ? KIO::move(sources, destination, KIO::HideProgressInfo)
-        : KIO::copy(sources, destination, KIO::HideProgressInfo);
-    trackTransfer(job, moveItems ? tr("移动") : tr("复制"),
-                  tr("%1 个项目").arg(sources.size()));
-    setStatus(moveItems
-        ? tr("正在移动 %1 个远端项目…").arg(sources.size())
-        : tr("正在复制 %1 个远端项目…").arg(sources.size()));
+    // Same-endpoint moves stay in KIO: KIO asks the SFTP worker for a remote
+    // rename first, so normal cut/paste does not transfer file contents through
+    // the local machine.
+    auto *job = KIO::move(sources, authenticatedUrl(m_currentUrl), KIO::HideProgressInfo);
+    trackTransfer(job, tr("移动"), tr("%1 个项目").arg(sources.size()));
+    setStatus(tr("正在服务器端移动 %1 个远端项目…").arg(sources.size()));
 
-    connect(job, &KJob::result, this,
-            [this, cleanSources, moveItems](KJob *finished) {
+    connect(job, &KJob::result, this, [this, cleanSources](KJob *finished) {
         if (finished->error()) {
-            setStatus(moveItems
-                ? tr("移动失败：%1").arg(finished->errorText())
-                : tr("复制失败：%1").arg(finished->errorText()));
+            setStatus(tr("移动失败：%1").arg(finished->errorText()));
             return;
         }
-        if (moveItems && m_remoteClipboardCut && m_remoteClipboard == cleanSources) {
+        if (m_remoteClipboardCut && m_remoteClipboard == cleanSources) {
             m_remoteClipboard.clear();
             m_remoteClipboardCut = false;
         }
         updateClipboardVisuals();
         updateActions();
-        setStatus(moveItems ? tr("移动完成") : tr("复制完成"));
+        setStatus(tr("移动完成（服务器端）"));
+        refresh();
+    });
+}
+
+
+void SftpSessionPage::copyRemoteItemsServerSide(const QList<QUrl> &cleanSources)
+{
+    if (cleanSources.isEmpty() || !m_currentUrl.isValid())
+        return;
+
+    QString error;
+    QStringList arguments = sshArgumentsForProfile(m_profile, false, &error);
+    if (!error.isEmpty()) {
+        setStatus(tr("无法准备服务器端复制：%1").arg(error));
+        return;
+    }
+
+    QString ssh = qEnvironmentVariable("REMMINA_QT_SSH").trimmed();
+    if (ssh.isEmpty())
+        ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    if (ssh.isEmpty()) {
+        setStatus(tr("服务器端复制不可用：找不到 OpenSSH 客户端"));
+        return;
+    }
+
+    const QString destinationPath = m_currentUrl.path();
+    QStringList sourcePaths;
+    QStringList collisionChecks;
+    sourcePaths.reserve(cleanSources.size());
+    collisionChecks.reserve(cleanSources.size());
+    for (const QUrl &url : cleanSources) {
+        const QString path = url.path();
+        const QString name = QFileInfo(path).fileName();
+        if (path.isEmpty() || name.isEmpty()) {
+            setStatus(tr("服务器端复制失败：无效的远端路径"));
+            return;
+        }
+        sourcePaths << path;
+        QString targetPath = destinationPath;
+        if (!targetPath.endsWith(QLatin1Char('/')))
+            targetPath += QLatin1Char('/');
+        targetPath += name;
+        const QString quotedTarget = shellQuote(targetPath);
+        collisionChecks << (QStringLiteral("[ ! -e ") + quotedTarget +
+                            QStringLiteral(" ] && [ ! -L ") + quotedTarget + QStringLiteral(" ]"));
+    }
+
+    QStringList quotedSources;
+    quotedSources.reserve(sourcePaths.size());
+    for (const QString &path : sourcePaths)
+        quotedSources << shellQuote(path);
+
+    // Never silently overwrite a remote target. Exit 73 is reserved for a
+    // destination collision, so it is distinct from shell/auth/cp failures.
+    const QString command = QStringLiteral("set -e; if ! ( ") +
+        collisionChecks.join(QStringLiteral(" && ")) +
+        QStringLiteral(" ); then printf '%s\\n' 'destination already exists' >&2; exit 73; fi; cp -a -- ") +
+        quotedSources.join(QLatin1Char(' ')) + QLatin1Char(' ') + shellQuote(destinationPath);
+    arguments << command;
+
+    auto *process = new QProcess(this);
+    process->setProgram(ssh);
+    process->setArguments(arguments);
+    process->setProcessEnvironment(sshEnvironmentForProfile(m_profile));
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    setStatus(tr("正在服务器端复制 %1 个远端项目（不经本机下载/上传）…").arg(cleanSources.size()));
+
+    connect(process, &QProcess::errorOccurred, this,
+            [this, process](QProcess::ProcessError processError) {
+        if (processError == QProcess::FailedToStart)
+            setStatus(tr("服务器端复制启动失败：%1").arg(process->errorString()));
+    });
+    connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, process, cleanSources](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QString output = QString::fromLocal8Bit(process->readAll()).trimmed();
+        process->deleteLater();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            setStatus(tr("复制完成（服务器端，未经过本机传输）"));
+            refresh();
+            return;
+        }
+        if (exitStatus == QProcess::NormalExit && exitCode == 73) {
+            setStatus(tr("服务器端复制未执行：目标位置已存在同名项目，未覆盖任何文件。"));
+            return;
+        }
+
+        const QString detail = output.isEmpty() ? tr("远端 shell/cp 不可用或复制失败") : output;
+        const QByteArray testDecision = qgetenv("REMMINA_QT_TEST_REMOTE_COPY_FALLBACK");
+        bool useFallback = testDecision == QByteArrayLiteral("yes");
+        if (testDecision.isEmpty()) {
+            useFallback = QMessageBox::question(
+                this, tr("服务器端复制失败"),
+                tr("服务器无法直接完成复制：%1\n\n是否回退到 KIO SFTP 复制？回退路径可能会把文件数据下载到本机后再上传。")
+                    .arg(detail),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+        }
+        if (useFallback)
+            copyRemoteItemsViaKio(cleanSources);
+        else
+            setStatus(tr("服务器端复制失败，已取消本机中转：%1").arg(detail));
+    });
+    process->start();
+}
+
+void SftpSessionPage::copyRemoteItemsViaKio(const QList<QUrl> &cleanSources)
+{
+    QList<QUrl> sources;
+    sources.reserve(cleanSources.size());
+    for (const QUrl &url : cleanSources)
+        sources.append(authenticatedUrl(url));
+    auto *job = KIO::copy(sources, authenticatedUrl(m_currentUrl), KIO::HideProgressInfo);
+    trackTransfer(job, tr("复制（本机中转回退）"), tr("%1 个项目").arg(sources.size()));
+    setStatus(tr("正在通过 KIO 回退复制 %1 个项目；此路径可能经过本机数据中转…").arg(sources.size()));
+    connect(job, &KJob::result, this, [this](KJob *finished) {
+        if (finished->error()) {
+            setStatus(tr("回退复制失败：%1").arg(finished->errorText()));
+            return;
+        }
+        setStatus(tr("回退复制完成"));
         refresh();
     });
 }

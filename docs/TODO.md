@@ -6,7 +6,11 @@ This file tracks concrete usability work that should survive individual chat ses
 
 - [x] Add `remmina-qtctl` so automation can resolve Remmina profiles without copying credentials into `~/.ssh/config`.
 - [x] Support profile-based SSH `exec`, interactive `shell`/`connect`, and non-interactive authentication through the existing askpass boundary.
-- [x] Support remote file `ls`, `stat`, `cat`, `get`, `put`, `mkdir`, `rm`, and `mv` operations.
+- [x] Support remote file `ls`, `stat`, `cat`, `get`, `put`, `mkdir`, `rm`, `cp`, and `mv` operations.
+- [x] Expose `pty` as the explicit standalone PTY mode for automation agents.
+- [x] Let agents enumerate, view and operate an already-open GUI SSH tab through `session list/view/send/key` without creating another SSH connection.
+- [x] Keep `session view` bounded to the current QTermWidget screen rather than scrollback/history.
+- [x] Make same-host SFTP copy/move server-side-first and require explicit approval before a KIO copy relay fallback.
 - [x] Ensure CLI automation never falls back to a password dialog and never accepts a password on argv.
 - [x] Package `remmina-qtctl` beside `remmina-qt` and expose it from `/usr/bin` in Debian packages.
 - [x] Enter opens the selected SFTP directory/file.

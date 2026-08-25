@@ -26,6 +26,8 @@ For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the help
 
 The CLI sanitizes inherited Remmina secret-selection environment variables before launching OpenSSH. Missing password credentials fail before a connection attempt instead of requesting interactive input. File transfer uses system OpenSSH/SCP (SFTP protocol on modern OpenSSH) with the same profile authentication boundary.
 
+Live GUI-session automation uses the existing per-user D-Bus service rather than exposing a network listener or a second credential channel. `session view` reads only the current QTermWidget screen and intentionally excludes scrollback; `session send/key` inject into the already-authenticated PTY and do not recover or print SSH credentials. Session IDs are random, ephemeral tab identifiers, not authentication secrets and not stable profile identifiers.
+
 ## Profile editing and duplication
 
 `ProfileDocument` only updates allowlisted non-secret keys and preserves unknown lines. Existing profiles are backed up before edits.
@@ -38,7 +40,7 @@ KIO receives authenticated internal URLs only inside the process/job boundary. D
 
 External SFTP drag-out uses a **read-only SSHFS mount** and gives the receiving application a local `file://` path. This prevents Dolphin or another application from opening a fresh `sftp://` connection and asking for credentials again.
 
-Password/keyboard-interactive SFTP temporarily isolates KIO/libssh from `SSH_AUTH_SOCK` to avoid slow or incorrect SSH-Agent authentication paths. Native SSH sessions retain the original agent socket.
+Password/keyboard-interactive SFTP temporarily isolates KIO/libssh from `SSH_AUTH_SOCK` to avoid slow or incorrect SSH-Agent authentication paths. Native SSH sessions retain the original agent socket. Same-host GUI copy prefers remote `cp -a`, and same-host move uses remote rename; if remote copy is unavailable, any KIO fallback that may relay payload through the client requires explicit user approval rather than silently changing the data path.
 ## RDP and VNC
 
 Native RDP and VNC pages reuse the same Secret Service `password` entry as the profile editor. The protocol workers receive the password in process memory; it is not added to command-line arguments or serialized into profile URLs.

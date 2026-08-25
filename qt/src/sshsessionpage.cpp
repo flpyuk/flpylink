@@ -4,11 +4,15 @@
 #include <qtermwidget.h>
 
 #include <QApplication>
+#include <QBuffer>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
+#include <QHash>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcessEnvironment>
@@ -16,9 +20,11 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QUuid>
 
 SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
-    : QWidget(parent), m_profile(std::move(profile))
+    : QWidget(parent), m_profile(std::move(profile)),
+      m_agentSessionId(QStringLiteral("ssh-") + QUuid::createUuid().toString(QUuid::Id128).left(12))
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -102,12 +108,96 @@ void SshSessionPage::showTerminalContextMenu(QWidget *target, const QPoint &loca
     connect(reconnectAction, &QAction::triggered, this, &SshSessionPage::reconnect);
     auto *duplicateAction = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")), tr("Duplicate Tab"));
     connect(duplicateAction, &QAction::triggered, this, [this] { emit duplicateRequested(m_profile); });
+    menu.addSeparator();
+    auto *agentId = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("复制 AI 会话 ID"));
+    connect(agentId, &QAction::triggered, this, [this] {
+        QApplication::clipboard()->setText(m_agentSessionId);
+        emit statusChanged(tr("已复制 AI 会话 ID：%1").arg(m_agentSessionId));
+    });
     menu.exec(globalPos);
 }
 
 QString SshSessionPage::displayName() const
 {
     return m_profile.name.isEmpty() ? m_profile.server : m_profile.name;
+}
+
+QString SshSessionPage::visibleTerminalText() const
+{
+    if (!m_terminal) return {};
+    const int historyLines = qMax(0, m_terminal->historyLinesCount());
+    QBuffer buffer;
+    if (!buffer.open(QIODevice::WriteOnly)) return {};
+    m_terminal->saveHistory(&buffer);
+    QStringList lines = QString::fromUtf8(buffer.data()).split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+
+    // QTermWidget serializes scrollback followed by the complete current screen.
+    // Remove exactly the scrollback prefix; taking only the last screenLinesCount()
+    // entries can drop visible rows because saveHistory() also serializes trailing
+    // blank cells/rows.
+    if (historyLines > 0)
+        lines = lines.mid(qMin(historyLines, lines.size()));
+    while (!lines.isEmpty() && lines.constLast().trimmed().isEmpty())
+        lines.removeLast();
+    return lines.join(QLatin1Char('\n'));
+}
+
+bool SshSessionPage::agentSessionRunning() const
+{
+    return m_terminal && m_terminal->getShellPID() > 0;
+}
+
+bool SshSessionPage::sendAgentText(const QString &text)
+{
+    if (!agentSessionRunning()) return false;
+    m_terminal->sendText(text);
+    return true;
+}
+
+bool SshSessionPage::sendAgentKey(const QString &keyName)
+{
+    if (!agentSessionRunning()) return false;
+    QString name = keyName.trimmed();
+    Qt::KeyboardModifiers modifiers = Qt::NoModifier;
+    while (true) {
+        if (name.startsWith(QStringLiteral("Ctrl+"), Qt::CaseInsensitive)) {
+            modifiers |= Qt::ControlModifier; name.remove(0, 5); continue;
+        }
+        if (name.startsWith(QStringLiteral("Alt+"), Qt::CaseInsensitive)) {
+            modifiers |= Qt::AltModifier; name.remove(0, 4); continue;
+        }
+        if (name.startsWith(QStringLiteral("Shift+"), Qt::CaseInsensitive)) {
+            modifiers |= Qt::ShiftModifier; name.remove(0, 6); continue;
+        }
+        break;
+    }
+
+    static const QHash<QString, int> namedKeys = {
+        {QStringLiteral("enter"), Qt::Key_Return}, {QStringLiteral("return"), Qt::Key_Return},
+        {QStringLiteral("escape"), Qt::Key_Escape}, {QStringLiteral("esc"), Qt::Key_Escape},
+        {QStringLiteral("tab"), Qt::Key_Tab}, {QStringLiteral("backspace"), Qt::Key_Backspace},
+        {QStringLiteral("delete"), Qt::Key_Delete}, {QStringLiteral("insert"), Qt::Key_Insert},
+        {QStringLiteral("up"), Qt::Key_Up}, {QStringLiteral("down"), Qt::Key_Down},
+        {QStringLiteral("left"), Qt::Key_Left}, {QStringLiteral("right"), Qt::Key_Right},
+        {QStringLiteral("home"), Qt::Key_Home}, {QStringLiteral("end"), Qt::Key_End},
+        {QStringLiteral("pageup"), Qt::Key_PageUp}, {QStringLiteral("pagedown"), Qt::Key_PageDown},
+        {QStringLiteral("space"), Qt::Key_Space}
+    };
+    int qtKey = namedKeys.value(name.toLower(), 0);
+    if (!qtKey && name.size() >= 2 && name.at(0).toLower() == QLatin1Char('f')) {
+        bool ok = false;
+        const int n = name.mid(1).toInt(&ok);
+        if (ok && n >= 1 && n <= 35) qtKey = Qt::Key_F1 + n - 1;
+    }
+    QString text;
+    if (!qtKey && name.size() == 1) {
+        text = name;
+        qtKey = name.at(0).toUpper().unicode();
+    }
+    if (!qtKey) return false;
+    QKeyEvent press(QEvent::KeyPress, qtKey, modifiers, text);
+    m_terminal->sendKeyEvent(&press);
+    return true;
 }
 void SshSessionPage::splitServer(const QString &server, QString *host, QString *port)
 {

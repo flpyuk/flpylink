@@ -50,7 +50,7 @@ qt_add_executable(remmina-qtctl
     src/protocolhelpers.cpp src/protocolhelpers.h
 )
 target_include_directories(remmina-qtctl PRIVATE src)
-target_link_libraries(remmina-qtctl PRIVATE Qt6::Core)
+target_link_libraries(remmina-qtctl PRIVATE Qt6::Core Qt6::DBus)
 target_compile_definitions(remmina-qtctl PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
 
 set_target_properties(remmina-qt PROPERTIES
@@ -120,7 +120,9 @@ if(REMMINA_KIO_ENABLED)
         add_executable(sftp-page-smoke-test
             tests/sftp_page_smoke_test.cpp
             src/sftpsessionpage.cpp src/sftpsessionpage.h
-            src/profiledocument.cpp src/profiledocument.h)
+            src/profiledocument.cpp src/profiledocument.h
+            src/profileconnection.cpp src/profileconnection.h
+            src/protocolhelpers.cpp src/protocolhelpers.h)
         target_include_directories(sftp-page-smoke-test PRIVATE src)
         if(REMMINA_KIO_INCLUDES)
             target_include_directories(sftp-page-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
@@ -131,7 +133,9 @@ if(REMMINA_KIO_ENABLED)
         add_executable(sftp-enter-smoke-test
             tests/sftp_enter_smoke_test.cpp
             src/sftpsessionpage.cpp src/sftpsessionpage.h
-            src/profiledocument.cpp src/profiledocument.h)
+            src/profiledocument.cpp src/profiledocument.h
+            src/profileconnection.cpp src/profileconnection.h
+            src/protocolhelpers.cpp src/protocolhelpers.h)
         target_include_directories(sftp-enter-smoke-test PRIVATE src)
         if(REMMINA_KIO_INCLUDES)
             target_include_directories(sftp-enter-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
@@ -213,6 +217,28 @@ if(REMMINA_QTERMWIDGET_ENABLED)
         add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
         set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        add_executable(agent-session-test
+            tests/agent_session_test.cpp
+            src/sshsessionpage.cpp src/sshsessionpage.h)
+        target_include_directories(agent-session-test PRIVATE src)
+        if(REMMINA_QTERMWIDGET_INCLUDES)
+            target_include_directories(agent-session-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
+        endif()
+        target_link_libraries(agent-session-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+        add_test(NAME ssh-agent-shared-session COMMAND agent-session-test)
+        set_tests_properties(ssh-agent-shared-session PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8")
+
+        find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+        if(DBUS_RUN_SESSION_EXECUTABLE)
+            add_test(NAME ssh-agent-cli-shared-session
+                COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- bash
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_session_cli_smoke.sh
+                        $<TARGET_FILE:remmina-qt> $<TARGET_FILE:remmina-qtctl>)
+            set_tests_properties(ssh-agent-cli-shared-session PROPERTIES TIMEOUT 15)
+        endif()
 
         add_executable(terminal-style-test tests/terminal_style_test.cpp)
         if(REMMINA_QTERMWIDGET_INCLUDES)

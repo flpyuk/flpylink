@@ -2,6 +2,9 @@
 #include "protocolhelpers.h"
 
 #include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusReply>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -29,6 +32,11 @@ void printUsage()
          << "  remmina-qtctl profile show <profile> [--details]\n";
     qout << "  remmina-qtctl exec <profile> -- <command>\n"
          << "  remmina-qtctl shell <profile>\n"
+         << "  remmina-qtctl pty <profile>            # new standalone SSH PTY\n"
+         << "  remmina-qtctl session list\n"
+         << "  remmina-qtctl session view <session>\n"
+         << "  remmina-qtctl session send <session> -- <literal-text>\n"
+         << "  remmina-qtctl session key <session> <key>...\n"
          << "  remmina-qtctl sftp shell <profile>\n"
          << "  remmina-qtctl sftp ls <profile> [remote-path]\n"
          << "  remmina-qtctl sftp stat <profile> <remote-path>\n"
@@ -37,6 +45,7 @@ void printUsage()
          << "  remmina-qtctl sftp put <profile> <local-path> <remote-path>\n"
          << "  remmina-qtctl sftp mkdir <profile> <remote-path>\n"
          << "  remmina-qtctl sftp rm <profile> <remote-path>\n"
+         << "  remmina-qtctl sftp cp <profile> <old-path> <new-path>\n"
          << "  remmina-qtctl sftp mv <profile> <old-path> <new-path>\n\n"
          << "Profiles are resolved from Remmina's data directory. Saved credentials\n"
          << "are obtained through Secret Service by remmina-qt-askpass and are never\n"
@@ -209,6 +218,76 @@ int handleProfile(const QStringList &args)
     return fail(QStringLiteral("unknown profile subcommand: %1").arg(args.constFirst()));
 }
 
+int handleSession(const QStringList &args)
+{
+    if (args.isEmpty())
+        return fail(QStringLiteral("session requires list, view, send or key"));
+
+    QDBusInterface remote(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
+                          QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
+    if (!remote.isValid())
+        return fail(QStringLiteral("Remmina Qt is not running or its D-Bus service is unavailable"), 4);
+
+    const QString verb = args.constFirst();
+    if (verb == QStringLiteral("list")) {
+        if (args.size() != 1)
+            return fail(QStringLiteral("session list accepts no extra arguments"));
+        const QDBusReply<QStringList> reply = remote.call(QStringLiteral("agentSessionList"));
+        if (!reply.isValid()) return fail(reply.error().message(), 4);
+        qout << "SESSION\tPROFILE\tTITLE\tSTATE\n";
+        for (const QString &line : reply.value()) qout << line << '\n';
+        return 0;
+    }
+
+    if (args.size() < 2)
+        return fail(QStringLiteral("session command requires a session id"));
+    const QString id = args.at(1);
+
+    if (verb == QStringLiteral("view")) {
+        if (args.size() != 2)
+            return fail(QStringLiteral("session view requires exactly one session id"));
+        const QDBusReply<QStringList> sessions = remote.call(QStringLiteral("agentSessionList"));
+        if (!sessions.isValid()) return fail(sessions.error().message(), 4);
+        const QString prefix = id + QLatin1Char('\t');
+        bool found = false;
+        for (const QString &line : sessions.value()) {
+            if (line.startsWith(prefix)) { found = true; break; }
+        }
+        if (!found) return fail(QStringLiteral("SSH session not found"), 5);
+        const QDBusReply<QString> reply = remote.call(QStringLiteral("agentSessionView"), id);
+        if (!reply.isValid()) return fail(reply.error().message(), 4);
+        qout << reply.value();
+        if (!reply.value().endsWith(QLatin1Char('\n'))) qout << '\n';
+        return 0;
+    }
+
+    if (verb == QStringLiteral("send")) {
+        QStringList textArgs = args.mid(2);
+        if (!textArgs.isEmpty() && textArgs.constFirst() == QStringLiteral("--"))
+            textArgs.removeFirst();
+        if (textArgs.isEmpty())
+            return fail(QStringLiteral("session send requires literal text"));
+        const QString text = textArgs.size() == 1 ? textArgs.constFirst() : textArgs.join(QLatin1Char(' '));
+        const QDBusReply<bool> reply = remote.call(QStringLiteral("agentSessionSend"), id, text);
+        if (!reply.isValid()) return fail(reply.error().message(), 4);
+        return reply.value() ? 0 : fail(QStringLiteral("SSH session not found"), 5);
+    }
+
+    if (verb == QStringLiteral("key")) {
+        const QStringList keys = args.mid(2);
+        if (keys.isEmpty())
+            return fail(QStringLiteral("session key requires at least one key, e.g. Enter or Ctrl+C"));
+        for (const QString &key : keys) {
+            const QDBusReply<bool> reply = remote.call(QStringLiteral("agentSessionKey"), id, key);
+            if (!reply.isValid()) return fail(reply.error().message(), 4);
+            if (!reply.value()) return fail(QStringLiteral("session/key not found or unsupported key: %1").arg(key), 5);
+        }
+        return 0;
+    }
+
+    return fail(QStringLiteral("unknown session subcommand: %1").arg(verb));
+}
+
 int handleExec(const QStringList &args)
 {
     if (args.size() < 2)
@@ -248,6 +327,9 @@ QString remoteFsCommand(const QString &verb, const QStringList &paths)
         return QStringLiteral("mkdir -p -- ") + shellQuote(paths.constFirst());
     if (verb == QStringLiteral("rm") && paths.size() == 1)
         return QStringLiteral("rm -- ") + shellQuote(paths.constFirst());
+    if (verb == QStringLiteral("cp") && paths.size() == 2)
+        return QStringLiteral("cp -a -- ") + shellQuote(paths.at(0)) + QLatin1Char(' ')
+             + shellQuote(paths.at(1));
     if (verb == QStringLiteral("mv") && paths.size() == 2)
         return QStringLiteral("mv -- ") + shellQuote(paths.at(0)) + QLatin1Char(' ')
              + shellQuote(paths.at(1));
@@ -350,7 +432,10 @@ int main(int argc, char **argv)
         return handleProfile(args);
     if (command == QStringLiteral("exec"))
         return handleExec(args);
-    if (command == QStringLiteral("shell") || command == QStringLiteral("connect"))
+    if (command == QStringLiteral("session"))
+        return handleSession(args);
+    if (command == QStringLiteral("shell") || command == QStringLiteral("pty") ||
+        command == QStringLiteral("connect"))
         return handleShell(args);
     if (command == QStringLiteral("sftp"))
         return handleSftp(args);

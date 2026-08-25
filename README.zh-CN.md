@@ -10,9 +10,9 @@
 目前已经原生完成：
 
 - Qt 连接管理器、配置编辑器、设置、托盘和统一会话窗口；
-- `remmina-qtctl`：直接按 Remmina profile 执行 SSH 命令和远程文件操作，密码不会出现在命令行参数中；
-- SSH：QTermWidget + 系统 OpenSSH；
-- SFTP：KIO 文件管理、传输队列、SSHFS 外部拖放；
+- `remmina-qtctl`：直接按 Remmina profile 执行 SSH 命令、共享当前 GUI 终端和远程文件操作，密码不会出现在命令行参数中；
+- SSH：QTermWidget + 系统 OpenSSH，并可让 AI/自动化工具读取和操作用户正在看的同一个 PTY；
+- SFTP：KIO 文件管理、传输队列、SSHFS 外部拖放，同一服务器内复制/移动优先在服务器端完成；
 - Remmina `group=` 分组与 `labels=` 标签；
 - 复用原 Remmina Secret Service 保存的密码。
 ## 协议状态
@@ -35,13 +35,21 @@ Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 R
 ```bash
 remmina-qtctl profile list
 remmina-qtctl exec "我的服务器" -- uptime
-remmina-qtctl shell "我的服务器"
+remmina-qtctl session list
+remmina-qtctl session view <会话ID>
+remmina-qtctl session send <会话ID> -- 'systemctl status nginx'
+remmina-qtctl session key <会话ID> Enter
+remmina-qtctl pty "我的服务器"
 remmina-qtctl sftp ls "我的服务器" /var/log
+remmina-qtctl sftp cp "我的服务器" /srv/app/config.yml /srv/app/config.yml.bak
+remmina-qtctl sftp mv "我的服务器" /srv/app/new.yml /srv/app/config.yml
 remmina-qtctl sftp get "我的服务器" /var/log/example.log ./example.log
 remmina-qtctl sftp put "我的服务器" ./config.yml /tmp/config.yml
 ```
 
-SSH/SFTP 命令会自动复用 profile 中的主机、端口、用户名、认证方式、私钥/证书、代理命令等设置。这样自动化工具只需要知道 profile 名称，不需要读取或复制真实凭据。
+如果用户已经打开 SSH 标签页，`session list/view/send/key` 会通过当前用户的 D-Bus 直接操作那个 QTermWidget/PTY，不会再开第二条 SSH：`view` 只返回当前屏幕、不包含上滚历史，`send`/`key` 的输入也会实时出现在用户眼前。没有可共享 GUI 会话时，可用 `pty`/`shell` 打开独立 PTY。
+
+SSH/SFTP 命令会自动复用 profile 中的主机、端口、用户名、认证方式、私钥/证书、代理命令等设置。同服务器内 `cp`/`mv` 在远端执行；只有 `get`/`put` 明确经过本机传输。这样自动化工具只需要知道 profile 名称，不需要读取或复制真实凭据。
 
 ## 安装
 
@@ -70,9 +78,9 @@ Remmina Qt 继续使用原版数据格式：
 
 - 卡片式连接列表、分组 + Tag 组合筛选、全文搜索；
 - 单实例、KDE 全局菜单与系统托盘；
-- SSH 标签页、复制粘贴、搜索、重连和 SFTP 入口；切换标签自动恢复终端焦点，支持克隆会话和中键关闭标签；
+- SSH 标签页、复制粘贴、搜索、重连和 SFTP 入口；切换标签自动恢复终端焦点，支持克隆会话和中键关闭标签，并可通过临时会话 ID 与 AI/自动化工具共享当前终端；
 - 已连接的会话窗口可以直接呼出连接管理器，方便继续打开其他 profile；
-- SFTP 前进/后退/Home、侧键、Enter 打开选中项、上传下载、重命名、删除和右键菜单；
+- SFTP 前进/后退/Home、侧键、Enter 打开选中项、上传下载、重命名、删除和右键菜单；同一远端内复制/移动优先服务器端完成，避免无意义下载再上传；
 - 远程文件本地编辑同步：打开的 SFTP 文件会监控本地内容变化，返回 Remmina 后询问是否上传覆盖，并在覆盖前检查远端是否也发生变化；
 - 文件传输队列显示大小、已传输、速度、ETA、进度和状态，并支持暂停/继续/终止；
 - SFTP 拖到 Dolphin 时通过只读 SSHFS 暴露本地 `file://`，避免二次认证；

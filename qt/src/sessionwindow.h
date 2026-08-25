@@ -20,6 +20,10 @@ public:
     static void openSftpSession(const RemminaProfile &profile);
     static void openVncSession(const RemminaProfile &profile);
     static void openRdpSession(const RemminaProfile &profile);
+    static QStringList agentSshSessions();
+    static QString agentSshVisibleText(const QString &sessionId);
+    static bool agentSshSendText(const QString &sessionId, const QString &text);
+    static bool agentSshSendKey(const QString &sessionId, const QString &key);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

@@ -13,6 +13,11 @@ public:
     explicit SshSessionPage(RemminaProfile profile, QWidget *parent = nullptr);
     const RemminaProfile &profile() const { return m_profile; }
     QString displayName() const;
+    QString agentSessionId() const { return m_agentSessionId; }
+    QString visibleTerminalText() const;
+    bool sendAgentText(const QString &text);
+    bool agentSessionRunning() const;
+    bool sendAgentKey(const QString &key);
 
 public slots:
     void reconnect();
@@ -45,4 +50,5 @@ private:
     RemminaProfile m_profile;
     QTermWidget *m_terminal = nullptr;
     bool m_running = false;
+    QString m_agentSessionId;
 };

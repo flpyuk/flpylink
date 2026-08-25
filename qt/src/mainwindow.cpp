@@ -890,3 +890,44 @@ void MainWindow::connectProfilePath(const QString &input)
     }
     launchBackend({QStringLiteral("-c"), path});
 }
+
+QStringList MainWindow::agentSessionList()
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshSessions();
+#else
+    return {};
+#endif
+}
+
+QString MainWindow::agentSessionView(const QString &sessionId)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshVisibleText(sessionId);
+#else
+    Q_UNUSED(sessionId)
+    return {};
+#endif
+}
+
+bool MainWindow::agentSessionSend(const QString &sessionId, const QString &text)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshSendText(sessionId, text);
+#else
+    Q_UNUSED(sessionId)
+    Q_UNUSED(text)
+    return false;
+#endif
+}
+
+bool MainWindow::agentSessionKey(const QString &sessionId, const QString &key)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshSendKey(sessionId, key);
+#else
+    Q_UNUSED(sessionId)
+    Q_UNUSED(key)
+    return false;
+#endif
+}

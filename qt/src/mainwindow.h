@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QStringList>
 
 class QAction;
 class QLabel;
@@ -29,6 +30,10 @@ public slots:
     Q_SCRIPTABLE void openSftpProfilePath(const QString &path);
     Q_SCRIPTABLE void createProfile();
     Q_SCRIPTABLE void showPreferences();
+    Q_SCRIPTABLE QStringList agentSessionList();
+    Q_SCRIPTABLE QString agentSessionView(const QString &sessionId);
+    Q_SCRIPTABLE bool agentSessionSend(const QString &sessionId, const QString &text);
+    Q_SCRIPTABLE bool agentSessionKey(const QString &sessionId, const QString &key);
 
 protected:
     void closeEvent(QCloseEvent *event) override;

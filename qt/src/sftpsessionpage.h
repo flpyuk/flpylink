@@ -70,6 +70,8 @@ private:
     void setStatus(const QString &status);
     void uploadUrls(const QList<QUrl> &urls, const QUrl &destination = {});
     void setRemoteClipboard(bool cut);
+    void copyRemoteItemsServerSide(const QList<QUrl> &sources);
+    void copyRemoteItemsViaKio(const QList<QUrl> &sources);
     void updateClipboardVisuals();
     void updateActions();
     QTreeWidgetItem *trackTransfer(KJob *job, const QString &operation, const QString &name);

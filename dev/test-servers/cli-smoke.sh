@@ -71,11 +71,20 @@ upload_result="$("$cli" exec "Remmina Qt CLI Smoke" -- cat /tmp/remmina-qt-cli-u
   2>"$tmp/read-upload.log")"
 [[ "$upload_result" == "LOCAL_TRANSFER_OK" ]] || { echo "CLI upload smoke failed." >&2; exit 4; }
 
+"$cli" sftp cp "Remmina Qt CLI Smoke" /tmp/remmina-qt-cli-upload.txt \
+  /tmp/remmina-qt-cli-copy.txt 2>"$tmp/cp.log"
+copy_result="$("$cli" exec "Remmina Qt CLI Smoke" -- cat /tmp/remmina-qt-cli-copy.txt \
+  2>"$tmp/read-copy.log")"
+[[ "$copy_result" == "LOCAL_TRANSFER_OK" ]] || { echo "CLI remote copy smoke failed." >&2; exit 6; }
+"$cli" --help | grep -q 'remmina-qtctl pty <profile>'
+
 "$cli" sftp ls "Remmina Qt CLI Smoke" /tmp >/dev/null 2>"$tmp/list.log"
 "$cli" sftp rm "Remmina Qt CLI Smoke" /tmp/remmina-qt-cli-smoke.txt \
   >/dev/null 2>"$tmp/rm1.log"
 "$cli" sftp rm "Remmina Qt CLI Smoke" /tmp/remmina-qt-cli-upload.txt \
   >/dev/null 2>"$tmp/rm2.log"
+"$cli" sftp rm "Remmina Qt CLI Smoke" /tmp/remmina-qt-cli-copy.txt \
+  >/dev/null 2>"$tmp/rm3.log"
 
 sftp_smoke="$build/sftp-enter-smoke-test"
 if [[ -x "$sftp_smoke" ]]; then
