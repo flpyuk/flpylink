@@ -1,5 +1,6 @@
 #include "sftpsessionpage.h"
 #include "profileconnection.h"
+#include "parallelsftpdownloadjob.h"
 #include "sshagentenvironment.h"
 
 #include <KIO/CopyJob>
@@ -14,6 +15,8 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -295,7 +298,7 @@ private:
 SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
     : QWidget(parent), m_profile(profile)
 {
-    if (m_profile.sshAuth == 0 || m_profile.sshAuth == 5) {
+    if (usesSshTransport() && (m_profile.sshAuth == 0 || m_profile.sshAuth == 5)) {
         RemminaQtSshAgent::acquirePasswordSftpSuppression();
         m_suppressesSshAgent = true;
     }
@@ -314,9 +317,30 @@ SftpSessionPage::~SftpSessionPage()
         RemminaQtSshAgent::releasePasswordSftpSuppression();
 }
 
+bool SftpSessionPage::usesSshTransport() const
+{
+    return !isFtpProtocol();
+}
+
+bool SftpSessionPage::isFtpProtocol() const
+{
+    return m_profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0;
+}
+
+QString SftpSessionPage::protocolLabel() const
+{
+    return isFtpProtocol() ? QStringLiteral("FTP") : QStringLiteral("SFTP");
+}
+
+QString SftpSessionPage::remoteScheme() const
+{
+    return isFtpProtocol() ? QStringLiteral("ftp") : QStringLiteral("sftp");
+}
+
 QString SftpSessionPage::displayName() const
 {
-    return tr("SFTP — %1").arg(m_profile.name.isEmpty() ? m_profile.server : m_profile.name);
+    return tr("%1 — %2").arg(protocolLabel(),
+                              m_profile.name.isEmpty() ? m_profile.server : m_profile.name);
 }
 
 void SftpSessionPage::setupUi()
@@ -325,7 +349,7 @@ void SftpSessionPage::setupUi()
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto *toolbar = new QToolBar(tr("SFTP 导航"), this);
+    auto *toolbar = new QToolBar(tr("%1 导航").arg(protocolLabel()), this);
     toolbar->setMovable(false);
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     root->addWidget(toolbar);
@@ -411,6 +435,7 @@ void SftpSessionPage::setupUi()
     m_transfers->setRootIsDecorated(false);
     m_transfers->setAlternatingRowColors(true);
     m_transfers->setMinimumHeight(70);
+    m_transfers->setContextMenuPolicy(Qt::CustomContextMenu);
     m_transfers->header()->setSectionResizeMode(TransferOperation, QHeaderView::ResizeToContents);
     m_transfers->header()->setSectionResizeMode(TransferName, QHeaderView::Stretch);
     for (int column = TransferSize; column < TransferColumnCount; ++column)
@@ -422,10 +447,16 @@ void SftpSessionPage::setupUi()
     m_pauseTransfer = new QPushButton(QIcon::fromTheme("media-playback-pause"), tr("暂停"), this);
     m_resumeTransfer = new QPushButton(QIcon::fromTheme("media-playback-start"), tr("继续"), this);
     m_cancelTransfer = new QPushButton(QIcon::fromTheme("process-stop"), tr("终止"), this);
+    m_parallelDownloads = new QCheckBox(tr("并行下载"), this);
+    m_parallelDownloads->setToolTip(tr("启用后，兼容的单文件下载会使用多连接 SFTP；不兼容时自动回退普通 SFTP。"));
+    m_parallelDownloads->setChecked(
+        QSettings().value(QStringLiteral("sftp/parallelDownloadEnabled"), true).toBool());
+    m_parallelDownloads->setVisible(usesSshTransport());
     m_clearTransfers = new QPushButton(QIcon::fromTheme("edit-clear-history"), tr("清理完成"), this);
     transferButtons->addWidget(m_pauseTransfer);
     transferButtons->addWidget(m_resumeTransfer);
     transferButtons->addWidget(m_cancelTransfer);
+    transferButtons->addWidget(m_parallelDownloads);
     transferButtons->addStretch(1);
     transferButtons->addWidget(m_clearTransfers);
     transferPaneLayout->addLayout(transferButtons);
@@ -447,9 +478,14 @@ void SftpSessionPage::setupUi()
     });
 
     connect(m_transfers, &QTreeWidget::itemSelectionChanged, this, &SftpSessionPage::updateTransferControls);
+    connect(m_transfers, &QTreeWidget::customContextMenuRequested,
+            this, &SftpSessionPage::showTransferContextMenu);
     connect(m_pauseTransfer, &QPushButton::clicked, this, &SftpSessionPage::pauseSelectedTransfer);
     connect(m_resumeTransfer, &QPushButton::clicked, this, &SftpSessionPage::resumeSelectedTransfer);
     connect(m_cancelTransfer, &QPushButton::clicked, this, &SftpSessionPage::cancelSelectedTransfer);
+    connect(m_parallelDownloads, &QCheckBox::toggled, this, [](bool enabled) {
+        QSettings().setValue(QStringLiteral("sftp/parallelDownloadEnabled"), enabled);
+    });
     connect(m_clearTransfers, &QPushButton::clicked, this, &SftpSessionPage::clearFinishedTransfers);
     updateTransferControls();
 
@@ -501,9 +537,9 @@ void SftpSessionPage::setupUi()
         } else {
             target = QUrl::fromUserInput(text);
         }
-        if (target.scheme().compare(QStringLiteral("sftp"), Qt::CaseInsensitive) != 0) {
+        if (target.scheme().compare(remoteScheme(), Qt::CaseInsensitive) != 0) {
             QMessageBox::warning(this, tr("无效地址"),
-                                 tr("这里只接受 sftp:// 地址或远端绝对路径。"));
+                                 tr("这里只接受 %1:// 地址或远端绝对路径。").arg(remoteScheme()));
             return;
         }
         target.setPassword({});
@@ -533,7 +569,8 @@ QUrl SftpSessionPage::profileUrl(const RemminaProfile &profile)
         }
     }
     QUrl url;
-    url.setScheme(QStringLiteral("sftp"));
+    url.setScheme(profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
+                      ? QStringLiteral("ftp") : QStringLiteral("sftp"));
     url.setHost(host);
     if (!profile.username.isEmpty()) url.setUserName(profile.username);
     if (port > 0) url.setPort(port);
@@ -545,7 +582,7 @@ QByteArray SftpSessionPage::savedPassword() const
     if (m_passwordLoaded) return m_cachedPassword;
     m_passwordLoaded = true;
     if (m_profile.filePath.isEmpty()) return {};
-    if (m_profile.sshAuth != 0 && m_profile.sshAuth != 5) return {};
+    if (!isFtpProtocol() && m_profile.sshAuth != 0 && m_profile.sshAuth != 5) return {};
 
     const QString helper = QCoreApplication::applicationDirPath()
         + QStringLiteral("/remmina-qt-askpass");
@@ -1067,6 +1104,75 @@ void SftpSessionPage::downloadSelected()
     if (cleanUrls.isEmpty()) return;
     const QString folder = QFileDialog::getExistingDirectory(this, tr("选择下载目录"));
     if (folder.isEmpty()) return;
+
+    if (isFtpProtocol()) {
+        startKioDownload(cleanUrls, folder);
+        setStatus(tr("使用标准 FTP 下载；任务队列、暂停/继续与进度显示保持一致。"));
+        return;
+    }
+
+    const bool parallelRequested = m_parallelDownloads && m_parallelDownloads->isChecked();
+    if (!parallelRequested) {
+        startKioDownload(cleanUrls, folder);
+        setStatus(tr("并行下载已关闭，使用普通 SFTP 下载。"));
+        return;
+    }
+    if (cleanUrls.size() != 1) {
+        startKioDownload(cleanUrls, folder);
+        setStatus(tr("并行模式仅用于单文件下载；当前任务已使用普通 SFTP。"));
+        return;
+    }
+    if (QStandardPaths::findExecutable(QStringLiteral("lftp")).isEmpty()) {
+        startKioDownload(cleanUrls, folder);
+        setStatus(tr("未找到 lftp，已自动回退普通 SFTP 下载。"));
+        return;
+    }
+    if (m_profile.sshTunnelEnabled) {
+        startKioDownload(cleanUrls, folder);
+        setStatus(tr("当前配置使用 SSH Tunnel，并行后端暂不兼容；已自动回退普通 SFTP。"));
+        return;
+    }
+
+    const QUrl cleanUrl = cleanUrls.constFirst();
+    const QString fileName = QFileInfo(cleanUrl.path()).fileName();
+    if (fileName.isEmpty()) {
+        startKioDownload(cleanUrls, folder);
+        return;
+    }
+    const QString finalPath = QDir(folder).filePath(fileName);
+    if (QFileInfo::exists(finalPath)) {
+        if (QMessageBox::question(this, tr("目标文件已存在"),
+                tr("%1 已存在。是否删除现有文件并重新下载？").arg(finalPath),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        if (!QFile::remove(finalPath)) {
+            setStatus(tr("无法删除已有目标文件：%1").arg(finalPath));
+            return;
+        }
+    }
+
+    setStatus(tr("正在检查远端文件，准备并行 SFTP 下载…"));
+    auto *stat = KIO::stat(authenticatedUrl(cleanUrl), KIO::StatJob::SourceSide,
+                           KIO::StatDetail::StatDefaultDetails, KIO::HideProgressInfo);
+    connect(stat, &KJob::result, this, [this, stat, cleanUrl, finalPath, folder](KJob *finished) {
+        if (finished->error()) {
+            setStatus(tr("无法读取远端文件信息，回退普通下载：%1").arg(finished->errorText()));
+            startKioDownload({cleanUrl}, folder);
+            return;
+        }
+        const KIO::UDSEntry entry = stat->statResult();
+        if (entry.isDir()) {
+            startKioDownload({cleanUrl}, folder);
+            return;
+        }
+        startParallelDownload(cleanUrl, finalPath,
+                              entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1),
+                              entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0));
+    });
+}
+
+void SftpSessionPage::startKioDownload(const QList<QUrl> &cleanUrls, const QString &folder)
+{
     QList<QUrl> sources;
     for (const QUrl &url : cleanUrls) sources.append(authenticatedUrl(url));
     auto *job = KIO::copy(sources, QUrl::fromLocalFile(folder), KIO::HideProgressInfo);
@@ -1076,6 +1182,142 @@ void SftpSessionPage::downloadSelected()
         setStatus(finished->error() ? tr("下载失败：%1").arg(finished->errorText())
                                     : tr("下载完成"));
     });
+}
+
+void SftpSessionPage::startParallelDownload(const QUrl &cleanUrl, const QString &finalPath,
+                                            qint64 remoteSize, qint64 remoteModified)
+{
+    if (isFtpProtocol()) {
+        startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
+        return;
+    }
+    if (remoteSize < 0) {
+        setStatus(tr("远端文件大小未知，无法安全分片；已自动回退普通 SFTP。"));
+        startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
+        return;
+    }
+
+    // KIO may have a password in its in-process wallet/auth cache even when the
+    // Remmina profile has no Secret Service credential. Parallel downloads launch
+    // an independent OpenSSH process, so password authentication must have a
+    // credential that askpass can retrieve. Never pass it in argv/environment.
+    if ((m_profile.sshAuth == 0 || m_profile.sshAuth == 5) && savedPassword().isEmpty()) {
+        bool ok = false;
+        QString password = QInputDialog::getText(
+            this, tr("并行 SFTP 需要 SSH 密码"),
+            tr("普通 SFTP 当前可能正在使用 KIO 的临时认证缓存。\n"
+               "并行下载会启动独立的 SSH 连接，需要把密码安全保存到 Secret Service。\n\n"
+               "请输入 SSH 密码；取消将回退到普通 SFTP 下载："),
+            QLineEdit::Password, {}, &ok);
+        if (!ok || password.isEmpty()) {
+            setStatus(tr("未提供可供并行 SSH 使用的凭据，已回退普通 SFTP 下载。"));
+            startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
+            return;
+        }
+
+        const QString helper = askpassHelperPath();
+        QProcess store;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), m_profile.filePath);
+        env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QStringLiteral("password"));
+        store.setProcessEnvironment(env);
+        store.start(helper, {QStringLiteral("--store")});
+        if (!store.waitForStarted(3000)) {
+            password.clear();
+            setStatus(tr("无法启动 Secret Service helper，已回退普通 SFTP 下载。"));
+            startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
+            return;
+        }
+        const QByteArray encoded = password.toUtf8();
+        store.write(encoded);
+        store.closeWriteChannel();
+        password.clear();
+        if (!store.waitForFinished(10000) || store.exitStatus() != QProcess::NormalExit ||
+            store.exitCode() != 0) {
+            setStatus(tr("SSH 密码未能安全保存到 Secret Service，已回退普通 SFTP 下载。"));
+            startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
+            return;
+        }
+        m_cachedPassword = encoded;
+        m_passwordLoaded = true;
+    }
+
+    const auto state = ParallelSftpDownloadJob::inspectResume(
+        cleanUrl, finalPath, remoteSize, remoteModified);
+    bool resume = false;
+    if (state.canResume) {
+        QMessageBox box(this);
+        box.setWindowTitle(tr("检测到可验证的断点"));
+        box.setIcon(QMessageBox::Question);
+        box.setText(tr("发现之前未完成的并行下载。远端文件的大小和修改时间与断点元数据完全一致。"));
+        box.setInformativeText(tr("只有在这两个指纹都匹配时 Remmina Qt 才允许续传；否则会拒绝续写。"));
+        QPushButton *resumeButton = box.addButton(tr("安全续传"), QMessageBox::AcceptRole);
+        QPushButton *restartButton = box.addButton(tr("重新下载"), QMessageBox::DestructiveRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(resumeButton);
+        box.exec();
+        if (box.clickedButton() == resumeButton) {
+            resume = true;
+        } else if (box.clickedButton() == restartButton) {
+            QString error;
+            if (!ParallelSftpDownloadJob::discardResumeArtifacts(state, &error)) {
+                setStatus(tr("无法清理旧断点：%1").arg(error));
+                return;
+            }
+        } else {
+            return;
+        }
+    } else if (state.partialExists) {
+        if (QMessageBox::question(this, tr("断点不可安全恢复"),
+                tr("发现旧的部分下载，但缺少可信的 lftp 状态或指纹元数据。为避免写坏文件，Remmina Qt 拒绝续传。\n\n是否删除这份不可信断点并从头下载？"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        QString error;
+        if (!ParallelSftpDownloadJob::discardResumeArtifacts(state, &error)) {
+            setStatus(tr("无法清理旧断点：%1").arg(error));
+            return;
+        }
+    }
+
+    int connections = QSettings().value(QStringLiteral("sftp/parallelConnections"), 8).toInt();
+    connections = qBound(2, connections, 16);
+    if (remoteSize < 64LL * 1024 * 1024)
+        connections = 2;
+    else if (remoteSize < 512LL * 1024 * 1024)
+        connections = qMin(connections, 4);
+
+    auto *job = new ParallelSftpDownloadJob(m_profile, authenticatedUrl(cleanUrl), finalPath,
+                                            remoteSize, remoteModified, connections, resume, this);
+    trackTransfer(job, tr("并行 SFTP"), QFileInfo(finalPath).fileName());
+    setStatus(resume
+        ? tr("正在以 %1 个 SFTP 连接安全续传；完成后会重新检查远端指纹并校验 SHA-256…").arg(connections)
+        : tr("正在以 %1 个 SFTP 连接下载；完成后会重新检查远端指纹并校验 SHA-256…").arg(connections));
+    connect(job, &KJob::result, this,
+            [this, job, cleanUrl, finalPath, remoteSize, remoteModified](KJob *finished) {
+        if (finished->error()) {
+            const qulonglong done = finished->processedAmount(KJob::Bytes);
+            if (done == 0 && !finished->property("remminaCancelled").toBool()) {
+                const auto failedState = ParallelSftpDownloadJob::inspectResume(
+                    cleanUrl, finalPath, remoteSize, remoteModified);
+                QString cleanupError;
+                ParallelSftpDownloadJob::discardResumeArtifacts(failedState, &cleanupError);
+                setStatus(tr("并行后端未开始传输：%1；已自动回退普通 SFTP。")
+                              .arg(finished->errorText()));
+                QTimer::singleShot(0, this, [this, cleanUrl, finalPath] {
+                    startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
+                });
+                return;
+            }
+            setStatus(tr("并行下载失败：%1；已传输数据保留为断点文件，不会自动切换后端。")
+                          .arg(finished->errorText()));
+            return;
+        }
+        if (job->checksumVerified())
+            setStatus(tr("并行下载完成，远端与本地 SHA-256 一致。"));
+        else
+            setStatus(tr("并行下载完成；%1").arg(job->verificationMessage()));
+    });
+    job->start();
 }
 
 void SftpSessionPage::copySelected()
@@ -1148,6 +1390,10 @@ void SftpSessionPage::copyRemoteItemsServerSide(const QList<QUrl> &cleanSources)
 {
     if (cleanSources.isEmpty() || !m_currentUrl.isValid())
         return;
+    if (isFtpProtocol()) {
+        copyRemoteItemsViaKio(cleanSources);
+        return;
+    }
 
     QString error;
     QStringList arguments = sshArgumentsForProfile(m_profile, false, &error);
@@ -1250,14 +1496,21 @@ void SftpSessionPage::copyRemoteItemsViaKio(const QList<QUrl> &cleanSources)
     for (const QUrl &url : cleanSources)
         sources.append(authenticatedUrl(url));
     auto *job = KIO::copy(sources, authenticatedUrl(m_currentUrl), KIO::HideProgressInfo);
-    trackTransfer(job, tr("复制（本机中转回退）"), tr("%1 个项目").arg(sources.size()));
-    setStatus(tr("正在通过 KIO 回退复制 %1 个项目；此路径可能经过本机数据中转…").arg(sources.size()));
-    connect(job, &KJob::result, this, [this](KJob *finished) {
+    const bool ftp = isFtpProtocol();
+    trackTransfer(job, ftp ? tr("FTP 复制") : tr("复制（本机中转回退）"),
+                  tr("%1 个项目").arg(sources.size()));
+    setStatus(ftp
+        ? tr("FTP 没有通用的服务器端复制指令，正在通过 KIO 复制 %1 个项目；数据可能经过本机中转…")
+              .arg(sources.size())
+        : tr("正在通过 KIO 回退复制 %1 个项目；此路径可能经过本机数据中转…")
+              .arg(sources.size()));
+    connect(job, &KJob::result, this, [this, ftp](KJob *finished) {
         if (finished->error()) {
-            setStatus(tr("回退复制失败：%1").arg(finished->errorText()));
+            setStatus(ftp ? tr("FTP 复制失败：%1").arg(finished->errorText())
+                          : tr("回退复制失败：%1").arg(finished->errorText()));
             return;
         }
-        setStatus(tr("回退复制完成"));
+        setStatus(ftp ? tr("FTP 复制完成") : tr("回退复制完成"));
         refresh();
     });
 }
@@ -1436,6 +1689,7 @@ QTreeWidgetItem *SftpSessionPage::trackTransfer(KJob *job, const QString &operat
         } else if (finished->error()) {
             item->setText(TransferEta, QStringLiteral("—"));
             item->setText(TransferState, tr("失败：%1").arg(finished->errorText()));
+            item->setData(TransferState, Qt::UserRole, finished->errorText());
             item->setData(TransferOperation, Qt::UserRole, QStringLiteral("failed"));
         } else {
             item->setText(TransferProgress, QStringLiteral("100%"));
@@ -1520,8 +1774,68 @@ void SftpSessionPage::clearFinishedTransfers()
     updateTransferControls();
 }
 
+void SftpSessionPage::showTransferContextMenu(const QPoint &pos)
+{
+    if (!m_transfers) return;
+    QTreeWidgetItem *item = m_transfers->itemAt(pos);
+    if (!item) return;
+    m_transfers->setCurrentItem(item);
+
+    KJob *job = m_transferJobs.value(item, nullptr);
+    const QString state = item->data(TransferOperation, Qt::UserRole).toString();
+    const QString error = item->data(TransferState, Qt::UserRole).toString();
+
+    QMenu menu(this);
+    QAction *pause = menu.addAction(QIcon::fromTheme("media-playback-pause"), tr("暂停任务"));
+    QAction *resume = menu.addAction(QIcon::fromTheme("media-playback-start"), tr("继续任务"));
+    QAction *cancel = menu.addAction(QIcon::fromTheme("process-stop"), tr("终止任务"));
+    pause->setEnabled(job && state == QStringLiteral("active"));
+    resume->setEnabled(job && state == QStringLiteral("paused"));
+    cancel->setEnabled(job != nullptr);
+    connect(pause, &QAction::triggered, this, &SftpSessionPage::pauseSelectedTransfer);
+    connect(resume, &QAction::triggered, this, &SftpSessionPage::resumeSelectedTransfer);
+    connect(cancel, &QAction::triggered, this, &SftpSessionPage::cancelSelectedTransfer);
+
+    menu.addSeparator();
+    QAction *copyError = menu.addAction(QIcon::fromTheme("edit-copy"), tr("复制错误信息"));
+    copyError->setEnabled(!error.isEmpty());
+    connect(copyError, &QAction::triggered, this, &SftpSessionPage::copySelectedTransferError);
+
+    QAction *remove = menu.addAction(QIcon::fromTheme("edit-delete"), tr("删除任务记录"));
+    remove->setEnabled(job == nullptr);
+    connect(remove, &QAction::triggered, this, &SftpSessionPage::removeSelectedTransferRecord);
+
+    menu.exec(m_transfers->viewport()->mapToGlobal(pos));
+}
+
+void SftpSessionPage::removeSelectedTransferRecord()
+{
+    if (!m_transfers) return;
+    QTreeWidgetItem *item = m_transfers->currentItem();
+    if (!item || m_transferJobs.value(item, nullptr)) return;
+    const int index = m_transfers->indexOfTopLevelItem(item);
+    if (index < 0) return;
+    m_transferJobs.remove(item);
+    delete m_transfers->takeTopLevelItem(index);
+    updateTransferControls();
+}
+
+void SftpSessionPage::copySelectedTransferError()
+{
+    if (!m_transfers) return;
+    QTreeWidgetItem *item = m_transfers->currentItem();
+    if (!item) return;
+    const QString error = item->data(TransferState, Qt::UserRole).toString();
+    if (error.isEmpty()) return;
+    QApplication::clipboard()->setText(
+        QStringLiteral("%1 %2: %3")
+            .arg(item->text(TransferOperation), item->text(TransferName), error));
+}
+
 void SftpSessionPage::startSshfsMount()
 {
+    if (!usesSshTransport())
+        return;
     if (m_sshfsReady || m_sshfsStarting || m_profile.sshTunnelEnabled)
         return;
 

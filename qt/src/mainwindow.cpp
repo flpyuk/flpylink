@@ -544,8 +544,13 @@ void MainWindow::updateStatus()
     m_connectAction->setEnabled(hasSelection);
     const bool sftpCapable = profile &&
         (profile->protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
-         profile->protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0);
+         profile->protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0 ||
+         profile->protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0);
     m_sftpAction->setEnabled(sftpCapable);
+    if (m_sftpAction) {
+        const bool ftp = profile && profile->protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0;
+        m_sftpAction->setText(ftp ? tr("FTP 文件") : tr("SFTP 文件"));
+    }
     m_editAction->setEnabled(hasSelection);
     m_duplicateAction->setEnabled(hasSelection);
     m_deleteAction->setEnabled(hasSelection);
@@ -636,6 +641,13 @@ void MainWindow::connectSelected()
     const auto *profile = selectedProfile();
     if (!profile)
         return;
+#if defined(REMMINA_HAVE_KIO) && defined(REMMINA_HAVE_QTERMWIDGET)
+    if (profile->protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0 ||
+        profile->protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0) {
+        openSftp();
+        return;
+    }
+#endif
 #ifdef REMMINA_HAVE_QTERMWIDGET
     if (profile->protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 &&
         !profile->sshTunnelEnabled) {
@@ -675,7 +687,8 @@ void MainWindow::openSftp()
     const auto *profile = selectedProfile();
     if (!profile)
         return;
-    if (profile->sshTunnelEnabled) {
+    if (profile->protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) != 0 &&
+        profile->sshTunnelEnabled) {
         QMessageBox::information(this, tr("暂不支持此 SFTP 配置"),
             tr("这个连接启用了 Remmina SSH 隧道。当前 Qt/KIO SFTP 浏览器只支持直接 SFTP，"
                "因此不会绕过隧道直接连接。普通 Remmina 连接仍可正常使用。"));
@@ -827,7 +840,7 @@ void MainWindow::showAbout()
     QMessageBox::about(this, tr("关于 Remmina Qt"),
         tr("Remmina Qt Shell\n\n"
            "实验性的 Qt 6 / KDE 主界面。\n"
-           "已提供 Qt 原生配置管理和 KIO SFTP 文件浏览器。\n"
+           "已提供 Qt 原生配置管理和 KIO SFTP / FTP 文件浏览器。\n"
            "远程桌面/SSH 会话仍使用成熟的 Remmina 协议后端。\n\n"
            "目标是逐步迁移 UI，同时保留成熟的协议实现。"));
 }
@@ -860,7 +873,8 @@ void MainWindow::connectProfilePath(const QString &input)
         } else {
             static const QSet<QString> allowedSchemes = {
                 QStringLiteral("rdp"), QStringLiteral("vnc"), QStringLiteral("ssh"),
-                QStringLiteral("spice"), QStringLiteral("http"), QStringLiteral("https"),
+                QStringLiteral("sftp"), QStringLiteral("ftp"), QStringLiteral("spice"),
+                QStringLiteral("http"), QStringLiteral("https"),
                 QStringLiteral("remmina")
             };
             if (!allowedSchemes.contains(url.scheme().toLower())) {

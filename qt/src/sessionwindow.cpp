@@ -76,7 +76,8 @@ void SessionWindow::openSftpSession(const RemminaProfile &profile)
     preferences.load();
     const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
     RemminaProfile routed = profile;
-    routed.protocol = QStringLiteral("SFTP");
+    routed.protocol = profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
+        ? QStringLiteral("FTP") : QStringLiteral("SFTP");
     const QString key = registryKeyFor(routed, tabMode);
 
     SessionWindow *window = nullptr;
@@ -314,7 +315,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
     }
     auto *page = new SftpSessionPage(profile, m_tabs);
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("folder-remote")),
-                                     tr("SFTP %1").arg(profile.name));
+                                     page->displayName());
     m_tabs->setCurrentIndex(index);
     if (m_fileMenu) m_fileMenu->setEnabled(true);
     m_tabs->setTabToolTip(index, profile.server);
@@ -449,7 +450,7 @@ void SessionWindow::setupMenus()
     auto *reconnect = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
     reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
     connect(reconnect, &QAction::triggered, this, &SessionWindow::reconnectCurrent);
-    auto *sftp = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开 SFTP 文件"));
+    auto *sftp = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开远程文件"));
     sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     connect(sftp, &QAction::triggered, this, &SessionWindow::openCurrentSftp);
     sessionMenu->addSeparator();

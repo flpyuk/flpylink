@@ -8,6 +8,7 @@
 #include "profilemodel.h"
 
 class QAction;
+class QCheckBox;
 class QLineEdit;
 class QFileSystemWatcher;
 class QStandardItemModel;
@@ -47,6 +48,10 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    bool usesSshTransport() const;
+    bool isFtpProtocol() const;
+    QString protocolLabel() const;
+    QString remoteScheme() const;
     void setupUi();
     void loadUrl(const QUrl &url, bool addHistory = true);
     void goBack();
@@ -69,6 +74,9 @@ private:
     QUrl childUrl(const QString &name) const;
     void setStatus(const QString &status);
     void uploadUrls(const QList<QUrl> &urls, const QUrl &destination = {});
+    void startKioDownload(const QList<QUrl> &cleanUrls, const QString &folder);
+    void startParallelDownload(const QUrl &cleanUrl, const QString &finalPath,
+                               qint64 remoteSize, qint64 remoteModified);
     void setRemoteClipboard(bool cut);
     void copyRemoteItemsServerSide(const QList<QUrl> &sources);
     void copyRemoteItemsViaKio(const QList<QUrl> &sources);
@@ -81,6 +89,9 @@ private:
     void resumeSelectedTransfer();
     void cancelSelectedTransfer();
     void clearFinishedTransfers();
+    void showTransferContextMenu(const QPoint &pos);
+    void removeSelectedTransferRecord();
+    void copySelectedTransferError();
     void startSshfsMount();
     void stopSshfsMount();
     bool isSshfsMounted() const;
@@ -127,6 +138,7 @@ private:
     QPushButton *m_pauseTransfer = nullptr;
     QPushButton *m_resumeTransfer = nullptr;
     QPushButton *m_cancelTransfer = nullptr;
+    QCheckBox *m_parallelDownloads = nullptr;
     QPushButton *m_clearTransfers = nullptr;
     QHash<QTreeWidgetItem *, KJob *> m_transferJobs;
     QList<QUrl> m_remoteClipboard;

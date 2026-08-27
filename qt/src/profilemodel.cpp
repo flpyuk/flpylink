@@ -36,8 +36,9 @@ QVariant ProfileModel::data(const QModelIndex &index, int role) const
         QString iconName = QStringLiteral("computer");
         if (profile.protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0)
             iconName = QStringLiteral("utilities-terminal");
-        else if (profile.protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0)
-            iconName = QStringLiteral("folder");
+        else if (profile.protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0 ||
+                 profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0)
+            iconName = QStringLiteral("folder-remote");
         else if (profile.protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0)
             iconName = QStringLiteral("computer");
         else if (profile.protocol.compare(QStringLiteral("VNC"), Qt::CaseInsensitive) == 0)
@@ -52,7 +53,9 @@ QVariant ProfileModel::data(const QModelIndex &index, int role) const
     case GroupColumn: return profile.group;
     case LabelsColumn: return profile.labels;
     case ServerColumn: return profile.server;
-    case ProtocolColumn: return profile.protocol;
+    case ProtocolColumn:
+        return profile.protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0
+            ? tr("SFTP-Only") : profile.protocol;
     case LastUsedColumn: return profile.lastUsed;
     default: return {};
     }

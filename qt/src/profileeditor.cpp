@@ -104,8 +104,12 @@ void ProfileEditor::buildUi(const QStringList &groups)
 
     m_protocol = new QComboBox(basic);
     m_protocol->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_protocol->addItems({QStringLiteral("SSH"), QStringLiteral("RDP"),
-                          QStringLiteral("VNC"), QStringLiteral("SPICE")});
+    m_protocol->addItem(QStringLiteral("SSH"), QStringLiteral("SSH"));
+    m_protocol->addItem(tr("SFTP-Only"), QStringLiteral("SFTP"));
+    m_protocol->addItem(QStringLiteral("FTP"), QStringLiteral("FTP"));
+    m_protocol->addItem(QStringLiteral("RDP"), QStringLiteral("RDP"));
+    m_protocol->addItem(QStringLiteral("VNC"), QStringLiteral("VNC"));
+    m_protocol->addItem(QStringLiteral("SPICE"), QStringLiteral("SPICE"));
     m_form->addRow(tr("协议"), m_protocol);
 
     m_server = new QLineEdit(basic);
@@ -300,9 +304,9 @@ void ProfileEditor::loadFields()
     QString protocol = m_document.value(QStringLiteral("protocol"));
     if (protocol.isEmpty())
         protocol = QStringLiteral("SSH");
-    int protoIndex = m_protocol->findText(protocol, Qt::MatchFixedString);
+    int protoIndex = m_protocol->findData(protocol);
     if (protoIndex < 0) {
-        m_protocol->addItem(protocol);
+        m_protocol->addItem(protocol, protocol);
         protoIndex = m_protocol->count() - 1;
     }
     m_protocol->setCurrentIndex(protoIndex);
@@ -352,8 +356,9 @@ void ProfileEditor::loadAdvancedFields()
 
 void ProfileEditor::updateProtocolUi()
 {
-    const QString protocol = m_protocol->currentText();
-    const bool ssh = protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0;
+    const QString protocol = m_protocol->currentData().toString();
+    const bool ssh = protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
+                     protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0;
     const bool rdp = protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0;
     m_form->setRowVisible(m_domain, rdp);
     m_form->setRowVisible(m_sshAuth, ssh);
@@ -407,7 +412,9 @@ void ProfileEditor::saveProfile()
 {
     const QString name = m_name->text().trimmed();
     const QString server = m_server->text().trimmed();
-    const QString protocol = m_protocol->currentText().trimmed();
+    QString protocol = m_protocol->currentData().toString().trimmed();
+    if (protocol.isEmpty())
+        protocol = m_protocol->currentText().trimmed();
     const QString group = m_group->currentText().trimmed();
     const QString labels = normalizeLabels(m_labels->text());
     const QString username = m_username->text().trimmed();
@@ -427,7 +434,8 @@ void ProfileEditor::saveProfile()
     m_document.setValue(QStringLiteral("server"), server);
     m_document.setValue(QStringLiteral("username"), username);
 
-    if (protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0) {
+    if (protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
+        protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0) {
         m_document.setValue(QStringLiteral("ssh_auth"),
                             QString::number(m_sshAuth->currentData().toInt()));
         m_document.setValue(QStringLiteral("ssh_privatekey"),

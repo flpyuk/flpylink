@@ -92,7 +92,9 @@ if(WITH_KIO_SFTP)
 endif()
 
 if(REMMINA_KIO_ENABLED)
-    target_sources(remmina-qt PRIVATE src/sftpsessionpage.cpp src/sftpsessionpage.h)
+    target_sources(remmina-qt PRIVATE
+        src/sftpsessionpage.cpp src/sftpsessionpage.h
+        src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h)
     if(REMMINA_KIO_INCLUDES)
         target_include_directories(remmina-qt PRIVATE ${REMMINA_KIO_INCLUDES})
     endif()
@@ -120,6 +122,7 @@ if(REMMINA_KIO_ENABLED)
         add_executable(sftp-page-smoke-test
             tests/sftp_page_smoke_test.cpp
             src/sftpsessionpage.cpp src/sftpsessionpage.h
+            src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
             src/profiledocument.cpp src/profiledocument.h
             src/profileconnection.cpp src/profileconnection.h
             src/protocolhelpers.cpp src/protocolhelpers.h)
@@ -133,6 +136,7 @@ if(REMMINA_KIO_ENABLED)
         add_executable(sftp-enter-smoke-test
             tests/sftp_enter_smoke_test.cpp
             src/sftpsessionpage.cpp src/sftpsessionpage.h
+            src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
             src/profiledocument.cpp src/profiledocument.h
             src/profileconnection.cpp src/profileconnection.h
             src/protocolhelpers.cpp src/protocolhelpers.h)
@@ -142,6 +146,23 @@ if(REMMINA_KIO_ENABLED)
         endif()
         target_link_libraries(sftp-enter-smoke-test PRIVATE
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
+
+        add_executable(remote-file-protocol-test
+            tests/remote_file_protocol_test.cpp
+            src/sftpsessionpage.cpp src/sftpsessionpage.h
+            src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
+            src/profiledocument.cpp src/profiledocument.h
+            src/profileconnection.cpp src/profileconnection.h
+            src/protocolhelpers.cpp src/protocolhelpers.h)
+        target_include_directories(remote-file-protocol-test PRIVATE src)
+        if(REMMINA_KIO_INCLUDES)
+            target_include_directories(remote-file-protocol-test PRIVATE ${REMMINA_KIO_INCLUDES})
+        endif()
+        target_link_libraries(remote-file-protocol-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
+        add_test(NAME remote-file-sftp-only-and-ftp-modes COMMAND remote-file-protocol-test)
+        set_tests_properties(remote-file-sftp-only-and-ftp-modes PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     message(STATUS "Qt/KIO SFTP browser enabled")
 else()
