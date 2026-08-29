@@ -6,6 +6,8 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
+class QPushButton;
 
 class PreferencesDialog final : public QDialog {
     Q_OBJECT
@@ -15,6 +17,7 @@ public:
 
 private slots:
     void savePreferences();
+    void refreshCredentialStatus();
 
 private:
     void buildUi();
@@ -33,4 +36,7 @@ private:
     QCheckBox *m_fullscreenOnAuto = nullptr;
     QComboBox *m_tabMode = nullptr;
     QComboBox *m_defaultAction = nullptr;
+    QComboBox *m_credentialBackend = nullptr;
+    QLabel *m_credentialStatus = nullptr;
+    QPushButton *m_refreshCredentialStatus = nullptr;
 };

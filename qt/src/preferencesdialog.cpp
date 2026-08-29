@@ -1,4 +1,5 @@
 #include "preferencesdialog.h"
+#include "profileconnection.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -80,7 +81,39 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     sessionForm->addRow(tr("双击连接"), m_defaultAction);
     sessionsLayout->addLayout(sessionForm);
     sessionsLayout->addStretch(1);
-    tabs->addTab(sessions, tr("会话"));    auto *notice = new QLabel(
+    tabs->addTab(sessions, tr("会话"));
+
+    auto *credentials = new QWidget(tabs);
+    auto *credentialsLayout = new QVBoxLayout(credentials);
+    auto *credentialsForm = new QFormLayout;
+    m_credentialBackend = new QComboBox(credentials);
+    m_credentialBackend->addItem(tr("自动选择（推荐）"), QStringLiteral("auto"));
+    m_credentialBackend->addItem(tr("KDE Wallet"), QStringLiteral("kwallet"));
+    m_credentialBackend->addItem(tr("GNOME Secret Service"), QStringLiteral("secret-service"));
+    credentialsForm->addRow(tr("密码存储"), m_credentialBackend);
+    credentialsLayout->addLayout(credentialsForm);
+
+    auto *credentialHint = new QLabel(
+        tr("自动模式会优先使用当前桌面的原生钱包。强制选择某个后端后，Remmina 不会静默写入另一个后端。"),
+        credentials);
+    credentialHint->setWordWrap(true);
+    credentialsLayout->addWidget(credentialHint);
+
+    m_credentialStatus = new QLabel(credentials);
+    m_credentialStatus->setWordWrap(true);
+    m_credentialStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    credentialsLayout->addWidget(m_credentialStatus);
+    m_refreshCredentialStatus = new QPushButton(tr("重新检测凭据存储"), credentials);
+    credentialsLayout->addWidget(m_refreshCredentialStatus, 0, Qt::AlignLeft);
+    credentialsLayout->addStretch(1);
+    tabs->addTab(credentials, tr("凭据"));
+
+    connect(m_refreshCredentialStatus, &QPushButton::clicked,
+            this, &PreferencesDialog::refreshCredentialStatus);
+    connect(m_credentialBackend, &QComboBox::currentIndexChanged,
+            this, &PreferencesDialog::refreshCredentialStatus);
+
+    auto *notice = new QLabel(
         tr("这里只修改经过白名单审核的常用设置。主密码、解锁密码、主机密钥和协议私有参数不会被 Qt 设置页解析或改写。"),
         this);
     notice->setWordWrap(true);
@@ -110,12 +143,26 @@ void PreferencesDialog::loadValues()
     QSettings frontendSettings;
     m_showQtTray->setChecked(frontendSettings.value(QStringLiteral("frontend/showTray"), true).toBool());
     m_showBackendTray->setChecked(!m_document.booleanValue(QStringLiteral("disable_tray_icon"), false));
+    const QString credentialBackend = frontendSettings.value(
+        QStringLiteral("credentials/backend"), QStringLiteral("auto")).toString();
+    int credentialIndex = m_credentialBackend->findData(credentialBackend);
+    m_credentialBackend->setCurrentIndex(credentialIndex >= 0 ? credentialIndex : 0);
+    refreshCredentialStatus();
     m_confirmClose->setChecked(m_document.booleanValue(QStringLiteral("confirm_close"), true));
     m_startFullscreen->setChecked(m_document.booleanValue(QStringLiteral("start_fullscreen"), false));
     m_fullscreenOnAuto->setChecked(m_document.booleanValue(QStringLiteral("fullscreen_on_auto"), true));    int index = m_tabMode->findData(m_document.integerValue(QStringLiteral("tab_mode"), 0));
     m_tabMode->setCurrentIndex(index >= 0 ? index : 0);
     index = m_defaultAction->findData(m_document.integerValue(QStringLiteral("default_action"), 0));
     m_defaultAction->setCurrentIndex(index >= 0 ? index : 0);
+}
+
+void PreferencesDialog::refreshCredentialStatus()
+{
+    if (!m_credentialStatus || !m_credentialBackend)
+        return;
+    const CredentialStoreStatus status = credentialStoreStatus(
+        m_credentialBackend->currentData().toString());
+    m_credentialStatus->setText(credentialStoreStatusText(status));
 }
 
 bool PreferencesDialog::backendIsRunning() const
@@ -146,6 +193,8 @@ void PreferencesDialog::savePreferences()
     m_document.setBoolean(QStringLiteral("hide_toolbar"), !m_showToolbar->isChecked());    m_document.setBoolean(QStringLiteral("save_view_mode"), m_rememberView->isChecked());
     QSettings frontendSettings;
     frontendSettings.setValue(QStringLiteral("frontend/showTray"), m_showQtTray->isChecked());
+    frontendSettings.setValue(QStringLiteral("credentials/backend"),
+                              m_credentialBackend->currentData().toString());
     m_document.setBoolean(QStringLiteral("disable_tray_icon"), !m_showBackendTray->isChecked());
     m_document.setBoolean(QStringLiteral("confirm_close"), m_confirmClose->isChecked());
     m_document.setBoolean(QStringLiteral("start_fullscreen"), m_startFullscreen->isChecked());

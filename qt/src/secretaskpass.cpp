@@ -5,11 +5,14 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
+#include <QDBusObjectPath>
 #include <QDBusReply>
+#include <QDBusVariant>
 #include <QInputDialog>
 #include <QFile>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QSettings>
 #include <QString>
 
 #include <cstdio>
@@ -27,11 +30,42 @@ static const SecretSchema remminaSecretSchema = {
 static constexpr auto kwalletFolder = "Remmina";
 static constexpr auto kwalletAppId = "remmina-qt";
 
+enum class CredentialBackend {
+    Auto,
+    KWallet,
+    SecretService,
+};
+
 static bool preferKWallet()
 {
     const QString desktop = QString::fromLocal8Bit(qgetenv("XDG_CURRENT_DESKTOP"));
     return desktop.contains(QStringLiteral("KDE"), Qt::CaseInsensitive) ||
            qEnvironmentVariableIsSet("KDE_FULL_SESSION");
+}
+
+static CredentialBackend configuredBackend()
+{
+    QString value = QString::fromLocal8Bit(qgetenv("REMMINA_CREDENTIAL_BACKEND")).trimmed().toLower();
+    if (value.isEmpty()) {
+        QSettings settings(QStringLiteral("Remmina"), QStringLiteral("Remmina Qt"));
+        value = settings.value(QStringLiteral("credentials/backend"), QStringLiteral("auto"))
+                    .toString().trimmed().toLower();
+    }
+    if (value == QStringLiteral("kwallet")) return CredentialBackend::KWallet;
+    if (value == QStringLiteral("secret-service") || value == QStringLiteral("libsecret") ||
+        value == QStringLiteral("gnome"))
+        return CredentialBackend::SecretService;
+    return CredentialBackend::Auto;
+}
+
+static QString backendName(CredentialBackend backend)
+{
+    switch (backend) {
+    case CredentialBackend::KWallet: return QStringLiteral("kwallet");
+    case CredentialBackend::SecretService: return QStringLiteral("secret-service");
+    case CredentialBackend::Auto: return QStringLiteral("auto");
+    }
+    return QStringLiteral("auto");
 }
 
 static QString kwalletServiceName()
@@ -169,17 +203,24 @@ static QByteArray lookupLibsecret(const QByteArray &path, const QByteArray &key)
 
 static QByteArray lookupSecret(const QByteArray &path, const QByteArray &key)
 {
-    if (preferKWallet()) {
-        const QByteArray walletSecret = lookupKWallet(path, key);
-        if (!walletSecret.isEmpty()) return walletSecret;
-        const QByteArray legacySecret = lookupLibsecret(path, key);
-        if (!legacySecret.isEmpty()) {
-            storeKWallet(path, key, legacySecret);
-            return legacySecret;
+    switch (configuredBackend()) {
+    case CredentialBackend::KWallet:
+        return lookupKWallet(path, key);
+    case CredentialBackend::SecretService:
+        return lookupLibsecret(path, key);
+    case CredentialBackend::Auto:
+        if (preferKWallet()) {
+            const QByteArray walletSecret = lookupKWallet(path, key);
+            if (!walletSecret.isEmpty()) return walletSecret;
+            return lookupLibsecret(path, key);
         }
-        return {};
+        {
+            const QByteArray secretServiceSecret = lookupLibsecret(path, key);
+            if (!secretServiceSecret.isEmpty()) return secretServiceSecret;
+            return lookupKWallet(path, key);
+        }
     }
-    return lookupLibsecret(path, key);
+    return {};
 }
 
 static bool allowedSecretKey(const QByteArray &key)
@@ -202,8 +243,20 @@ static bool storeLibsecret(const QByteArray &path, const QByteArray &key, const 
 static bool storeSecret(const QByteArray &path, const QByteArray &key, const QByteArray &value)
 {
     if (path.isEmpty() || !allowedSecretKey(key) || value.isEmpty()) return false;
-    if (preferKWallet() && storeKWallet(path, key, value)) return true;
-    return storeLibsecret(path, key, value);
+    switch (configuredBackend()) {
+    case CredentialBackend::KWallet:
+        return storeKWallet(path, key, value);
+    case CredentialBackend::SecretService:
+        return storeLibsecret(path, key, value);
+    case CredentialBackend::Auto:
+        if (preferKWallet()) {
+            if (storeKWallet(path, key, value)) return true;
+            return storeLibsecret(path, key, value);
+        }
+        if (storeLibsecret(path, key, value)) return true;
+        return storeKWallet(path, key, value);
+    }
+    return false;
 }
 
 static bool deleteLibsecret(const QByteArray &path, const QByteArray &key)
@@ -219,9 +272,80 @@ static bool deleteLibsecret(const QByteArray &path, const QByteArray &key)
 static bool deleteSecret(const QByteArray &path, const QByteArray &key)
 {
     if (path.isEmpty() || !allowedSecretKey(key)) return false;
+    // "Forget password" must not leave a stale copy in a backend that is not
+    // currently selected. Missing entries are treated as success.
     const bool walletOk = deleteKWallet(path, key);
-    const bool legacyOk = deleteLibsecret(path, key);
-    return preferKWallet() ? walletOk : legacyOk;
+    const bool secretServiceOk = deleteLibsecret(path, key);
+    return walletOk && secretServiceOk;
+}
+
+
+static QString kwalletState()
+{
+    const QString service = kwalletServiceName();
+    if (service.isEmpty()) return QStringLiteral("unavailable");
+    QDBusInterface wallet(service, kwalletObjectPath(service),
+                           QStringLiteral("org.kde.KWallet"), QDBusConnection::sessionBus());
+    if (!wallet.isValid()) return QStringLiteral("unavailable");
+    QDBusReply<QString> walletName = wallet.call(QStringLiteral("localWallet"));
+    if (!walletName.isValid() || walletName.value().isEmpty()) return QStringLiteral("unavailable");
+    QDBusReply<bool> open = wallet.call(QStringLiteral("isOpen"), walletName.value());
+    if (!open.isValid()) return QStringLiteral("unavailable");
+    return open.value() ? QStringLiteral("ready") : QStringLiteral("locked");
+}
+
+static QString secretServiceState()
+{
+    auto *bus = QDBusConnection::sessionBus().interface();
+    if (!bus) return QStringLiteral("unavailable");
+    const QDBusReply<QStringList> activatable = bus->activatableServiceNames();
+    const QStringList services = activatable.isValid() ? activatable.value() : QStringList{};
+    const QString serviceName = QStringLiteral("org.freedesktop.secrets");
+    if (!bus->isServiceRegistered(serviceName) && !services.contains(serviceName))
+        return QStringLiteral("unavailable");
+
+    QDBusInterface service(serviceName, QStringLiteral("/org/freedesktop/secrets"),
+                           QStringLiteral("org.freedesktop.Secret.Service"),
+                           QDBusConnection::sessionBus());
+    if (!service.isValid()) return QStringLiteral("unavailable");
+    QDBusReply<QDBusObjectPath> alias = service.call(QStringLiteral("ReadAlias"), QStringLiteral("default"));
+    if (!alias.isValid() || alias.value().path() == QStringLiteral("/"))
+        alias = service.call(QStringLiteral("ReadAlias"), QStringLiteral("login"));
+    if (!alias.isValid() || alias.value().path() == QStringLiteral("/"))
+        return QStringLiteral("available");
+    QDBusInterface collection(serviceName, alias.value().path(),
+                              QStringLiteral("org.freedesktop.Secret.Collection"),
+                              QDBusConnection::sessionBus());
+    if (!collection.isValid()) return QStringLiteral("unavailable");
+    const QVariant locked = collection.property("Locked");
+    if (!locked.isValid()) return QStringLiteral("available");
+    return locked.toBool() ? QStringLiteral("locked") : QStringLiteral("ready");
+}
+
+static void printBackendStatus()
+{
+    const CredentialBackend selected = configuredBackend();
+    const QString kwallet = kwalletState();
+    const QString secretService = secretServiceState();
+    QString active;
+    bool usable = false;
+    if (selected == CredentialBackend::KWallet) {
+        active = QStringLiteral("kwallet");
+        usable = kwallet == QStringLiteral("ready");
+    } else if (selected == CredentialBackend::SecretService) {
+        active = QStringLiteral("secret-service");
+        usable = secretService == QStringLiteral("ready");
+    } else if (preferKWallet()) {
+        active = QStringLiteral("kwallet");
+        usable = kwallet == QStringLiteral("ready");
+    } else {
+        active = QStringLiteral("secret-service");
+        usable = secretService == QStringLiteral("ready");
+    }
+    std::printf("selected=%s\nactive=%s\nusable=%d\nkwallet=%s\nsecret-service=%s\n",
+                backendName(selected).toUtf8().constData(), active.toUtf8().constData(), usable ? 1 : 0,
+                kwallet.toUtf8().constData(), secretService.toUtf8().constData());
+    std::fflush(stdout);
 }
 
 static bool copyProfileSecrets(const QByteArray &sourcePath, const QByteArray &targetPath)
@@ -286,8 +410,16 @@ int main(int argc, char **argv)
     if (argc > 2 && std::strcmp(argv[1], "--copy-profile-secrets") == 0)
         return copyProfileSecrets(profilePath, QByteArray(argv[2])) ? 0 : 1;
 
+    if (argc > 1 && std::strcmp(argv[1], "--backend-status") == 0) {
+        printBackendStatus();
+        return 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "--check-kwallet") == 0)
         return lookupKWallet(profilePath, requestedKey).isEmpty() ? 1 : 0;
+    if (argc > 1 && std::strcmp(argv[1], "--check-libsecret") == 0)
+        return lookupLibsecret(profilePath, requestedKey).isEmpty() ? 1 : 0;
+    if (argc > 1 && std::strcmp(argv[1], "--delete-libsecret") == 0)
+        return deleteLibsecret(profilePath, requestedKey) ? 0 : 1;
     if (argc > 1 && std::strcmp(argv[1], "--migrate-to-kwallet") == 0) {
         const QByteArray legacy = lookupLibsecret(profilePath, requestedKey);
         return !legacy.isEmpty() && storeKWallet(profilePath, requestedKey, legacy) ? 0 : 1;

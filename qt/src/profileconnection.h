@@ -14,6 +14,18 @@ bool findRemminaProfile(const QString &selector, RemminaProfile *profile,
 bool profileSupportsSsh(const RemminaProfile &profile);
 QString profileAuthenticationName(int sshAuth);
 QString askpassHelperPath();
+
+struct CredentialStoreStatus {
+    QString selected;
+    QString active;
+    QString kwallet;
+    QString secretService;
+    bool usable = false;
+    bool helperAvailable = false;
+};
+
+CredentialStoreStatus credentialStoreStatus(const QString &backendOverride = {});
+QString credentialStoreStatusText(const CredentialStoreStatus &status);
 bool profileSecretStored(const RemminaProfile &profile, const QByteArray &key);
 
 QStringList sshArgumentsForProfile(const RemminaProfile &profile,

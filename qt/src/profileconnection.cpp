@@ -200,6 +200,65 @@ QString askpassHelperPath()
         + QStringLiteral("/remmina-qt-askpass");
 }
 
+CredentialStoreStatus credentialStoreStatus(const QString &backendOverride)
+{
+    CredentialStoreStatus status;
+    const QString helper = askpassHelperPath();
+    if (!QFileInfo::exists(helper))
+        return status;
+
+    QProcess process;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (!backendOverride.trimmed().isEmpty())
+        env.insert(QStringLiteral("REMMINA_CREDENTIAL_BACKEND"), backendOverride.trimmed());
+    process.setProcessEnvironment(env);
+    process.start(helper, {QStringLiteral("--backend-status")});
+    if (!process.waitForStarted(2000) || !process.waitForFinished(4000) ||
+        process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return status;
+
+    status.helperAvailable = true;
+    const QString output = QString::fromUtf8(process.readAllStandardOutput());
+    for (const QString &line : output.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const qsizetype equals = line.indexOf(QLatin1Char('='));
+        if (equals <= 0) continue;
+        const QString key = line.left(equals).trimmed();
+        const QString value = line.mid(equals + 1).trimmed();
+        if (key == QStringLiteral("selected")) status.selected = value;
+        else if (key == QStringLiteral("active")) status.active = value;
+        else if (key == QStringLiteral("usable")) status.usable = value == QStringLiteral("1");
+        else if (key == QStringLiteral("kwallet")) status.kwallet = value;
+        else if (key == QStringLiteral("secret-service")) status.secretService = value;
+    }
+    return status;
+}
+
+QString credentialStoreStatusText(const CredentialStoreStatus &status)
+{
+    if (!status.helperAvailable)
+        return QStringLiteral("凭据 helper 不可用；无法读取或保存密码。");
+
+    auto backendLabel = [](const QString &value) {
+        if (value == QStringLiteral("kwallet")) return QStringLiteral("KDE Wallet");
+        if (value == QStringLiteral("secret-service")) return QStringLiteral("GNOME Secret Service");
+        return QStringLiteral("自动选择");
+    };
+    auto stateLabel = [](const QString &value) {
+        if (value == QStringLiteral("ready")) return QStringLiteral("可访问");
+        if (value == QStringLiteral("locked")) return QStringLiteral("已锁定");
+        if (value == QStringLiteral("available")) return QStringLiteral("可用（锁定状态未知）");
+        return QStringLiteral("不可用");
+    };
+
+    return QStringLiteral("当前：%1（%2）\nKDE Wallet：%3\nGNOME Secret Service：%4\n\n%5")
+        .arg(backendLabel(status.active),
+             status.usable ? QStringLiteral("可直接读取凭据") : QStringLiteral("当前不可直接读取凭据"),
+             stateLabel(status.kwallet), stateLabel(status.secretService),
+             status.usable
+                 ? QStringLiteral("保存的密码可以直接使用。")
+                 : QStringLiteral("连接时可能要求解锁钱包或重新输入密码。"));
+}
+
 bool profileSecretStored(const RemminaProfile &profile, const QByteArray &key)
 {
     const QString helper = askpassHelperPath();

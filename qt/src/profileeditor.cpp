@@ -123,7 +123,7 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_password->setObjectName(QStringLiteral("passwordField"));
     m_password->setEchoMode(QLineEdit::Password);
     m_password->setPlaceholderText(m_originalPath.isEmpty()
-        ? tr("可选；保存到 Remmina Secret Service")
+        ? tr("可选；保存到系统凭据存储")
         : tr("留空保持已保存密码不变；输入新密码可替换"));
     m_form->addRow(tr("密码"), m_password);
 
@@ -153,7 +153,7 @@ void ProfileEditor::buildUi(const QStringList &groups)
     buildRdpTab();
 
     auto *notice = new QLabel(
-        tr("密码不会明文写入 .remmina 文件；输入的新密码会保存到与旧 Remmina 相同的 Secret Service。留空会保持已有密码不变。私钥口令、网关密码等其他敏感凭据仍不会显示。"),
+        tr("密码不会明文写入 .remmina 文件；输入的新密码会保存到设置中选择的凭据存储。留空会保持已有密码不变。私钥口令、网关密码等其他敏感凭据仍不会显示。"),
         this);
     notice->setWordWrap(true);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -384,7 +384,7 @@ bool ProfileEditor::updateSecret(const QString &path, const QString &key,
     const QString helper = QCoreApplication::applicationDirPath()
         + QStringLiteral("/remmina-qt-askpass");
     if (!QFileInfo::exists(helper)) {
-        if (error) *error = tr("找不到 Remmina Qt Secret Service helper：%1").arg(helper);
+        if (error) *error = tr("找不到 Remmina Qt 凭据存储 helper：%1").arg(helper);
         return false;
     }
 
@@ -401,7 +401,7 @@ bool ProfileEditor::updateSecret(const QString &path, const QString &key,
     if (!remove) process.write(value.toUtf8());
     process.closeWriteChannel();
     if (!process.waitForFinished(10000) || process.exitCode() != 0) {
-        if (error) *error = tr("Secret Service 未能更新凭据。\n%1")
+        if (error) *error = tr("凭据存储未能更新凭据。\n%1")
             .arg(QString::fromUtf8(process.readAllStandardError()));
         return false;
     }

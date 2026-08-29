@@ -48,7 +48,7 @@ void printUsage()
          << "  remmina-qtctl sftp cp <profile> <old-path> <new-path>\n"
          << "  remmina-qtctl sftp mv <profile> <old-path> <new-path>\n\n"
          << "Profiles are resolved from Remmina's data directory. Saved credentials\n"
-         << "are obtained through Secret Service by remmina-qt-askpass and are never\n"
+         << "are obtained through the configured credential store by remmina-qt-askpass and are never\n"
          << "accepted as command-line arguments or printed by this tool.\n";
 }
 
@@ -206,12 +206,12 @@ int handleProfile(const QStringList &args)
         }
         qout << "Authentication: " << profileAuthenticationName(profile.sshAuth) << '\n';
         if (profile.sshAuth == 0 || profile.sshAuth == 5) {
-            qout << "Credential source: Secret Service / askpass\n";
+            qout << "Credential source: configured credential store / askpass\n";
         } else if (profile.sshAuth == 1) {
             qout << "Private key: "
                  << (profile.sshPrivateKey.trimmed().isEmpty() ? "not-configured" : "configured")
                  << '\n'
-                 << "Passphrase source: Secret Service / askpass if required\n";
+                 << "Passphrase source: configured credential store / askpass if required\n";
         }
         return 0;
     }

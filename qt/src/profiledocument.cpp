@@ -91,6 +91,28 @@ void ProfileDocument::setSecretMarker(const QString &key, bool stored)
         m_updates.insert(key, stored ? QStringLiteral(".") : QString());
 }
 
+bool ProfileDocument::secretMarkerStored(const QString &key) const
+{
+    if (m_updates.contains(key))
+        return m_updates.value(key) == QStringLiteral(".");
+    bool inRemmina = false;
+    for (const QString &line : m_lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(QLatin1Char('[')) && trimmed.endsWith(QLatin1Char(']'))) {
+            inRemmina = trimmed == QStringLiteral("[remmina]");
+            continue;
+        }
+        if (!inRemmina || trimmed.startsWith(QLatin1Char('#')) || trimmed.startsWith(QLatin1Char(';')))
+            continue;
+        const qsizetype equals = line.indexOf(QLatin1Char('='));
+        if (equals <= 0)
+            continue;
+        if (line.left(equals).trimmed() == key)
+            return line.mid(equals + 1).trimmed() == QStringLiteral(".");
+    }
+    return false;
+}
+
 QString ProfileDocument::render() const
 {
     QStringList out;

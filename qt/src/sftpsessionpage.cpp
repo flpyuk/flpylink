@@ -1206,7 +1206,7 @@ void SftpSessionPage::startParallelDownload(const QUrl &cleanUrl, const QString 
         QString password = QInputDialog::getText(
             this, tr("并行 SFTP 需要 SSH 密码"),
             tr("普通 SFTP 当前可能正在使用 KIO 的临时认证缓存。\n"
-               "并行下载会启动独立的 SSH 连接，需要把密码安全保存到 Secret Service。\n\n"
+               "并行下载会启动独立的 SSH 连接，需要把密码安全保存到系统凭据存储。\n\n"
                "请输入 SSH 密码；取消将回退到普通 SFTP 下载："),
             QLineEdit::Password, {}, &ok);
         if (!ok || password.isEmpty()) {
@@ -1224,7 +1224,7 @@ void SftpSessionPage::startParallelDownload(const QUrl &cleanUrl, const QString 
         store.start(helper, {QStringLiteral("--store")});
         if (!store.waitForStarted(3000)) {
             password.clear();
-            setStatus(tr("无法启动 Secret Service helper，已回退普通 SFTP 下载。"));
+            setStatus(tr("无法启动凭据存储 helper，已回退普通 SFTP 下载。"));
             startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
             return;
         }
@@ -1234,7 +1234,7 @@ void SftpSessionPage::startParallelDownload(const QUrl &cleanUrl, const QString 
         password.clear();
         if (!store.waitForFinished(10000) || store.exitStatus() != QProcess::NormalExit ||
             store.exitCode() != 0) {
-            setStatus(tr("SSH 密码未能安全保存到 Secret Service，已回退普通 SFTP 下载。"));
+            setStatus(tr("SSH 密码未能安全保存到凭据存储，已回退普通 SFTP 下载。"));
             startKioDownload({cleanUrl}, QFileInfo(finalPath).absolutePath());
             return;
         }

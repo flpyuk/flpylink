@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 #include "profilemodel.h"
 #include "profileeditor.h"
+#include "profileconnection.h"
+#include "profiledocument.h"
 #include "preferencesdialog.h"
 #include "preferencesdocument.h"
 #if defined(REMMINA_HAVE_QTERMWIDGET) || defined(REMMINA_HAVE_VNC) || defined(REMMINA_HAVE_RDP)
@@ -31,6 +33,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QPushButton>
 #include <QSortFilterProxyModel>
 #include <QSettings>
 #include <QSize>
@@ -641,6 +644,33 @@ void MainWindow::connectSelected()
     const auto *profile = selectedProfile();
     if (!profile)
         return;
+
+    const bool passwordAuth = profile->sshAuth == 0 || profile->sshAuth == 5 ||
+        profile->protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0 ||
+        profile->protocol.compare(QStringLiteral("VNC"), Qt::CaseInsensitive) == 0;
+    if (passwordAuth) {
+        ProfileDocument credentialDocument;
+        if (credentialDocument.load(profile->filePath) &&
+            credentialDocument.secretMarkerStored(QStringLiteral("password"))) {
+            const CredentialStoreStatus status = credentialStoreStatus();
+            if (!status.helperAvailable || !status.usable) {
+                QMessageBox warning(QMessageBox::Warning, tr("凭据存储不可访问"),
+                    tr("这个连接标记为已保存密码，但当前凭据存储无法直接访问。\n\n%1")
+                        .arg(credentialStoreStatusText(status)),
+                    QMessageBox::NoButton, this);
+                auto *settingsButton = warning.addButton(tr("打开凭据设置"), QMessageBox::ActionRole);
+                auto *continueButton = warning.addButton(tr("仍然连接 / 尝试解锁"), QMessageBox::AcceptRole);
+                auto *cancelButton = warning.addButton(QMessageBox::Cancel);
+                warning.exec();
+                if (warning.clickedButton() == settingsButton) {
+                    showPreferences();
+                    return;
+                }
+                if (warning.clickedButton() == cancelButton || warning.clickedButton() != continueButton)
+                    return;
+            }
+        }
+    }
 #if defined(REMMINA_HAVE_KIO) && defined(REMMINA_HAVE_QTERMWIDGET)
     if (profile->protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0 ||
         profile->protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0) {
@@ -754,7 +784,7 @@ void MainWindow::duplicateSelected()
     } else {
         QFile::remove(target);
         QMessageBox::critical(this, tr("复制失败"),
-                              tr("找不到 Secret Service helper，无法安全复制保存的密码。"));
+                              tr("找不到凭据存储 helper，无法安全复制保存的密码。"));
         return;
     }
 

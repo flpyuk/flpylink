@@ -37,6 +37,8 @@ int main(int argc, char **argv)
     QString error;
     if (!doc.load(path, &error))
         return 3;
+    if (doc.secretMarkerStored(QStringLiteral("password")))
+        return 24;
     doc.setValue(QStringLiteral("name"), QStringLiteral("New Name"));
     doc.setValue(QStringLiteral("server"), QStringLiteral("new.example:2222"));
     doc.setValue(QStringLiteral("group"), QStringLiteral("Test Group"));
@@ -80,6 +82,10 @@ int main(int argc, char **argv)
     if (!fresh.saveAs(freshPath, &error))
         return 9;
     const QByteArray freshBytes = readFile(freshPath);
+    ProfileDocument freshCheck;
+    if (!freshCheck.load(freshPath, &error) ||
+        !freshCheck.secretMarkerStored(QStringLiteral("password")))
+        return 25;
     if (!freshBytes.startsWith("[remmina]\n") ||
         !freshBytes.contains("name=Fresh\n") ||
         !freshBytes.contains("server=host\n") ||
