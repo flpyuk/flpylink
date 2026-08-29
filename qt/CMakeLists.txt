@@ -391,7 +391,7 @@ if(REMMINA_SECRET_ENABLED)
         target_include_directories(remmina-qt-askpass PRIVATE ${REMMINA_SECRET_INCLUDES})
     endif()
     target_link_libraries(remmina-qt-askpass PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Widgets PkgConfig::GLIB2 ${REMMINA_SECRET_LIBS})
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus PkgConfig::GLIB2 ${REMMINA_SECRET_LIBS})
     install(TARGETS remmina-qt-askpass RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
     message(STATUS "Remmina libsecret askpass helper enabled")
 else()
