@@ -20,6 +20,19 @@ static bool waitForText(SshSessionPage &page, const QString &needle)
     return false;
 }
 
+static bool waitForStopped(SshSessionPage &page)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        if (!page.agentSessionRunning())
+            return true;
+        QThread::msleep(10);
+    }
+    return false;
+}
+
 int main(int argc, char **argv)
 {
     const QString root = QDir::temp().filePath(
@@ -34,7 +47,10 @@ int main(int argc, char **argv)
            "i=1\n"
            "while [ $i -le 40 ]; do printf 'OLD_MARKER_%02d\\n' \"$i\"; i=$((i+1)); done\n"
            "printf 'VISIBLE_AGENT_READY\\n'\n"
-           "while IFS= read -r line; do printf 'ECHO:%s\\n' \"$line\"; done\n";
+           "while IFS= read -r line; do\n"
+           "  [ \"$line\" = '__QUIT__' ] && exit 0\n"
+           "  printf 'ECHO:%s\\n' \"$line\"\n"
+           "done\n";
     script.close();
     QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                    QFileDevice::ExeOwner);
@@ -70,6 +86,16 @@ int main(int argc, char **argv)
         return 8;
     if (page.sendAgentKey(QStringLiteral("DefinitelyNotAKey")))
         return 9;
+
+    // End the fake SSH process explicitly. The test is about agent I/O, not
+    // terminal teardown, and leaving the helper blocked in read(2) makes the
+    // QTermWidget/KPty destructor path dependent on the CI image version.
+    if (!page.sendAgentText(QStringLiteral("__QUIT__")))
+        return 10;
+    if (!page.sendAgentKey(QStringLiteral("Enter")))
+        return 11;
+    if (!waitForStopped(page))
+        return 12;
 
     QDir(root).removeRecursively();
     return 0;
