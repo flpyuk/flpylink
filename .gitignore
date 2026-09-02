@@ -45,4 +45,5 @@ build-qt/
 
 # Debian 13 CI/package output
 build-debian13/
+build-package/
 dist/
