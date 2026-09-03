@@ -1,0 +1,75 @@
+pkgname=remmina-qt
+pkgver=0.18.0
+pkgrel=1
+pkgdesc='Qt/KDE remote desktop client derived from Remmina'
+arch=('x86_64')
+url='https://github.com/ifloppy/remmina-qt'
+license=('GPL-2.0-or-later')
+depends=(
+  'qt6-base'
+  'kio'
+  'kio-extras'
+  'qtermwidget'
+  'freerdp'
+  'libvncserver'
+  'libsecret'
+  'glib2'
+  'openssh'
+  'lftp'
+  'sshfs'
+  'systemd'
+  'util-linux'
+  'fuse3'
+)
+makedepends=(
+  'cmake'
+  'ninja'
+)
+conflicts=('remmina')
+options=('!debug')
+
+# This PKGBUILD is part of the source tree and packages the checked-out revision.
+# Keep makepkg's generated source/build/package trees away from the project's
+# tracked top-level src/ directory so `makepkg -si` is safe from the repo root.
+BUILDDIR="$startdir/.makepkg"
+
+build() {
+  cmake -S "$startdir/qt" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBEXECDIR=libexec \
+    -DBUILD_TESTING=ON \
+    -DREMMINA_KIO_DEPS=/nonexistent \
+    -DREMMINA_QTERMWIDGET_DEPS=/nonexistent \
+    -DREMMINA_FREERDP_DEPS=/nonexistent \
+    -DREMMINA_VNC_DEPS=/nonexistent \
+    -DREMMINA_SECRET_DEPS=/nonexistent
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  ctest --test-dir "$srcdir/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+
+  install -d "$pkgdir/usr/bin"
+  ln -s ../libexec/remmina-qt/remmina-qt "$pkgdir/usr/bin/remmina-qt"
+  ln -s ../libexec/remmina-qt/remmina-qtctl "$pkgdir/usr/bin/remmina-qtctl"
+
+  install -d "$pkgdir/usr/share/icons/hicolor"
+  local size
+  for size in 16x16 22x22 24x24 32x32 48x48 64x64 72x72 96x96 128x128 256x256 512x512 scalable; do
+    if [[ -d "$startdir/data/desktop/$size" ]]; then
+      cp -a "$startdir/data/desktop/$size" "$pkgdir/usr/share/icons/hicolor/"
+    fi
+  done
+
+  install -Dm644 \
+    "$startdir/data/desktop/org.remmina.Remmina-mime.xml" \
+    "$pkgdir/usr/share/mime/packages/org.remmina.Remmina.xml"
+  install -Dm644 \
+    "$startdir/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

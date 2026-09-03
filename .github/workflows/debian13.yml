@@ -1,4 +1,4 @@
-name: Debian 13 CI/CD
+name: Linux CI/CD
 
 on:
   push:
@@ -61,9 +61,84 @@ jobs:
               ! ldd /usr/libexec/remmina-qt/remmina-qtctl | grep "not found"
             '
 
+  build-archlinux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Verify Arch package version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgver="$(sed -n 's/^pkgver=//p' PKGBUILD)"
+          cmakever="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\) LANGUAGES CXX)$/\1/p' qt/CMakeLists.txt)"
+          test -n "$pkgver"
+          test "$pkgver" = "$cmakever"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            test "$pkgver" = "${GITHUB_REF_NAME#v}"
+          fi
+
+      - name: Build, test and package in Arch Linux
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            archlinux:base-devel \
+            bash -lc '
+              set -euo pipefail
+              pacman -Syu --noconfirm --needed sudo >/dev/null
+              useradd -m builder
+              printf "builder ALL=(ALL) NOPASSWD: ALL\n" > /etc/sudoers.d/builder
+              chmod 0440 /etc/sudoers.d/builder
+              chown -R builder:builder /src
+              runuser -u builder -- env HOME=/home/builder bash -lc "cd /src && makepkg --syncdeps --noconfirm --cleanbuild --clean"
+              mkdir -p /src/dist
+              mv /src/remmina-qt-*.pkg.tar.zst /src/dist/
+              cd /src/dist
+              for package in remmina-qt-*.pkg.tar.zst; do
+                sha256sum "$package" > "$package.sha256"
+              done
+            '
+
+      - name: Upload Arch Linux package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: remmina-qt-archlinux-x86_64
+          path: |
+            dist/*.pkg.tar.zst
+            dist/*.pkg.tar.zst.sha256
+          if-no-files-found: error
+
+  install-archlinux:
+    needs: build-archlinux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Arch Linux artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: remmina-qt-archlinux-x86_64
+          path: dist
+
+      - name: Install package in fresh Arch Linux
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/dist:/dist:ro" \
+            archlinux:base \
+            bash -lc '
+              set -euo pipefail
+              pacman -Syu --noconfirm >/dev/null
+              pacman -U --noconfirm /dist/*.pkg.tar.zst >/dev/null
+              pacman -Q remmina-qt
+              QT_QPA_PLATFORM=offscreen /usr/bin/remmina-qt --version
+              /usr/bin/remmina-qtctl --version
+              ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
+              ! ldd /usr/libexec/remmina-qt/remmina-qtctl | grep "not found"
+            '
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-debian13, install-debian13]
+    needs: [build-debian13, install-debian13, build-archlinux, install-archlinux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -74,17 +149,24 @@ jobs:
           name: remmina-qt-debian13-amd64
           path: dist
 
+      - name: Download Arch Linux artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: remmina-qt-archlinux-x86_64
+          path: dist
+
       - name: Publish GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          assets=(dist/*.deb dist/*.deb.sha256 dist/*.pkg.tar.zst dist/*.pkg.tar.zst.sha256)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.deb dist/*.deb.sha256 \
+            gh release upload "$TAG" "${assets[@]}" \
               --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" dist/*.deb dist/*.deb.sha256 \
+            gh release create "$TAG" "${assets[@]}" \
               --title "Remmina Qt $TAG" --generate-notes \
               --repo "$GITHUB_REPOSITORY"
           fi

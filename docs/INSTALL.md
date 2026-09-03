@@ -1,14 +1,14 @@
 # Installation and migration
 
-## Supported release target
+## Supported release targets
 
-The current CI packaging baseline is **Debian 13 amd64**, primarily tested on **KDE Plasma / Wayland**. The first public v0.16.0 release was built before this Debian 13 CI pipeline; development builds from `main` use the new baseline.
+The release CI baselines are **Debian 13 amd64** and **Arch Linux x86_64**, primarily tested for the Qt/KDE desktop path. CachyOS uses the Arch package format and can install the same `.pkg.tar.zst` artifact with pacman.
 
 Other Linux systems may build the source successfully if they provide compatible Qt 6, KF6/KIO, libsecret, OpenSSH and SSHFS components, but they are not release-tested yet.
 
 ## Important protocol warning
 
-The `.deb` conflicts with and replaces the upstream APT `remmina` / `remmina-common` packages. Current `main` provides native SSH, SFTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features are not yet implemented.
+The Debian package conflicts with and replaces the upstream APT `remmina` / `remmina-common` packages. The Arch package conflicts with the upstream pacman `remmina` package. Current `main` provides native SSH, SFTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features are not yet implemented.
 
 If you still depend on those protocols, keep the upstream Remmina package until the corresponding Qt pages are implemented.
 
@@ -31,26 +31,49 @@ This archive does **not** contain Secret Service credentials; those remain in yo
 
 ## Install the release package
 
-Download `remmina-qt_0.16.0_amd64.deb` from the GitHub release and install it with APT so dependencies and package conflicts are handled in one transaction:
+### Debian 13
+
+Download the `.deb` from the GitHub release and install it with APT so dependencies and package conflicts are handled in one transaction:
 
 ```bash
-sudo apt install ./remmina-qt_0.16.0_amd64.deb
-```
-
-Expected command after installation:
-
-```bash
-remmina-qt --version
-# Remmina Qt 0.16.0
+sudo apt install ./remmina-qt_0.18.0_amd64.deb
 ```
 
 Do not run `apt autoremove` blindly after replacing upstream Remmina; APT may mark libraries such as FreeRDP/VTE as automatically installed even if you still use them elsewhere.
-## Upgrade
 
-Future `.deb` releases can be installed over the existing package with the same command:
+### Arch Linux / CachyOS
+
+Download the `.pkg.tar.zst` from the same GitHub release and install it through pacman:
 
 ```bash
+sudo pacman -U ./remmina-qt-0.18.0-1-x86_64.pkg.tar.zst
+```
+
+Or build the package directly from a source checkout:
+
+```bash
+makepkg -si
+```
+
+See `Arch-Packaging.md` for package-maintenance details.
+
+Expected command after either installation:
+
+```bash
+remmina-qt --version
+# Remmina Qt 0.18.0
+```
+
+## Upgrade
+
+Install a newer release package over the existing package with the native package manager:
+
+```bash
+# Debian
 sudo apt install ./remmina-qt_NEW_VERSION_amd64.deb
+
+# Arch Linux / CachyOS
+sudo pacman -U ./remmina-qt-NEW_VERSION-1-x86_64.pkg.tar.zst
 ```
 
 Profiles and Secret Service credentials stay in the same locations.
@@ -58,7 +81,11 @@ Profiles and Secret Service credentials stay in the same locations.
 ## Uninstall
 
 ```bash
+# Debian
 sudo apt remove remmina-qt
+
+# Arch Linux / CachyOS
+sudo pacman -R remmina-qt
 ```
 
 This removes package-owned application files but leaves user profiles and credentials untouched. Remove user data manually only if you explicitly want to erase it.
@@ -73,7 +100,7 @@ This removes package-owned application files but leaves user profiles and creden
 
 The bootstrap/build flow uses repository-private dependency directories so development can proceed without overwriting system Qt/KF6/QTermWidget installations.
 
-For a temporary user-local development install, `dev/install-qt-user.sh` still exists, but release users should prefer the `.deb` so package ownership is explicit.
+For a temporary user-local development install, `dev/install-qt-user.sh` still exists, but release users should prefer the native `.deb` or `.pkg.tar.zst` package so package ownership is explicit.
 
 ## GitHub Actions artifacts
 
@@ -82,6 +109,12 @@ Every push to `main` and pull request runs the Debian 13 build inside a clean
 runs the hermetic CTest suite, builds a `.deb`, and uploads the package plus
 its SHA-256 file as a workflow artifact.
 
-Tags matching `v*` enable the release job. After the build job succeeds, the
-same verified `.deb` artifact is uploaded to the matching GitHub Release (or a
-new release is created when one does not exist).
+Every push to `main`, pull request, release tag and manual workflow dispatch also
+builds the root `PKGBUILD` inside a clean Arch Linux container. That package runs
+the CTest suite during `makepkg`, then a second fresh Arch Linux container
+installs the resulting `.pkg.tar.zst` and verifies both command entry points and
+linked libraries.
+
+After all Debian and Arch build/install checks succeed for a tag, the verified
+`.deb`, `.pkg.tar.zst`, and their SHA-256 files are uploaded to the matching
+GitHub Release (or a new release is created when one does not exist).

@@ -43,7 +43,8 @@ build-qt/
 # Native VNC private development headers/runtime
 .deps-vnc/
 
-# Debian 13 CI/package output
+# Debian 13 / Arch CI and package output
 build-debian13/
 build-package/
+.makepkg/
 dist/
