@@ -152,6 +152,23 @@ if(REMMINA_KIO_ENABLED)
         target_link_libraries(sftp-page-smoke-test PRIVATE
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
 
+        add_executable(sftp-listing-ui-test
+            tests/sftp_listing_ui_test.cpp
+            src/sftpsessionpage.cpp src/sftpsessionpage.h
+            src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
+            src/profiledocument.cpp src/profiledocument.h
+            src/profileconnection.cpp src/profileconnection.h
+            src/protocolhelpers.cpp src/protocolhelpers.h)
+        target_include_directories(sftp-listing-ui-test PRIVATE src)
+        if(REMMINA_KIO_INCLUDES)
+            target_include_directories(sftp-listing-ui-test PRIVATE ${REMMINA_KIO_INCLUDES})
+        endif()
+        target_link_libraries(sftp-listing-ui-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
+        add_test(NAME sftp-listing-animation-empty-cache COMMAND sftp-listing-ui-test)
+        set_tests_properties(sftp-listing-animation-empty-cache PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         add_executable(sftp-enter-smoke-test
             tests/sftp_enter_smoke_test.cpp
             src/sftpsessionpage.cpp src/sftpsessionpage.h

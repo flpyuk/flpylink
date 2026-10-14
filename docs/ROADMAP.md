@@ -17,7 +17,7 @@ The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-s
 - native SFTP through KIO, including keyboard Enter-to-open navigation;
 - `remmina-qtctl` profile-based SSH exec/shell and remote file operations without plaintext password argv;
 - transfer queue with speed/ETA/pause/resume/cancel;
-- read-only SSHFS-backed external drag-out;
+- mount-free KIO SFTP browsing, cached navigation, animated loading and explicit downloads;
 - Secret Service compatibility and safe profile duplication;
 - native direct RDP through FreeRDP 3 with framebuffer, mouse/keyboard, saved password and certificate handling;
 - native VNC through LibVNCClient with framebuffer, mouse/keyboard and saved password;

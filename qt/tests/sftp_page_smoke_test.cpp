@@ -20,6 +20,7 @@
 #include <QLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QProgressBar>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -32,7 +33,6 @@ int main(int argc, char **argv)
 {
     qputenv("REMMINA_QT_TEST_NO_OPEN", QByteArrayLiteral("1"));
     QApplication app(argc, argv);
-    qputenv("REMMINA_QT_TEST_CLEANUP_SSHFS", "1");
     if (argc != 2)
         return 2;
 
@@ -103,6 +103,8 @@ int main(int argc, char **argv)
         return 18;
     if (!directLabels.isEmpty())
         return 19;
+    auto *busy = page.findChild<QProgressBar *>(QStringLiteral("sftpListingProgress"));
+    if (!busy || busy->minimum() != 0 || busy->maximum() != 0 || !busy->isHidden()) return 39;
     if (finalStatus.startsWith(QStringLiteral("读取失败")))
         return 5;
     if (!listingSucceeded || rows < 0)
@@ -152,24 +154,12 @@ int main(int argc, char **argv)
         if (view->property("remminaDropTargetRow").toInt() != -1) return 27;
     }
 
-    QEventLoop dragLoop;
-    QTimer dragTimeout;
-    dragTimeout.setSingleShot(true);
-    dragTimeout.start(10000);
-    QTimer dragPoll;
-    dragPoll.setInterval(100);
-    QObject::connect(&dragPoll, &QTimer::timeout, &dragLoop, [&] {
-        if (view->dragEnabled()) dragLoop.quit();
-    });
-    QObject::connect(&dragTimeout, &QTimer::timeout, &dragLoop, &QEventLoop::quit);
-    dragPoll.start();
-    if (!view->dragEnabled()) dragLoop.exec();
-    dragPoll.stop();
-    if (!view->dragEnabled()) {
-        std::printf("sftp-drag-failure-status=%s\n", finalStatus.toUtf8().constData());
+    // Do not create a mount just to support drag-out. Drag-in upload is separate.
+    if (view->dragEnabled() || view->dragDropMode() != QAbstractItemView::DropOnly)
         return 17;
-    }
-    std::printf("sftp-drag-enabled=1\n");
+    if (view->property("remminaListingState").toString() != QStringLiteral("ready"))
+        return 38;
+    std::printf("sftp-no-sshfs-drag-out=1\n");
 
     auto waitForListing = [&](const QString &expectedAddress) {
         QEventLoop navLoop;
@@ -234,6 +224,28 @@ int main(int argc, char **argv)
     QApplication::sendEvent(view->viewport(), &backEvent);
     if (!waitForListing(QStringLiteral("~/"))) return 13;
 
+    // Optional real SSH/SFTP fixture: verify the true empty-list state and
+    // visible loading animation without creating FUSE/SSHFS mounts.
+    const QString emptyDir = qEnvironmentVariable("REMMINA_QT_SFTP_EMPTY_DIR");
+    if (!emptyDir.isEmpty()) {
+        const QString emptyUrl = QStringLiteral("sftp://") + profile.username +
+            QStringLiteral("@") + profile.server + emptyDir;
+        address->setText(emptyDir);
+        QMetaObject::invokeMethod(address, "returnPressed", Qt::DirectConnection);
+        if (!waitForListing(emptyUrl)) return 40;
+        if (view->model()->rowCount() != 0 ||
+            view->property("remminaListingState").toString() != QStringLiteral("empty"))
+            return 41;
+        page.refresh();
+        if (view->property("remminaListingState").toString() != QStringLiteral("loading") ||
+            busy->isHidden()) return 42;
+        if (!waitForListing(emptyUrl) || busy->isVisible()) return 43;
+        address->setText(QStringLiteral("~/"));
+        QMetaObject::invokeMethod(address, "returnPressed", Qt::DirectConnection);
+        if (view->model()->rowCount() == 0) return 44; // cached home appears immediately
+        if (!waitForListing(QStringLiteral("~/"))) return 45;
+    }
+
     int fileRow = -1;
     for (int row = 0; row < rows; ++row) {
         const QString name = view->model()->index(row, 0).data().toString();
@@ -256,22 +268,8 @@ int main(int argc, char **argv)
     if (!cutFont.italic()) return 31;
     std::printf("sftp-clipboard-actions=copy,cut,paste-ready cut-visual=1\n");
     std::unique_ptr<QMimeData> dragMime(view->model()->mimeData({fileIndex}));
-    if (!dragMime || dragMime->urls().size() != 1) return 18;
-    const QUrl dragUrl = dragMime->urls().constFirst();
-    std::printf("sftp-drag-url=%s\n", dragUrl.toString().toUtf8().constData());
-    if (!dragUrl.isLocalFile() || !dragUrl.toLocalFile().contains(QStringLiteral("/remmina-qt/sshfs/"))) return 19;
-    QFile draggedFile(dragUrl.toLocalFile());
-    bool readable = draggedFile.open(QIODevice::ReadOnly) && !draggedFile.read(16).isEmpty();
-    if (!readable) {
-        QProcess check;
-        const QString systemdRun = QStandardPaths::findExecutable(QStringLiteral("systemd-run"));
-        const QString testExe = QStandardPaths::findExecutable(QStringLiteral("test"));
-        if (systemdRun.isEmpty() || testExe.isEmpty()) return 20;
-        check.start(systemdRun, {QStringLiteral("--user"), QStringLiteral("--wait"),
-                                 QStringLiteral("--quiet"), QStringLiteral("--collect"),
-                                 testExe, QStringLiteral("-r"), dragUrl.toLocalFile()});
-        if (!check.waitForFinished(3000) || check.exitCode() != 0) return 20;
-    }
+    if (!dragMime || dragMime->hasUrls()) return 18;
+    std::printf("sftp-remote-file-uri-not-exported=1\n");
     finalStatus.clear();
     QEventLoop openLoop;
     QObject::connect(&page, &SftpSessionPage::statusChanged, &openLoop, [&](const QString &status) {

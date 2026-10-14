@@ -4,7 +4,7 @@
 
 The release CI baselines are **Debian 13 amd64** and **Arch Linux x86_64**, primarily tested for the Qt/KDE desktop path. CachyOS uses the Arch package format and can install the same `.pkg.tar.zst` artifact with pacman.
 
-Other Linux systems may build the source successfully if they provide compatible Qt 6, KF6/KIO, libsecret, OpenSSH and SSHFS components, but they are not release-tested yet.
+Other Linux systems may build the source successfully if they provide compatible Qt 6, KF6/KIO, libsecret, OpenSSH components, but they are not release-tested yet.
 
 ## Important protocol warning
 

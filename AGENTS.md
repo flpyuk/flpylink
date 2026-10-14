@@ -14,7 +14,7 @@ Important entry points:
 - `qt/src/mainwindow.*`: connection manager.
 - `qt/src/sessionwindow.*`: native session tabs.
 - `qt/src/sshsessionpage.*`: QTermWidget + OpenSSH SSH session.
-- `qt/src/sftpsessionpage.*`: KIO SFTP browser, transfers and remote clipboard.
+- `qt/src/sftpsessionpage.*`: mount-free KIO SFTP browser, async directory listings, cached navigation, transfers and remote clipboard. Never reintroduce SSHFS.
 - `qt/src/climain.cpp`: `remmina-qtctl` automation CLI.
 - `qt/src/mcpserver.cpp`: local stdio MCP bridge for existing GUI SSH sessions.
 - `qt/src/profileconnection.*`: safe profile-to-OpenSSH argument/environment adapter.
@@ -141,6 +141,13 @@ Remote-first rule:
 - `sftp shell` starts the system interactive SFTP client.
 
 Prefer remote `cp`/`mv` over `get` + `put` when source and destination are on the same server. Do not emulate a remote copy by downloading and re-uploading unless the user explicitly asks for a local relay.
+
+## SFTP navigation and drag-out policy
+
+The Qt SFTP frontend must not start SSHFS/FUSE or background systemd mount services.
+Remote drag-out is deliberately unavailable: use explicit Download / cached-open.
+Local drag-in uploads and remote copy/cut/paste still work. Listing jobs remain
+asynchronous with stale-result guards, short-lived cache and loading/empty/error UI.
 
 ## GUI SFTP copy / cut / paste semantics
 

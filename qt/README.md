@@ -25,10 +25,10 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 - `ProfileEditor`: Qt editor for migrated/common profile options.
 - `SessionWindow`: shared tabbed native-session container.
 - `SshSessionPage`: QTermWidget + system OpenSSH, including the shared-GUI-session agent surface.
-- `SftpSessionPage`: KIO file manager, transfer queue, remote-first copy/move and SSHFS external drag-out.
+- `SftpSessionPage`: KIO file manager, transfer queue, remote-first copy/move, asynchronous directory browsing and cache without FUSE mounts.
 - `remmina-qtctl`: profile-driven SSH/SFTP automation plus live GUI-terminal control.
 - `remmina-qt-mcp`: stdio MCP bridge for saved-profile discovery and existing GUI SSH terminal control ([guide](../docs/MCP.md)).
-- `remmina-qt-askpass`: selectable KWallet / Secret Service bridge for OpenSSH/SSHFS and non-interactive CLI authentication.
+- `remmina-qt-askpass`: selectable KWallet / Secret Service bridge for OpenSSH and non-interactive CLI authentication.
 
 ## Tests
 

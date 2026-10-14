@@ -1,0 +1,101 @@
+#include "sftpsessionpage.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QProgressBar>
+#include <QStandardItemModel>
+#include <QTableView>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QUrl>
+
+class SftpPageListingTest {
+public:
+    static void navigate(SftpSessionPage &page, const QUrl &url)
+    {
+        page.loadUrl(url, false);
+    }
+};
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) return 1;
+    const QString populated = scratch.filePath(QStringLiteral("populated"));
+    const QString empty = scratch.filePath(QStringLiteral("empty"));
+    if (!QDir().mkpath(populated) || !QDir().mkpath(empty)) return 2;
+    QFile file(populated + QStringLiteral("/fixture.txt"));
+    if (!file.open(QIODevice::WriteOnly) || file.write("data") != 4) return 3;
+    file.close();
+
+    RemminaProfile profile;
+    profile.protocol = QStringLiteral("SFTP");
+    profile.sshAuth = 1;
+    // No network/credentials: deliberately exercise the same KIO ListJob
+    // navigation code with a local file worker.
+    SftpSessionPage page(profile);
+    page.resize(920, 620);
+    page.show();
+    auto *table = page.findChild<QTableView *>();
+    auto *progress = page.findChild<QProgressBar *>(QStringLiteral("sftpListingProgress"));
+    if (!table || !progress || !table->model()) return 4;
+
+    auto waitFor = [&](const QString &prefix) {
+        QEventLoop loop;
+        QTimer deadline;
+        deadline.setSingleShot(true);
+        deadline.start(3000);
+        bool success = false;
+        auto connection = QObject::connect(&page, &SftpSessionPage::statusChanged,
+                                            &loop, [&](const QString &message) {
+            if (message.startsWith(prefix)) {
+                success = true;
+                loop.quit();
+            } else if (message.startsWith(QStringLiteral("读取失败"))) {
+                loop.quit();
+            }
+        });
+        QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+        loop.exec();
+        QObject::disconnect(connection);
+        return success;
+    };
+    const QUrl populatedUrl = QUrl::fromLocalFile(populated);
+    const QUrl emptyUrl = QUrl::fromLocalFile(empty);
+    SftpPageListingTest::navigate(page, populatedUrl);
+    if (table->property("remminaListingState") != QStringLiteral("loading") ||
+        progress->isHidden()) return 5;
+    if (!waitFor(QStringLiteral("1 个项目"))) return 6;
+    if (table->model()->rowCount() != 1 || !progress->isHidden() ||
+        table->property("remminaListingState") != QStringLiteral("ready")) return 7;
+
+    SftpPageListingTest::navigate(page, emptyUrl);
+    if (table->property("remminaListingState") != QStringLiteral("loading") ||
+        !progress->isVisible()) return 8;
+    if (!waitFor(QStringLiteral("此文件夹为空"))) return 9;
+    if (table->model()->rowCount() != 0 ||
+        table->property("remminaListingState") != QStringLiteral("empty") ||
+        !progress->isHidden()) return 10;
+    const QString screenshot = qEnvironmentVariable("REMMINA_QT_TEST_SCREENSHOT_PATH");
+    if (!screenshot.isEmpty() && !page.grab().save(screenshot)) return 11;
+
+    // Revisiting a recent directory must show entries immediately, before
+    // the asynchronous revalidation job has had time to finish.
+    SftpPageListingTest::navigate(page, populatedUrl);
+    if (table->model()->rowCount() != 1 ||
+        table->property("remminaListingState") != QStringLiteral("loading")) return 12;
+    if (!waitFor(QStringLiteral("1 个项目"))) return 13;
+
+    // A new navigation must cancel/ignore any late result from the old job.
+    SftpPageListingTest::navigate(page, populatedUrl);
+    SftpPageListingTest::navigate(page, emptyUrl);
+    if (!waitFor(QStringLiteral("此文件夹为空"))) return 14;
+    if (table->model()->rowCount() != 0 ||
+        table->property("remminaListingState") != QStringLiteral("empty")) return 15;
+    if (table->dragEnabled() || table->dragDropMode() != QAbstractItemView::DropOnly)
+        return 16;
+    return 0;
+}

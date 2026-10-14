@@ -14,9 +14,9 @@ A `.remmina` profile may contain a marker such as `password=.`, but the actual p
 
 ## Askpass helper
 
-`remmina-qt-askpass` is the narrow bridge between OpenSSH/SSHFS and Secret Service. Saved credentials are looked up without placing them in process arguments, URLs or logs.
+`remmina-qt-askpass` is the narrow bridge between OpenSSH and Secret Service. Saved credentials are looked up without placing them in process arguments, URLs or logs.
 
-When a saved password is available, the helper returns it before initializing the GUI platform. This allows headless/transient SSHFS authentication without requiring an X11/Wayland prompt.
+When a saved password is available, the helper returns it before initializing the GUI platform. This allows non-interactive OpenSSH authentication without requiring an X11/Wayland prompt.
 
 For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the helper may return an already-stored credential, but it must not open a password dialog when no saved credential is available.
 
@@ -52,7 +52,7 @@ Duplicating a profile copies secrets **inside Secret Service** from the source p
 
 KIO receives authenticated internal URLs only inside the process/job boundary. Displayed URLs, item-model URLs and external drag MIME must never include passwords.
 
-External SFTP drag-out uses a **read-only SSHFS mount** and gives the receiving application a local `file://` path. This prevents Dolphin or another application from opening a fresh `sftp://` connection and asking for credentials again.
+SFTP no longer starts SSHFS or offers remote drag-out. Real local files are created only after explicit downloads or cached-open actions using KIO, while local-to-remote drops remain supported. External applications never receive authenticated remote URLs.
 
 Password/keyboard-interactive SFTP temporarily isolates KIO/libssh from `SSH_AUTH_SOCK` to avoid slow or incorrect SSH-Agent authentication paths. Native SSH sessions retain the original agent socket. Same-host GUI copy prefers remote `cp -a`, and same-host move uses remote rename; if remote copy is unavailable, any KIO fallback that may relay payload through the client requires explicit user approval rather than silently changing the data path.
 ## RDP and VNC

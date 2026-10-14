@@ -2,6 +2,7 @@
 
 #include <QUrl>
 #include <QHash>
+#include <QPointer>
 #include <QVector>
 #include <QWidget>
 
@@ -18,6 +19,8 @@ class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QTimer;
+class QProgressBar;
+class QProcess;
 class KJob;
 
 class SftpSessionPage final : public QWidget {
@@ -48,12 +51,27 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    friend class SftpPageListingTest; // hermetic file:// KIO navigation smoke tests
     bool usesSshTransport() const;
     bool isFtpProtocol() const;
     QString protocolLabel() const;
     QString remoteScheme() const;
     void setupUi();
+    struct DirectoryEntry {
+        QString name;
+        bool directory = false;
+        qint64 size = -1;
+        qint64 modified = 0;
+    };
+    struct CachedDirectory {
+        QVector<DirectoryEntry> items;
+        qint64 savedAtMs = 0;
+    };
     void loadUrl(const QUrl &url, bool addHistory = true);
+    void requestDirectoryListing();
+    void beginDirectoryListing(quint64 generation);
+    void setListingLoading(bool loading);
+    void appendDirectoryEntries(const QVector<DirectoryEntry> &entries);
     void goBack();
     void goUp();
     void openSelected(const QModelIndex &index);
@@ -92,11 +110,6 @@ private:
     void showTransferContextMenu(const QPoint &pos);
     void removeSelectedTransferRecord();
     void copySelectedTransferError();
-    void startSshfsMount();
-    void stopSshfsMount();
-    bool isSshfsMounted() const;
-    QUrl sshfsLocalUrl(const QUrl &remoteUrl) const;
-    void updateDragAvailability();
     QUrl authenticatedUrl(const QUrl &url) const;
     QByteArray savedPassword() const;
     static QUrl profileUrl(const RemminaProfile &profile);
@@ -121,6 +134,13 @@ private:
     QLineEdit *m_address = nullptr;
     QTableView *m_view = nullptr;
     QStandardItemModel *m_model = nullptr;
+    QProgressBar *m_listingProgress = nullptr;
+    QPointer<KJob> m_listingJob;
+    QPointer<QProcess> m_passwordLookup;
+    quint64 m_listingGeneration = 0;
+    QHash<QString, CachedDirectory> m_directoryCache;
+    QVector<DirectoryEntry> m_receivedDirectoryEntries;
+    bool m_showingCachedDirectory = false;
     QAction *m_backAction = nullptr;
     QAction *m_upAction = nullptr;
     QAction *m_forwardAction = nullptr;
@@ -143,13 +163,7 @@ private:
     QHash<QTreeWidgetItem *, KJob *> m_transferJobs;
     QList<QUrl> m_remoteClipboard;
     bool m_remoteClipboardCut = false;
-    QTimer *m_sshfsPollTimer = nullptr;
-    QString m_sshfsMountDir;
-    QString m_sshfsUnitName;
-    bool m_sshfsReady = false;
     bool m_suppressesSshAgent = false;
-    bool m_sshfsStarting = false;
-    int m_sshfsPollCount = 0;
     mutable QByteArray m_cachedPassword;
     mutable bool m_passwordLoaded = false;
 };

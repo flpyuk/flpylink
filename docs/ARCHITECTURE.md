@@ -13,7 +13,7 @@ flowchart TD
     D --> H[Future SPICE page]
     E --> H[QTermWidget + OpenSSH]
     F --> I[KDE KIO SFTP]
-    F --> J[read-only SSHFS drag-out]
+    F --> J[In-memory directory cache + KIO transfers]
     E --> K[remmina-qt-askpass]
     F --> K
     K --> L[Secret Service / org.remmina.Password]
@@ -56,7 +56,7 @@ The SFTP page uses KDE KIO jobs for directory listing, upload, download, rename,
 
 For password/keyboard-interactive SFTP, the page isolates the KIO/libssh worker from `SSH_AUTH_SOCK` to prevent slow/false GCR SSH-Agent authentication paths while preserving the original agent socket for native SSH sessions.
 
-External drag-out is different from explicit downloads: a read-only SSHFS mount is created under the user runtime directory by a transient `systemd --user` service. Drag MIME contains only a local `file://` path, so Dolphin does not receive an `sftp://` URL or trigger independent authentication.
+The Qt SFTP page never creates FUSE/SSHFS mounts. Dragging local files **into** the window still uploads through KIO; remote drag-out is deliberately disabled. Use **Download** (or double-click for cached-open) to get a real local file. Navigation cancels obsolete KIO jobs and can show recent directory entries from an in-memory cache while revalidating. Initial keyring lookup runs asynchronously to avoid freezing the window. The list displays loading, empty and error states.
 ## Credential boundary
 
 Actual passwords live in the desktop Secret Service using the upstream Remmina schema `org.remmina.Password`, keyed by absolute profile path plus a secret key such as `password`, `ssh_passphrase` or `gateway_password`.
@@ -69,7 +69,7 @@ See [SECURITY.md](SECURITY.md) for the rules that changes in this area must pres
 
 Release packages install the Qt executable, `remmina-qtctl` and askpass helper under `/usr/libexec/remmina-qt`, `/usr/bin/remmina-qt` and `/usr/bin/remmina-qtctl` launchers, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
 
-The Debian 13 CI package relies on Debian 13 system Qt/KF6/KIO/QTermWidget/FreeRDP/LibVNCClient/OpenSSH/SSHFS libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
+The Debian 13 CI package relies on Debian 13 system Qt/KF6/KIO/QTermWidget/FreeRDP/LibVNCClient/OpenSSH libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
 
 ## Upstream code
 
