@@ -42,6 +42,25 @@ target_link_libraries(remmina-qt PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
 )
 
+qt_add_executable(remmina-qt-mcp
+    src/mcpserver.cpp
+    src/profiletypes.h
+    src/profiledocument.cpp src/profiledocument.h
+    src/profileconnection.cpp src/profileconnection.h
+    src/protocolhelpers.cpp src/protocolhelpers.h
+)
+target_include_directories(remmina-qt-mcp PRIVATE src)
+target_link_libraries(remmina-qt-mcp PRIVATE Qt6::Core Qt6::DBus)
+target_compile_definitions(remmina-qt-mcp PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
+if(BUILD_TESTING)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME remmina-mcp-stdio
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_test.py
+                    $<TARGET_FILE:remmina-qt-mcp>)
+    endif()
+endif()
+
 qt_add_executable(remmina-qtctl
     src/climain.cpp
     src/profiletypes.h
@@ -426,7 +445,17 @@ if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
     endif()
 endif()
 
-install(TARGETS remmina-qt remmina-qtctl
+if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND Python3_Interpreter_FOUND)
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_test(NAME remmina-mcp-shared-gui-session
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_gui_integration_test.py
+                    $<TARGET_FILE:remmina-qt> $<TARGET_FILE:remmina-qt-mcp>)
+    endif()
+endif()
+
+install(TARGETS remmina-qt remmina-qtctl remmina-qt-mcp
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
 install(FILES org.remmina.RemminaQt.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

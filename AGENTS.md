@@ -16,6 +16,7 @@ Important entry points:
 - `qt/src/sshsessionpage.*`: QTermWidget + OpenSSH SSH session.
 - `qt/src/sftpsessionpage.*`: KIO SFTP browser, transfers and remote clipboard.
 - `qt/src/climain.cpp`: `remmina-qtctl` automation CLI.
+- `qt/src/mcpserver.cpp`: local stdio MCP bridge for existing GUI SSH sessions.
 - `qt/src/profileconnection.*`: safe profile-to-OpenSSH argument/environment adapter.
 - `qt/src/secretaskpass.cpp`: Secret Service / askpass credential bridge.
 - `docs/ARCHITECTURE.md` and `docs/SECURITY.md`: architecture and security invariants.
@@ -101,6 +102,18 @@ remmina-qtctl pty "My server"
 `pty` launches a new OpenSSH connection with forced remote TTY allocation (`ssh -tt`). An agent host using this mode must retain its own PTY/process handle. This is useful when there is no GUI tab to share, but it is not the preferred mode for cooperating with a user in an already-open terminal.
 
 Never pass passwords on argv, stdin scripts or environment variables invented by the agent. Saved password/passphrase authentication is resolved through `remmina-qt-askpass`; missing required saved credentials fail closed instead of opening a password prompt in automation mode.
+
+## MCP integration
+
+`remmina-qt-mcp` is a local, stdio-only MCP adapter for the existing D-Bus
+session surface and saved-profile discovery. An agent must explicitly register
+it with an MCP client; it is not a TCP service. Available tools are
+`profile_list`, `profile_show`, `session_list`, `session_view`,
+`session_send`, and `session_key`. There is deliberately no credential
+lookup or arbitrary shell-execution MCP tool. Prefer `session_list` before
+any session ID use, and `session_view` after sending Enter.
+
+See [MCP integration](docs/MCP.md) and `remmina-qtctl help mcp`.
 
 ## Remote filesystem / SFTP CLI
 

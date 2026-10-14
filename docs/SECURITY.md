@@ -28,6 +28,20 @@ The CLI sanitizes inherited Remmina secret-selection environment variables befor
 
 Live GUI-session automation uses the existing per-user D-Bus service rather than exposing a network listener or a second credential channel. `session view` reads only the current QTermWidget screen and intentionally excludes scrollback; `session send/key` inject into the already-authenticated PTY and do not recover or print SSH credentials. Session IDs are random, ephemeral tab identifiers, not authentication secrets and not stable profile identifiers.
 
+## MCP and remembered private-key passphrases
+
+`remmina-qt-mcp` is a subprocess-only stdio server. It has no network
+listener or separate credential endpoint; the existing D-Bus GUI session
+still limits terminal access to the desktop session. The MCP client must be
+trusted because sending keys/text can run commands on the remote host.
+
+The optional private-key passphrase is saved under the pre-existing
+`ssh_passphrase` secret key only in KWallet / Secret Service. The connection
+file may contain `remmina_qt_remember_passphrase=1` and/or a non-secret
+`ssh_passphrase=.` marker, never the passphrase itself. The custom Qt askpass
+password dialog is interactive only; the existing non-interactive CLI
+fail-closed behavior remains unchanged.
+
 ## Profile editing and duplication
 
 `ProfileDocument` only updates allowlisted non-secret keys and preserves unknown lines. Existing profiles are backed up before edits.

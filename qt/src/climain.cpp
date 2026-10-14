@@ -37,6 +37,8 @@ void printUsage()
          << "  remmina-qtctl session view <session>\n"
          << "  remmina-qtctl session send <session> -- <literal-text>\n"
          << "  remmina-qtctl session key <session> <key>...\n"
+         << "  remmina-qtctl help session          # detailed AI-agent session workflow\n"
+         << "  remmina-qtctl help mcp              # local MCP server configuration\n"
          << "  remmina-qtctl sftp shell <profile>\n"
          << "  remmina-qtctl sftp ls <profile> [remote-path]\n"
          << "  remmina-qtctl sftp stat <profile> <remote-path>\n"
@@ -50,6 +52,40 @@ void printUsage()
          << "Profiles are resolved from Remmina's data directory. Saved credentials\n"
          << "are obtained through the configured credential store by remmina-qt-askpass and are never\n"
          << "accepted as command-line arguments or printed by this tool.\n";
+}
+
+void printAgentHelp(const QString &topic)
+{
+    if (topic == QStringLiteral("mcp")) {
+        qout << "Remmina Qt MCP server (local stdio, no TCP listener)\n\n"
+             << "  command: remmina-qt-mcp\n"
+             << "  transport: stdio (one JSON-RPC message per line)\n"
+             << "  tools: profile_list, profile_show, session_list, session_view, session_send, session_key\n\n"
+             << "Example MCP client configuration:\n"
+             << "  {\"mcpServers\":{\"remmina-qt\":{\"command\":\"/path/to/remmina-qt-mcp\"}}}\n\n"
+             << "Launch it only for AI clients you trust: session_send and session_key can\n"
+             << "control the user's existing, authenticated remote terminal. No secrets\n"
+             << "are exposed as MCP tools. GUI sessions require the same user/session D-Bus bus.\n";
+        return;
+    }
+    qout << "AI AGENT GUIDE: controlling live Remmina Qt SSH sessions\n\n"
+         << "1. Discover live GUI terminals: remmina-qtctl session list\n"
+         << "2. Read the visible terminal: remmina-qtctl session view <session-id>\n"
+         << "3. Type without execution: remmina-qtctl session send <session-id> -- 'command'\n"
+         << "4. Execute with: remmina-qtctl session key <session-id> Enter\n"
+         << "5. Inspect output with session view; use Ctrl+C to interrupt if required.\n\n"
+         << "session list columns: SESSION, PROFILE, TITLE, STATE (tab-delimited).\n"
+         << "IDs refer to existing GUI tabs and are ephemeral; ALWAYS rediscover\n"
+         << "after a GUI restart. No new SSH connection is established.\n"
+         << "session view reads ONLY the visible terminal screen, never scrollback.\n"
+         << "session send is LITERAL, and never presses Enter automatically.\n"
+         << "session key accepts Enter, Ctrl+C, Esc, Tab, arrows and F1-F35.\n"
+         << "Requires a running Remmina Qt GUI on the SAME user's D-Bus session bus.\n"
+         << "session send/key affect a real authenticated remote system; use carefully.\n\n"
+         << "For independent one-shot operations, prefer: remmina-qtctl exec <profile> -- <command>\n"
+         << "For a new independent PTY: remmina-qtctl pty <profile>\n"
+         << "Never read or pass passwords/passphrases in commands or logs.\n"
+         << "To expose these sessions to an MCP agent, see: remmina-qtctl help mcp\n";
 }
 
 int fail(const QString &message, int code = 2)
@@ -416,6 +452,14 @@ int main(int argc, char **argv)
 
     QStringList args = app.arguments();
     args.removeFirst();
+    if (args.size() >= 2 && args.constFirst() == QStringLiteral("help") &&
+        (args.at(1) == QStringLiteral("session") ||
+         args.at(1) == QStringLiteral("agent") ||
+         args.at(1) == QStringLiteral("mcp"))) {
+        if (args.size() != 2) return fail(QStringLiteral("help accepts one topic"));
+        printAgentHelp(args.at(1));
+        return 0;
+    }
     if (args.isEmpty() || args.constFirst() == QStringLiteral("--help") ||
         args.constFirst() == QStringLiteral("-h") || args.constFirst() == QStringLiteral("help")) {
         printUsage();
