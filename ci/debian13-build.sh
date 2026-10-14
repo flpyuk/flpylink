@@ -10,7 +10,7 @@ apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
   libqtermwidget-dev qtermwidget-data \
   freerdp3-dev libvncserver-dev \
   libsecret-1-dev libglib2.0-dev \
-  openssh-client sshfs systemd util-linux fuse3 \
+  openssh-client systemd util-linux \
   desktop-file-utils shared-mime-info hicolor-icon-theme
 
 rm -rf build-debian13 dist

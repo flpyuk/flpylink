@@ -1,7 +1,7 @@
 pkgbase = remmina-qt
 	pkgdesc = Qt/KDE remote desktop client derived from Remmina
 	pkgver = 0.18.0
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/ifloppy/remmina-qt
 	arch = x86_64
 	license = GPL-2.0-or-later
@@ -17,10 +17,8 @@ pkgbase = remmina-qt
 	depends = glib2
 	depends = openssh
 	depends = lftp
-	depends = sshfs
 	depends = systemd
 	depends = util-linux
-	depends = fuse3
 	conflicts = remmina
 	options = !debug
 
