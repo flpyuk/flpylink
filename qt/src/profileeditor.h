@@ -56,6 +56,8 @@ private:
     QLineEdit *m_runLine = nullptr;
     QLineEdit *m_sshExec = nullptr;
     QLineEdit *m_proxyCommand = nullptr;
+    QLineEdit *m_keyPassphrase = nullptr;
+    QCheckBox *m_rememberKeyPassphrase = nullptr;
     QCheckBox *m_sshCompression = nullptr;
     QCheckBox *m_strictHostKey = nullptr;
     QCheckBox *m_x11Forward = nullptr;

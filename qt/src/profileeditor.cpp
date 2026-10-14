@@ -170,6 +170,10 @@ void ProfileEditor::buildUi(const QStringList &groups)
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_protocol, &QComboBox::currentTextChanged,
             this, &ProfileEditor::updateProtocolUi);
+    connect(m_sshAuth, &QComboBox::currentIndexChanged,
+            this, &ProfileEditor::updateProtocolUi);
+    connect(m_rememberKeyPassphrase, &QCheckBox::toggled,
+            this, &ProfileEditor::updateProtocolUi);
     connect(browse, &QPushButton::clicked, this, &ProfileEditor::choosePrivateKey);
 }
 void ProfileEditor::buildSshTab()
@@ -202,6 +206,15 @@ void ProfileEditor::buildSshTab()
     m_proxyCommand = new QLineEdit(panel);
     m_proxyCommand->setPlaceholderText(tr("例如 ssh -W %h:%p jump-host"));
     form->addRow(tr("ProxyCommand"), m_proxyCommand);
+
+    m_keyPassphrase = new QLineEdit(panel);
+    m_keyPassphrase->setObjectName(QStringLiteral("keyPassphraseField"));
+    m_keyPassphrase->setEchoMode(QLineEdit::Password);
+    m_keyPassphrase->setPlaceholderText(tr("仅在记住口令时填写；留空则连接时询问"));
+    form->addRow(tr("SSH 私钥口令"), m_keyPassphrase);
+    m_rememberKeyPassphrase = new QCheckBox(tr("记住私钥口令（存入系统安全凭据库）"), panel);
+    m_rememberKeyPassphrase->setObjectName(QStringLiteral("rememberKeyPassphrase"));
+    form->addRow(QString(), m_rememberKeyPassphrase);
     m_sshCompression = new QCheckBox(tr("启用 SSH 压缩"), panel);
     m_strictHostKey = new QCheckBox(tr("严格检查主机密钥"), panel);
     m_x11Forward = new QCheckBox(tr("启用 X11 转发"), panel);
@@ -331,6 +344,29 @@ void ProfileEditor::loadAdvancedFields()
     m_copyOnSelect->setChecked(profileBool(m_document, QStringLiteral("ssh_copy_on_select")));
     m_allowSshRsa->setChecked(profileBool(m_document, QStringLiteral("ssh_allow_ssh_rsa")));
     m_sshForgetPassword->setChecked(profileBool(m_document, QStringLiteral("disablepasswordstoring")));
+    bool savedKeyPassphrase = false;
+    if (!m_originalPath.isEmpty() &&
+        (m_sshAuth->currentData().toInt() == 1 || m_sshAuth->currentData().toInt() == 3) &&
+        !profileBool(m_document, QStringLiteral("remmina_qt_remember_passphrase")) &&
+        !m_document.secretMarkerStored(QStringLiteral("ssh_passphrase"))) {
+        const QString helper = QCoreApplication::applicationDirPath()
+            + QStringLiteral("/remmina-qt-askpass");
+        if (QFileInfo::exists(helper)) {
+            QProcess check;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), m_originalPath);
+            env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QStringLiteral("ssh_passphrase"));
+            check.setProcessEnvironment(env);
+            check.start(helper, {QStringLiteral("--check")});
+            savedKeyPassphrase = check.waitForStarted(2000) &&
+                                 check.waitForFinished(3000) &&
+                                 check.exitStatus() == QProcess::NormalExit &&
+                                 check.exitCode() == 0;
+        }
+    }
+    m_rememberKeyPassphrase->setChecked(
+        profileBool(m_document, QStringLiteral("remmina_qt_remember_passphrase")) ||
+        m_document.secretMarkerStored(QStringLiteral("ssh_passphrase")) || savedKeyPassphrase);
     m_rdpDrive->setText(m_document.value(QStringLiteral("drive")));
     m_rdpResolution->setText(m_document.value(QStringLiteral("resolution")));
     m_monitorIds->setText(m_document.value(QStringLiteral("monitorids")));
@@ -364,6 +400,10 @@ void ProfileEditor::updateProtocolUi()
     m_form->setRowVisible(m_sshAuth, ssh);
     m_form->setRowVisible(m_privateKey->parentWidget(), ssh);
     m_tabs->setTabVisible(m_sshTabIndex, ssh);
+    const bool usesPrivateKey = ssh && (m_sshAuth->currentData().toInt() == 1 ||
+                                        m_sshAuth->currentData().toInt() == 3);
+    m_keyPassphrase->setEnabled(usesPrivateKey && m_rememberKeyPassphrase->isChecked());
+    m_rememberKeyPassphrase->setEnabled(usesPrivateKey);
     m_tabs->setTabVisible(m_rdpTabIndex, rdp);
     if (m_tabs->currentIndex() != 0 && !m_tabs->isTabVisible(m_tabs->currentIndex()))
         m_tabs->setCurrentIndex(0);
@@ -419,6 +459,7 @@ void ProfileEditor::saveProfile()
     const QString labels = normalizeLabels(m_labels->text());
     const QString username = m_username->text().trimmed();
     const QString newPassword = m_password->text();
+    const QString newKeyPassphrase = m_keyPassphrase->text();
     bool forgetPassword = false;
 
     if (name.isEmpty() || server.isEmpty() || protocol.isEmpty()) {
@@ -449,6 +490,12 @@ void ProfileEditor::saveProfile()
         setProfileBool(m_document, QStringLiteral("ssh_copy_on_select"), m_copyOnSelect->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_allow_ssh_rsa"), m_allowSshRsa->isChecked());
         forgetPassword = m_sshForgetPassword->isChecked();
+        m_document.setValue(QStringLiteral("remmina_qt_remember_passphrase"),
+                            m_rememberKeyPassphrase->isChecked() ? QStringLiteral("1") : QStringLiteral("0"));
+        if (!m_rememberKeyPassphrase->isChecked())
+            m_document.setSecretMarker(QStringLiteral("ssh_passphrase"), false);
+        else if (!newKeyPassphrase.isEmpty())
+            m_document.setSecretMarker(QStringLiteral("ssh_passphrase"), true);
         setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), forgetPassword);
     } else if (protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0) {
         m_document.setValue(QStringLiteral("domain"), m_domain->text().trimmed());
@@ -501,7 +548,21 @@ void ProfileEditor::saveProfile()
         }
     }
 
+    if (protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
+        protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0) {
+        const bool remember = m_rememberKeyPassphrase->isChecked();
+        if ((!newKeyPassphrase.isEmpty() && remember) ||
+            (!remember && !m_originalPath.isEmpty())) {
+            QString secretError;
+            if (!updateSecret(target, QStringLiteral("ssh_passphrase"), newKeyPassphrase,
+                              !remember, &secretError)) {
+                QMessageBox::warning(this, tr("配置已保存，但私钥口令更新失败"), secretError);
+                return;
+            }
+        }
+    }
     m_password->clear();
+    m_keyPassphrase->clear();
     m_savedPath = target;
     accept();
 }

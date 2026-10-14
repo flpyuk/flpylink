@@ -8,12 +8,18 @@
 #include <QDBusObjectPath>
 #include <QDBusReply>
 #include <QDBusVariant>
-#include <QInputDialog>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QString>
+#include <QTimer>
+#include <QVBoxLayout>
 
 #include <cstdio>
 #include <cstring>
@@ -388,6 +394,23 @@ static QByteArray secretKeyForPrompt(const QString &prompt)
     return {};
 }
 
+static bool preferRememberPassphrase(const QByteArray &profilePath)
+{
+    QFile file(QString::fromLocal8Bit(profilePath));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    bool inRemmina = false;
+    while (!file.atEnd()) {
+        const QByteArray line = file.readLine(4096).trimmed();
+        if (line.startsWith('[')) {
+            inRemmina = line == QByteArrayLiteral("[remmina]");
+        } else if (inRemmina && line.startsWith("remmina_qt_remember_passphrase=")) {
+            const QByteArray value = line.mid(sizeof("remmina_qt_remember_passphrase=") - 1).trimmed();
+            return value == QByteArrayLiteral("1") || value == QByteArrayLiteral("true");
+        }
+    }
+    return false;
+}
+
 static void answer(const QByteArray &value)
 {
     std::fwrite(value.constData(), 1, size_t(value.size()), stdout);
@@ -466,12 +489,58 @@ int main(int argc, char **argv)
         return result == QMessageBox::Yes ? 0 : 1;
     }
 
-    bool ok = false;
-    const QString typed = QInputDialog::getText(
-        nullptr, QObject::tr("SSH 认证"), prompt,
-        QLineEdit::Password, QString(), &ok);
-    if (!ok)
-        return 1;
-    answer(typed.toUtf8());
+    // This is an application-owned dialog, not a compositor/system password prompt.
+    // A standalone askpass process has no Qt parent in Remmina's process; request
+    // attention/focus explicitly (Wayland may still enforce activation policies).
+    QDialog dialog;
+    dialog.setObjectName(QStringLiteral("remminaAskpassDialog"));
+    dialog.setWindowTitle(promptKey == QByteArrayLiteral("ssh_passphrase")
+                              ? QObject::tr("Remmina Qt · 解锁 SSH 私钥")
+                              : QObject::tr("Remmina Qt · SSH 认证"));
+    dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
+    dialog.setWindowModality(Qt::ApplicationModal);
+    dialog.setMinimumWidth(430);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *title = new QLabel(QObject::tr("需要输入 SSH 认证信息才能继续连接"), &dialog);
+    QFont titleFont = title->font();
+    titleFont.setBold(true);
+    title->setFont(titleFont);
+    layout->addWidget(title);
+    auto *promptLabel = new QLabel(prompt, &dialog);
+    promptLabel->setWordWrap(true);
+    promptLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(promptLabel);
+    auto *input = new QLineEdit(&dialog);
+    input->setObjectName(QStringLiteral("sshSecretInput"));
+    input->setEchoMode(QLineEdit::Password);
+    input->setPlaceholderText(QObject::tr("请输入口令"));
+    layout->addWidget(input);
+    QCheckBox *remember = nullptr;
+    if (promptKey == QByteArrayLiteral("ssh_passphrase") && !profilePath.isEmpty()) {
+        remember = new QCheckBox(QObject::tr("记住此私钥口令（KWallet / Secret Service）"), &dialog);
+        remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
+        remember->setChecked(preferRememberPassphrase(profilePath));
+        layout->addWidget(remember);
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QObject::tr("解锁并连接"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QObject::tr("取消"));
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(input, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
+    QTimer::singleShot(0, &dialog, [&dialog, input] {
+        dialog.raise();
+        dialog.activateWindow();
+        input->setFocus(Qt::OtherFocusReason);
+    });
+    if (dialog.exec() != QDialog::Accepted) return 1;
+    const QByteArray typed = input->text().toUtf8();
+    if (remember && remember->isChecked() && !typed.isEmpty() &&
+        !storeSecret(profilePath, QByteArrayLiteral("ssh_passphrase"), typed)) {
+        QMessageBox::warning(&dialog, QObject::tr("未能记住私钥口令"),
+                             QObject::tr("系统凭据存储未能保存此口令，本次连接仍会继续。"));
+    }
+    answer(typed);
     return 0;
 }

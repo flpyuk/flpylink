@@ -22,6 +22,7 @@ const QSet<QString> &ProfileDocument::editableKeys()
         QStringLiteral("ssh_stricthostkeycheck"), QStringLiteral("ssh_forward_x11"),
         QStringLiteral("ssh_copy_on_select"), QStringLiteral("ssh_allow_ssh_rsa"),
         QStringLiteral("disablepasswordstoring"),
+        QStringLiteral("remmina_qt_remember_passphrase"),
         QStringLiteral("drive"), QStringLiteral("resolution"),
         QStringLiteral("multimon"), QStringLiteral("force_multimon"),
         QStringLiteral("span"), QStringLiteral("monitorids"),

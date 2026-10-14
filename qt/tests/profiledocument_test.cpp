@@ -47,6 +47,7 @@ int main(int argc, char **argv)
     doc.setValue(QStringLiteral("gateway_server"), QStringLiteral("gateway.example"));
     doc.setValue(QStringLiteral("multimon"), QStringLiteral("1"));
     doc.setValue(QStringLiteral("disableclipboard"), QStringLiteral("1"));
+    doc.setValue(QStringLiteral("remmina_qt_remember_passphrase"), QStringLiteral("1"));
     doc.setValue(QStringLiteral("password"), QStringLiteral("must-not-write"));
     doc.setValue(QStringLiteral("ssh_passphrase"), QStringLiteral("must-not-write"));
     if (!doc.save(&error))
@@ -60,7 +61,8 @@ int main(int argc, char **argv)
         !saved.contains("ssh_compression=1\n") ||
         !saved.contains("gateway_server=gateway.example\n") ||
         !saved.contains("multimon=1\n") ||
-        !saved.contains("disableclipboard=1\n"))
+        !saved.contains("disableclipboard=1\n") ||
+        !saved.contains("remmina_qt_remember_passphrase=1\n"))
         return 5;
     if (!saved.contains("password=encrypted-secret\n")) return 21;
     if (!saved.contains("ssh_passphrase=private-secret\n")) return 22;
