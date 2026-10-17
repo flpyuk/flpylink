@@ -72,6 +72,18 @@ int main(int argc, char **argv)
     if (table->model()->rowCount() != 1 || !progress->isHidden() ||
         table->property("remminaListingState") != QStringLiteral("ready")) return 7;
 
+    // Every column must describe the hovered item, not the old static
+    // message about SSHFS. Metadata comes from the cached KIO listing.
+    const QString fileTip = table->model()->index(0, 0).data(Qt::ToolTipRole).toString();
+    if (!fileTip.contains(QStringLiteral("fixture.txt")) ||
+        !fileTip.contains(QStringLiteral("文件")) ||
+        !fileTip.contains(QStringLiteral("大小")) ||
+        !fileTip.contains(QStringLiteral("4")) ||
+        fileTip.contains(QStringLiteral("挂载到本机"))) return 17;
+    for (int column = 1; column < 3; ++column)
+        if (table->model()->index(0, column).data(Qt::ToolTipRole).toString() != fileTip)
+            return 18;
+
     SftpPageListingTest::navigate(page, emptyUrl);
     if (table->property("remminaListingState") != QStringLiteral("loading") ||
         !progress->isVisible()) return 8;
@@ -97,5 +109,25 @@ int main(int argc, char **argv)
         table->property("remminaListingState") != QStringLiteral("empty")) return 15;
     if (table->dragEnabled() || table->dragDropMode() != QAbstractItemView::DropOnly)
         return 16;
+
+    // Directory tooltip shows its name and type, not the metadata size of
+    // the directory inode (which would misrepresent the contents total).
+    if (!QDir().mkpath(populated + QStringLiteral("/docs"))) return 19;
+    SftpPageListingTest::navigate(page, populatedUrl);
+    if (!waitFor(QStringLiteral("2 个项目"))) return 20;
+    bool foundFolder = false;
+    for (int row = 0; row < table->model()->rowCount(); ++row) {
+        if (table->model()->index(row, 0).data(Qt::DisplayRole).toString() != QStringLiteral("docs"))
+            continue;
+        foundFolder = true;
+        const QString folderTip = table->model()->index(row, 0).data(Qt::ToolTipRole).toString();
+        if (!folderTip.contains(QStringLiteral("docs")) ||
+            !folderTip.contains(QStringLiteral("文件夹")) ||
+            folderTip.contains(QStringLiteral("大小"))) return 21;
+        for (int column = 1; column < 3; ++column)
+            if (table->model()->index(row, column).data(Qt::ToolTipRole).toString() != folderTip)
+                return 22;
+    }
+    if (!foundFolder) return 23;
     return 0;
 }

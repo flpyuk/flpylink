@@ -1,6 +1,6 @@
 pkgname=remmina-qt
 pkgver=0.18.0
-pkgrel=5
+pkgrel=6
 pkgdesc='Qt/KDE remote desktop client derived from Remmina'
 arch=('x86_64')
 url='https://github.com/ifloppy/remmina-qt'

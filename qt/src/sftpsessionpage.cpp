@@ -378,7 +378,8 @@ void SftpSessionPage::setupUi()
     m_view->setShowGrid(false);
     m_view->setSortingEnabled(true);
     m_view->setDragEnabled(false);
-    m_view->setToolTip(tr("远端文件不会挂载到本机。请使用“下载”或双击文件打开；可以从本机拖入文件上传。"));
+    // Item tooltips come from the directory model; do not repeat a generic
+    // SSHFS/drag limitation message when hovering over unrelated files.
     m_view->setAcceptDrops(true);
     m_view->viewport()->setAcceptDrops(true);
     m_view->setDragDropMode(QAbstractItemView::DropOnly);
@@ -632,11 +633,27 @@ void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entr
         nameItem->setData(entry.directory, DirectoryRole);
         nameItem->setData(entry.size, SizeRole);
         nameItem->setData(entry.modified, ModifiedRole);
-        auto *sizeItem = new QStandardItem(entry.directory || entry.size < 0
-            ? QStringLiteral("—") : QLocale().formattedDataSize(entry.size));
-        auto *timeItem = new QStandardItem(entry.modified > 0
+        const QString sizeText = entry.directory || entry.size < 0
+            ? QStringLiteral("—") : QLocale().formattedDataSize(entry.size);
+        auto *sizeItem = new QStandardItem(sizeText);
+        const QString modifiedText = entry.modified > 0
             ? QDateTime::fromSecsSinceEpoch(entry.modified).toString(QStringLiteral("yyyy-MM-dd HH:mm"))
-            : QString());
+            : QString();
+        auto *timeItem = new QStandardItem(modifiedText);
+
+        // KIO already supplied this metadata; hovering must not trigger an
+        // additional remote stat. Escape untrusted remote names for rich text.
+        QString tooltip = QStringLiteral("<b>%1</b><br/>%2")
+            .arg(entry.name.toHtmlEscaped(), entry.directory ? tr("文件夹") : tr("文件"));
+        // UDS_SIZE on directories is not their total contents size.
+        if (!entry.directory && entry.size >= 0)
+            tooltip += QStringLiteral("<br/>%1: %2")
+                .arg(tr("大小"), sizeText.toHtmlEscaped());
+        if (!modifiedText.isEmpty())
+            tooltip += QStringLiteral("<br/>%1: %2")
+                .arg(tr("修改时间"), modifiedText.toHtmlEscaped());
+        for (QStandardItem *item : {nameItem, sizeItem, timeItem})
+            item->setToolTip(tooltip);
         m_model->appendRow({nameItem, sizeItem, timeItem});
     }
 }
