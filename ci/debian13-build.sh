@@ -26,4 +26,4 @@ ctest --test-dir build-debian13 --output-on-failure
 ./packaging/build-deb.sh build-debian13 dist
 
 dpkg-deb --info dist/*.deb
-sha256sum -c dist/*.deb.sha256
+(cd dist && sha256sum -c ./*.deb.sha256)

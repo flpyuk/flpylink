@@ -93,5 +93,5 @@ chmod 0755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/postrm"
 
 package="$out/remmina-qt_${version}_${arch}.deb"
 dpkg-deb --build --root-owner-group "$stage" "$package" >/dev/null
-sha256sum "$package" > "$package.sha256"
+(cd "$out" && sha256sum "$(basename "$package")" > "$(basename "$package").sha256")
 echo "$package"
