@@ -7,10 +7,11 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLineEdit>
-#include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+
+#include <cstdio>
 
 int main(int argc, char **argv)
 {
@@ -18,24 +19,30 @@ int main(int argc, char **argv)
     QTemporaryDir dir;
     if (!dir.isValid()) return 2;
     const QString sshScript = dir.filePath(QStringLiteral("fake-ssh.sh"));
+    const QString statusPath = dir.filePath(QStringLiteral("ssh-status.txt"));
     QFile file(sshScript);
     if (!file.open(QIODevice::WriteOnly)) return 3;
+    // Do not inspect QTermWidget's visible screen after this short-lived
+    // subprocess exits: Arch and Debian QTermWidget versions may clear the
+    // screen at different moments. Record only non-sensitive test milestones.
     file.write("#!/bin/sh\n"
-               "case \"$*\" in *AddKeysToAgent=yes*) echo 'PRIVATE_AGENT_OPTION_PRESENT';; esac\n"
-               "if [ -S \"$SSH_AUTH_SOCK\" ]; then echo 'PRIVATE_AGENT_SOCKET_PRESENT'; fi\n"
+               "case \"$*\" in *AddKeysToAgent=yes*) echo 'PRIVATE_AGENT_OPTION_PRESENT' >> \"$REMMINA_QT_TEST_STATUS\";; esac\n"
+               "if [ -S \"$SSH_AUTH_SOCK\" ]; then echo 'PRIVATE_AGENT_SOCKET_PRESENT' >> \"$REMMINA_QT_TEST_STATUS\"; fi\n"
                "if [ -z \"$SSH_ASKPASS\" ] || [ -z \"$REMMINA_QT_ASKPASS_SOCKET\" ]; then\n"
-               "  echo 'BRIDGE_ENV_MISSING'\n"
+               "  echo 'BRIDGE_ENV_MISSING' >> \"$REMMINA_QT_TEST_STATUS\"\n"
                "  exit 3\n"
                "fi\n"
+               "echo 'ABOUT_TO_ASKPASS' >> \"$REMMINA_QT_TEST_STATUS\"\n"
                "secret=$(\"$SSH_ASKPASS\" 'Enter passphrase for key test:')\n"
                "if [ \"$secret\" = 'not-a-real-secret' ]; then\n"
-               "  echo 'BRIDGE_SECRET_DELIVERED'\n"
+               "  echo 'BRIDGE_SECRET_DELIVERED' >> \"$REMMINA_QT_TEST_STATUS\"\n"
                "else\n"
-               "  echo 'BRIDGE_SECRET_FAILED'\n"
+               "  echo 'BRIDGE_SECRET_FAILED' >> \"$REMMINA_QT_TEST_STATUS\"\n"
                "fi\n");
     file.close();
     QFile::setPermissions(sshScript, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     qputenv("REMMINA_QT_SSH", sshScript.toUtf8());
+    qputenv("REMMINA_QT_TEST_STATUS", QFile::encodeName(statusPath));
     QApplication app(argc, argv);
     RemminaProfile profile;
     profile.name = QStringLiteral("Local Askpass GUI Test");
@@ -65,16 +72,29 @@ int main(int argc, char **argv)
     pump.start(20);
     QElapsedTimer deadline;
     deadline.start();
-    while (deadline.elapsed() < 6000) {
+    QByteArray milestones;
+    while (deadline.elapsed() < 8000) {
         app.processEvents();
-        if (page.visibleTerminalText().contains(QStringLiteral("BRIDGE_SECRET_DELIVERED"))) break;
+        QFile status(statusPath);
+        if (status.open(QIODevice::ReadOnly)) milestones = status.readAll();
+        if (milestones.contains("BRIDGE_SECRET_DELIVERED")) break;
         QThread::msleep(10);
     }
-    const QString text = page.visibleTerminalText();
-    if (!text.contains(QStringLiteral("BRIDGE_SECRET_DELIVERED"))) return 6;
-    if (!text.contains(QStringLiteral("PRIVATE_AGENT_OPTION_PRESENT"))) return 10;
-    if (!text.contains(QStringLiteral("PRIVATE_AGENT_SOCKET_PRESENT"))) return 11;
-    if (dialogCount != 1) return 7;
-    if (text.contains(QStringLiteral("not-a-real-secret"))) return 8;
+    // Emit names of milestones only, never input values, upon failure.
+    auto check = [&](bool ok, int code, const char *condition) {
+        if (!ok)
+            std::fprintf(stderr, "askpass GUI regression failed: %s; dialog_count=%d; "
+                                 "ssh_started=%d, askpass_started=%d, bridge_delivered=%d\n",
+                         condition, dialogCount,
+                         int(milestones.contains("PRIVATE_AGENT_OPTION_PRESENT")),
+                         int(milestones.contains("ABOUT_TO_ASKPASS")),
+                         int(milestones.contains("BRIDGE_SECRET_DELIVERED")));
+        return ok ? 0 : code;
+    };
+    if (const int code = check(milestones.contains("BRIDGE_SECRET_DELIVERED"), 6, "bridge delivery")) return code;
+    if (const int code = check(milestones.contains("PRIVATE_AGENT_OPTION_PRESENT"), 10, "SSH arguments")) return code;
+    if (const int code = check(milestones.contains("PRIVATE_AGENT_SOCKET_PRESENT"), 11, "agent socket")) return code;
+    if (const int code = check(dialogCount == 1, 7, "exactly one dialog")) return code;
+    if (const int code = check(!milestones.contains("not-a-real-secret"), 8, "no plaintext in status")) return code;
     return 0;
 }
