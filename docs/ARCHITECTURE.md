@@ -37,7 +37,7 @@ The profile model exposes Remmina-compatible `group=` and comma-separated `label
 
 ## Automation layer
 
-`remmina-qtctl` is a small `QCoreApplication` frontend over `ProfileConnection`. It selects a saved profile by name or path, then either replaces itself with OpenSSH/SFTP/SCP for interactive/process-correct behavior, builds a remote command for non-interactive operations, or talks to the running GUI over the per-user D-Bus service. `session list/view/send/key` uses that last path to inspect and operate the exact QTermWidget/PTY of an open SSH tab without creating another SSH connection. Credential values are never part of the CLI contract; password authentication is delegated to `remmina-qt-askpass` and automation sets a no-prompt guard so missing credentials fail closed.
+`remmina-qt-mcp` is the sole AI automation bridge, a local stdio MCP process (`mcpserver.cpp`) whose `initialize.instructions` and `tools/list` publish its capabilities without external Agent CLI or documentation lookup. It uses `ProfileConnection` to resolve existing Remmina-compatible profiles and `mcpoperations.cpp` to launch bounded, noninteractive OpenSSH/SCP subprocesses and independent PTYs with saved wallet credentials. GUI terminal tools call the existing per-user `org.remmina.RemminaQt` D-Bus API. No external TCP service is exposed; missing saved password credentials fail closed.
 
 ## Session layer
 
@@ -46,7 +46,7 @@ The profile model exposes Remmina-compatible `group=` and comma-separated `label
 SSH, SFTP, RDP and VNC are separate native page types inside the same `SessionWindow`. RDP and VNC keep their blocking protocol event loops on worker threads and marshal framebuffer updates to the GUI thread. A shared session-page capability contract remains a future cleanup for title, reconnect, fullscreen/scaling, clipboard and lifecycle behavior.
 ## SSH
 
-The SSH page embeds QTermWidget and launches the system OpenSSH client. `remmina-qtctl session list/view/send/key` reaches the running GUI through `org.remmina.RemminaQt` on the per-user D-Bus session bus. No second SSH process is created: screen reads come from QTermWidget's emulated buffer after stripping its scrollback prefix, and injected text/keys go back into the same PTY. The session ID is intentionally ephemeral and dies with the tab. A bundled/private QTermWidget build supplies the terminal library, color schemes and keytab resources; the Linux keytab lookup has a fallback to the application-private resource directory.
+The SSH page embeds QTermWidget and launches the system OpenSSH client. `remmina-qt-mcp` session_list/view/send/key tools reach the running GUI through `org.remmina.RemminaQt` on the per-user D-Bus session bus. No second SSH process is created: screen reads come from QTermWidget's emulated buffer after stripping its scrollback prefix, and injected text/keys go back into the same PTY. The session ID is intentionally ephemeral and dies with the tab. A bundled/private QTermWidget build supplies the terminal library, color schemes and keytab resources; the Linux keytab lookup has a fallback to the application-private resource directory.
 
 Saved passwords are supplied through `SSH_ASKPASS` using `remmina-qt-askpass`, so credentials are not placed in the SSH command line.
 
@@ -67,10 +67,16 @@ See [SECURITY.md](SECURITY.md) for the rules that changes in this area must pres
 
 ## Packaging boundary
 
-Release packages install the Qt executable, `remmina-qtctl` and askpass helper under `/usr/libexec/remmina-qt`, `/usr/bin/remmina-qt` and `/usr/bin/remmina-qtctl` launchers, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
+Release packages install the Qt executable, the sole `remmina-qt-mcp` AI bridge and the askpass helper under `/usr/libexec/remmina-qt`, with `/usr/bin/remmina-qt` and `/usr/bin/remmina-qt-mcp` launchers, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
 
 The Debian 13 CI package relies on Debian 13 system Qt/KF6/KIO/QTermWidget/FreeRDP/LibVNCClient/OpenSSH libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
 
 ## Upstream code
 
 The repository still contains the original Remmina source tree and Git history. The Qt frontend lives under `qt/` and is migrated incrementally. Changes to inherited Remmina code should preserve upstream attribution and licensing even when the long-term goal is to stop depending on its GTK runtime.
+
+## SSH key reuse across GUI SSH and KIO SFTP
+
+When RemminaQt is the primary GUI D-Bus owner, it launches a private foreground `ssh-agent` with its socket in a 0700 directory under `XDG_RUNTIME_DIR`. This is intentionally **not** the user's global SSH Agent and does not change `~/.ssh/config`, `~/.ssh/known_hosts`, `systemctl --user` environment or the persisted profile. SSH private-key profiles configure OpenSSH `AddKeysToAgent=yes` and `IdentitiesOnly=yes`, so the first unlocked login places its key in the GUI-owned agent. KIO SFTP workers started from the same GUI inherit `SSH_AUTH_SOCK` and can attempt public-key authentication without repeating the passphrase. GUI exit terminates the agent and purges its keys; Linux parent-death signaling also prevents an orphan after crashes. Explicit SSH-Agent-mode profiles keep using the original inherited agent socket.
+
+This reuses **signing capability**, not the existing terminal's TCP session. KIO may still ask once if the SFTP worker starts before the SSH terminal has unlocked the key, if an SSH password-only SFTP session temporarily suppresses `SSH_AUTH_SOCK`, or if the server requires extra authentication. The SSH-first reuse path was verified against BeroHost using real KIO SFTP (including a noninteractive remote read) on 2026-10-17. Direct SFTP-first and concurrent mixed-auth workers remain follow-up cases.

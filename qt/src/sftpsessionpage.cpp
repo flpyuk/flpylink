@@ -358,7 +358,10 @@ void SftpSessionPage::setupUi()
     m_listingProgress->setRange(0, 0);
     m_listingProgress->setTextVisible(false);
     m_listingProgress->setFixedSize(68, 12);
-    toolbar->addWidget(m_listingProgress);
+    // QToolBar owns the widget via QWidgetAction. Hiding the child alone is
+    // undone by toolbar relayout; toggle the action instead.
+    m_listingProgressAction = toolbar->addWidget(m_listingProgress);
+    m_listingProgressAction->setVisible(false);
     m_listingProgress->hide();
     toolbar->addSeparator();
     m_uploadAction = toolbar->addAction(QIcon::fromTheme("document-send"), tr("上传文件…"));
@@ -608,6 +611,7 @@ QUrl SftpSessionPage::childUrl(const QString &name) const
 
 void SftpSessionPage::setListingLoading(bool loading)
 {
+    m_listingProgressAction->setVisible(loading);
     m_listingProgress->setVisible(loading);
     auto *view = static_cast<DropTableView *>(m_view);
     if (loading)
@@ -727,6 +731,23 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         authenticatedUrl(requested), KIO::HideProgressInfo,
         KIO::ListJob::ListFlag::IncludeHidden);
     m_listingJob = job;
+    // Guard against KIO workers that emit entries but never finish their job.
+    // A cached/partially displayed directory stays usable after the deadline.
+    QTimer::singleShot(15000, this, [this, job, generation] {
+        if (generation != m_listingGeneration || m_listingJob != job) return;
+        m_listingJob.clear();
+        job->kill(KJob::Quietly);
+        m_view->setSortingEnabled(true);
+        m_view->sortByColumn(0, Qt::AscendingOrder);
+        m_listingProgressAction->setVisible(false);
+        m_listingProgress->hide();
+        static_cast<DropTableView *>(m_view)->setListingState(
+            m_model->rowCount() ? QStringLiteral("ready") : QStringLiteral("error"));
+        setStatus(m_model->rowCount()
+            ? tr("已显示 %1 个项目；远程目录刷新超时").arg(m_model->rowCount())
+            : tr("远程目录加载超时，请重试"));
+        updateActions();
+    });
     connect(job, &KIO::ListJob::redirection, this,
             [this, job, generation](KIO::Job *, const QUrl &redirected) {
         if (generation != m_listingGeneration || m_listingJob != job) return;
@@ -762,6 +783,10 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         }
         m_receivedDirectoryEntries += batch;
         appendDirectoryEntries(batch);
+        // Entries are already visible: a small indeterminate progress bar adds
+        // no information here and can look stuck during KIO post-list cleanup.
+        m_listingProgressAction->setVisible(false);
+        m_listingProgress->hide();
         updateActions();
     });
 
@@ -770,6 +795,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         if (generation != m_listingGeneration || m_listingJob != job) return;
         m_listingJob.clear();
         if (finished->error()) {
+            m_listingProgressAction->setVisible(false);
             m_listingProgress->hide();
             static_cast<DropTableView *>(m_view)->setListingState(
                 m_model->rowCount() ? QStringLiteral("ready") : QStringLiteral("error"));

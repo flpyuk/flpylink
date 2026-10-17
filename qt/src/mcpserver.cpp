@@ -2,6 +2,7 @@
 // No listening socket and no credential-lookup tool: the invoking agent inherits
 // only the privileges of the desktop user who explicitly launches this process.
 #include "profileconnection.h"
+#include "mcpoperations.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -47,7 +48,14 @@ QJsonObject tool(const QString &name, const QString &description,
 QJsonArray tools()
 {
     const auto id = stringProperty(QStringLiteral("Ephemeral ID from session_list; rediscover after restarting the GUI."));
-    return {
+    const auto profile = stringProperty(QStringLiteral("Name or path from profile_list. Uses RemminaQt saved profile and wallet; NEVER pass a password."));
+    const auto remotePath = stringProperty(QStringLiteral("Remote Linux path. Spaces and shell metacharacters are quoted, not executed."));
+    const auto timeout = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                      {QStringLiteral("minimum"), 1000},
+                                      {QStringLiteral("maximum"), 120000},
+                                      {QStringLiteral("default"), 30000},
+                                      {QStringLiteral("description"), QStringLiteral("Subprocess deadline in milliseconds (1..120 seconds); output capped at 256 KiB.")}};
+    QJsonArray result = {
         tool(QStringLiteral("session_list"),
              QStringLiteral("List live SSH GUI tabs. These are existing QTermWidget sessions, not new SSH connections."),
              schema({}, {}), true),
@@ -74,6 +82,59 @@ QJsonArray tools()
                      {QStringLiteral("details"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
                                                              {QStringLiteral("default"), false}}}}), true)
     };
+    const QJsonObject ptyId{{QStringLiteral("session_id"),
+                              stringProperty(QStringLiteral("ID from ssh_pty_start; scoped to this MCP server process."))}};
+    result.append(tool(QStringLiteral("ssh_exec"),
+        QStringLiteral("Execute ONE remote shell command in a new SSH connection using a saved RemminaQt profile; noninteractive, not a GUI tab. Exit code, capped output and timeout returned. Remote commands may modify systems. Never transmit a password."),
+        schema({QStringLiteral("profile"), QStringLiteral("command")},
+               {{QStringLiteral("profile"), profile}, {QStringLiteral("command"), stringProperty(QStringLiteral("Remote shell command text, e.g. uname -a; run ONLY with user authorization when needed."))},
+                {QStringLiteral("timeout_ms"), timeout}}), false));
+    result.append(tool(QStringLiteral("ssh_pty_start"),
+        QStringLiteral("Start an independent interactive SSH PTY using a saved profile. Reuse its ID with ssh_pty_read/write/close; it is NOT a GUI tab. Close when done; automatically closes on MCP disconnect."),
+        schema({QStringLiteral("profile")}, {{QStringLiteral("profile"), profile}}), false));
+    result.append(tool(QStringLiteral("ssh_pty_read"),
+        QStringLiteral("Read and DRAIN up to 128 KiB of pending PTY text. Returns state, exit_code, output and output_lost. Poll after writing; output may include terminal escape sequences."),
+        schema({QStringLiteral("session_id")}, ptyId), true));
+    result.append(tool(QStringLiteral("ssh_pty_write"),
+        QStringLiteral("Write literal text to an independent SSH PTY (max 8192 bytes). Include a newline to execute a command; changes the remote terminal."),
+        schema({QStringLiteral("session_id"), QStringLiteral("text")},
+               {{QStringLiteral("session_id"), ptyId.value(QStringLiteral("session_id"))},
+                {QStringLiteral("text"), stringProperty(QStringLiteral("Literal text; append \n to submit a shell command."))}}), false));
+    result.append(tool(QStringLiteral("ssh_pty_close"),
+        QStringLiteral("Terminate and reap an independent PTY and its SSH subprocess; does not close a GUI tab."),
+        schema({QStringLiteral("session_id")}, ptyId), false));
+    for (const QString &action : {QStringLiteral("ls"), QStringLiteral("stat"), QStringLiteral("cat"),
+                                  QStringLiteral("mkdir"), QStringLiteral("rm")}) {
+        const bool readOnly = action == QStringLiteral("ls") || action == QStringLiteral("stat") || action == QStringLiteral("cat");
+        const QString detail = action == QStringLiteral("ls") ? QStringLiteral("List remote directory (ls -la); default path '.'")
+            : action == QStringLiteral("stat") ? QStringLiteral("Stat remote file/directory")
+            : action == QStringLiteral("cat") ? QStringLiteral("Read remote text file; output limited to 256 KiB; may contain sensitive remote content")
+            : action == QStringLiteral("mkdir") ? QStringLiteral("Create remote directory and parents")
+            : QStringLiteral("Delete a remote file (not recursive); confirm before destructive use");
+        result.append(tool(QStringLiteral("sftp_") + action,
+            QStringLiteral("RemminaQt remote SSH filesystem operation: ") + detail +
+            QStringLiteral(". Uses remote shell tools via SSH, not SSHFS/FUSE. Noninteractive wallet authentication."),
+            schema(action == QStringLiteral("ls") ? QStringList{QStringLiteral("profile")}
+                                                  : QStringList{QStringLiteral("profile"), QStringLiteral("path")},
+                {{QStringLiteral("profile"), profile}, {QStringLiteral("path"), remotePath},
+                 {QStringLiteral("timeout_ms"), timeout}}), readOnly));
+    }
+    for (const QString &action : {QStringLiteral("cp"), QStringLiteral("mv"), QStringLiteral("get"), QStringLiteral("put")}) {
+        const bool transfer = action == QStringLiteral("get") || action == QStringLiteral("put");
+        const QString summary = action == QStringLiteral("cp") ? QStringLiteral("Remote-to-remote copy using cp -a; data stays on server")
+            : action == QStringLiteral("mv") ? QStringLiteral("Remote-to-remote move using mv; data stays on server")
+            : action == QStringLiteral("get") ? QStringLiteral("Explicit remote-to-local SCP download; destination is LOCAL path")
+            : QStringLiteral("Explicit local-to-remote SCP upload; source is LOCAL path");
+        result.append(tool(QStringLiteral("sftp_") + action,
+            QStringLiteral("RemminaQt: ") + summary +
+            QStringLiteral(". SCP transfers are synchronous and bounded to 120 seconds; for large files use another supported transfer method."),
+            schema({QStringLiteral("profile"), QStringLiteral("source"), QStringLiteral("destination")},
+                {{QStringLiteral("profile"), profile},
+                 {QStringLiteral("source"), stringProperty(transfer ? QStringLiteral("get: REMOTE file; put: LOCAL file") : QStringLiteral("REMOTE source path"))},
+                 {QStringLiteral("destination"), stringProperty(transfer ? QStringLiteral("get: LOCAL path; put: REMOTE path") : QStringLiteral("REMOTE destination path"))},
+                 {QStringLiteral("timeout_ms"), timeout}}), false));
+    }
+    return result;
 }
 
 QJsonObject resultText(const QString &value, bool error = false)
@@ -177,6 +238,7 @@ public:
     }
 
 private:
+    McpOperations remoteOperations;
     QSocketNotifier notifier;
     QByteArray pending;
 
@@ -230,6 +292,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
+                       {QStringLiteral("instructions"), QStringLiteral("This is RemminaQt, the independent Qt-based fork (ifloppy/remmina-qt), NOT upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; prefer existing GUI sessions via session_list/view/send/key, otherwise ssh_exec or ssh_pty_* on saved profiles. Remote file tools are sftp_* (SSH remote shell and SCP, no SSHFS). Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("remmina-qt-mcp")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {
@@ -243,7 +306,10 @@ private:
                 error(id, -32602, QStringLiteral("Invalid tool arguments"));
                 return;
             }
-            reply(id, runTool(name, params.value(QStringLiteral("arguments")).toObject()));
+            const QJsonObject args = params.value(QStringLiteral("arguments")).toObject();
+            reply(id, McpOperations::supports(name)
+                          ? remoteOperations.call(name, args)
+                          : runTool(name, args));
         } else {
             error(id, -32601, QStringLiteral("Method not found"));
         }

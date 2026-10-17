@@ -15,8 +15,8 @@ Important entry points:
 - `qt/src/sessionwindow.*`: native session tabs.
 - `qt/src/sshsessionpage.*`: QTermWidget + OpenSSH SSH session.
 - `qt/src/sftpsessionpage.*`: mount-free KIO SFTP browser, async directory listings, cached navigation, transfers and remote clipboard. Never reintroduce SSHFS.
-- `qt/src/climain.cpp`: `remmina-qtctl` automation CLI.
-- `qt/src/mcpserver.cpp`: local stdio MCP bridge for existing GUI SSH sessions.
+- `qt/src/mcpserver.cpp`: sole AI bridge, stdio MCP protocol, tool schemas and GUI D-Bus session access.
+- `qt/src/mcpoperations.*`: standalone SSH, SCP, filesystem and PTY operations exposed through MCP.
 - `qt/src/profileconnection.*`: safe profile-to-OpenSSH argument/environment adapter.
 - `qt/src/secretaskpass.cpp`: Secret Service / askpass credential bridge.
 - `docs/ARCHITECTURE.md` and `docs/SECURITY.md`: architecture and security invariants.
@@ -37,110 +37,24 @@ For SSH/SFTP integration tests:
 
 ```bash
 ./dev/test-servers/up.sh
-./dev/test-servers/cli-smoke.sh
+ctest --test-dir build-qt --output-on-failure -R remmina-mcp
 ```
 
 Before finishing a code change, run at least the directly affected build/tests and `git diff --check`. Report tests that could not be run instead of claiming success.
 
-## Automation CLI contract
+## MCP-only AI automation contract
 
-Agents should prefer `remmina-qtctl` instead of reconstructing SSH commands or copying credentials into `~/.ssh/config`.
+RemminaQt (`ifloppy/remmina-qt`) is **not** upstream GTK Remmina. `remmina-qt-mcp` is the **only AI automation interface**; do not reintroduce `remmina-qtctl`, a parallel credential store, agent-specific CLI, or an HTTP network bridge. An AI client explicitly launches the local **stdio** MCP server. The `initialize.instructions` and `tools/list` descriptions are the complete runtime discovery surface; an agent does **not** need to locate repository Markdown files.
 
-First discover/inspect a profile:
+Prefer existing, already-authenticated SSH GUI tabs: `session_list` discovers ephemeral tab IDs, `session_view` reads only the current visible screen, `session_send` types literal text, and `session_key` presses keys (separate `Enter` required). These tools share the desktop user's D-Bus session and never initiate another SSH connection.
 
-```bash
-remmina-qtctl profile list
-remmina-qtctl profile show "My server"
-```
+For independent remote work, `ssh_exec` runs one noninteractive SSH command through the saved profile; `ssh_pty_start/read/write/close` manages a standalone interactive PTY owned by the MCP subprocess. Read/write PTY output is bounded; close sessions when finished. The server terminates owned PTYs on exit. Neither mode may request plaintext credentials from the agent.
 
-Use `--details` only when host/username details are actually needed:
+The `sftp_ls/stat/cat/mkdir/rm/cp/mv` MCP tools run safely quoted commands through OpenSSH; `sftp_cp/mv` operate on the **remote host**, not through local download/re-upload. Explicit `sftp_get/put` use system SCP; `get` has a LOCAL destination, and `put` has a LOCAL source. Filesystem tools do not require SSHFS/FUSE and may modify remote hosts; agents should obtain user authorization when relevant.
 
-```bash
-remmina-qtctl profile show "My server" --details
-```
+All subprocesses inherit only the configured credential-store/askpass boundary (`SSH_ASKPASS`, `REMMINA_ASKPASS_NO_PROMPT=1`). Missing password credentials fail closed without a dialog; never expose passwords via argv, command output, clipboard, `.remmina` fields, or MCP tool results. SSH/SCP invocations have bounded time and output. Avoid reintroducing unbounded command buffers or implicit credential prompts.
 
-A profile selector may be a saved profile name or profile path.
-
-### Non-interactive remote commands
-
-```bash
-remmina-qtctl exec "My server" -- uname -a
-remmina-qtctl exec "My server" -- sh -c 'command 1; command 2'
-```
-
-`exec` is the default for one-shot agent work. It does not create an interactive terminal session.
-
-### Interactive terminal control
-
-There are two distinct modes. Prefer the first one when the user already has a Remmina Qt SSH tab open.
-
-#### Control the exact GUI terminal the user is looking at
-
-```bash
-remmina-qtctl session list
-remmina-qtctl session view <session-id>
-remmina-qtctl session send <session-id> -- 'command text'
-remmina-qtctl session key <session-id> Enter
-remmina-qtctl session key <session-id> Ctrl+C
-```
-
-`session list/view/send/key` talk to the running Remmina Qt process over the per-user D-Bus session bus. They do **not** open another SSH connection. Input is injected into the same `QTermWidget` / PTY that the user is viewing, so user and agent can observe and operate the same SSH session.
-
-`session view` intentionally returns only the terminal's current screen-sized region. It does not dump scrollback/history. This keeps agent context bounded and makes the command describe what is currently on the terminal screen rather than everything printed earlier.
-
-`session send` sends literal text and does not implicitly press Enter. Use a separate `session key ... Enter` when the command should be submitted. `session key` also supports common terminal keys and modifier forms such as `Ctrl+C`, `Escape`, `Tab`, arrows, Home/End, PageUp/PageDown and function keys.
-
-The GUI session ID is ephemeral and belongs to that tab lifetime. Discover it with `session list` instead of caching it across Remmina restarts. These commands require the Remmina Qt GUI process to be running in the same desktop/session-bus user context as the agent.
-
-#### Open a separate standalone PTY
-
-```bash
-remmina-qtctl pty "My server"
-# `shell` and `connect` are compatible aliases.
-```
-
-`pty` launches a new OpenSSH connection with forced remote TTY allocation (`ssh -tt`). An agent host using this mode must retain its own PTY/process handle. This is useful when there is no GUI tab to share, but it is not the preferred mode for cooperating with a user in an already-open terminal.
-
-Never pass passwords on argv, stdin scripts or environment variables invented by the agent. Saved password/passphrase authentication is resolved through `remmina-qt-askpass`; missing required saved credentials fail closed instead of opening a password prompt in automation mode.
-
-## MCP integration
-
-`remmina-qt-mcp` is a local, stdio-only MCP adapter for the existing D-Bus
-session surface and saved-profile discovery. An agent must explicitly register
-it with an MCP client; it is not a TCP service. Available tools are
-`profile_list`, `profile_show`, `session_list`, `session_view`,
-`session_send`, and `session_key`. There is deliberately no credential
-lookup or arbitrary shell-execution MCP tool. Prefer `session_list` before
-any session ID use, and `session_view` after sending Enter.
-
-See [MCP integration](docs/MCP.md) and `remmina-qtctl help mcp`.
-
-## Remote filesystem / SFTP CLI
-
-Available operations:
-
-```bash
-remmina-qtctl sftp ls    "My server" /remote/path
-remmina-qtctl sftp stat  "My server" /remote/file
-remmina-qtctl sftp cat   "My server" /remote/file
-remmina-qtctl sftp mkdir "My server" /remote/dir
-remmina-qtctl sftp rm    "My server" /remote/file
-remmina-qtctl sftp cp    "My server" /remote/source /remote/destination
-remmina-qtctl sftp mv    "My server" /remote/source /remote/destination
-remmina-qtctl sftp get   "My server" /remote/file ./local-file
-remmina-qtctl sftp put   "My server" ./local-file /remote/file
-remmina-qtctl sftp shell "My server"
-```
-
-Remote-first rule:
-
-- `cp` executes `cp -a` on the remote host through SSH. File payload stays on the server.
-- `mv` executes remote `mv`; file payload stays on the server.
-- `ls`, `stat`, `cat`, `mkdir` and `rm` are also remote commands over the saved SSH profile.
-- `get` and `put` are deliberate local transfers and are the only normal CLI operations that should move file payload between the client and server.
-- `sftp shell` starts the system interactive SFTP client.
-
-Prefer remote `cp`/`mv` over `get` + `put` when source and destination are on the same server. Do not emulate a remote copy by downloading and re-uploading unless the user explicitly asks for a local relay.
+MCP has **no network listener**. `tools/list` self-describes arguments and risk hints. GUI operations require the same desktop user and user-session D-Bus. `profile_list`/`profile_show` reveal only non-secret profile metadata. Only register the server with trusted AI clients: terminal-control and file-operation tools can affect real remote systems. Human setup and maintenance notes are in [MCP integration](docs/MCP.md); they are not a runtime prerequisite for an agent.
 
 ## SFTP navigation and drag-out policy
 

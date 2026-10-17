@@ -10,9 +10,9 @@
 目前已经原生完成：
 
 - Qt 连接管理器、配置编辑器、设置、托盘和统一会话窗口；
-- `remmina-qtctl`：直接按 Remmina profile 执行 SSH 命令、共享当前 GUI 终端和远程文件操作，密码不会出现在命令行参数中；
+- `remmina-qt-mcp`：通过 MCP 自描述接口执行独立 SSH 命令、操作当前 GUI 终端和远端文件，密码不会出现在工具参数中；
 - SSH：QTermWidget + 系统 OpenSSH，并可让 AI/自动化工具读取和操作用户正在看的同一个 PTY；
-- SFTP：KIO 文件管理、传输队列、SSHFS 外部拖放，同一服务器内复制/移动优先在服务器端完成；
+- SFTP：KIO 文件管理、传输队列、无 SSHFS 挂载的文件管理，同一服务器内复制/移动优先在服务器端完成；
 - Remmina `group=` 分组与 `labels=` 标签；
 - 复用原 Remmina Secret Service 保存的密码。
 ## 协议状态
@@ -28,28 +28,13 @@
 
 Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 RDP 和 VNC 已经原生化；SPICE 与 RDP 高级通道功能仍待迁移。
 
-## 命令行自动化
+## AI 自动化（仅 MCP）
 
-`remmina-qtctl` 与 GUI 共用同一批 Remmina profile。密码仍由 Secret Service / askpass 边界管理：CLI 不接受 `--password` 之类的明文密码参数，自动化模式也不会在缺少密码时弹出输入框。
+RemminaQt 统一使用本地 **stdio MCP 服务** `remmina-qt-mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
 
-```bash
-remmina-qtctl profile list
-remmina-qtctl exec "我的服务器" -- uptime
-remmina-qtctl session list
-remmina-qtctl session view <会话ID>
-remmina-qtctl session send <会话ID> -- 'systemctl status nginx'
-remmina-qtctl session key <会话ID> Enter
-remmina-qtctl pty "我的服务器"
-remmina-qtctl sftp ls "我的服务器" /var/log
-remmina-qtctl sftp cp "我的服务器" /srv/app/config.yml /srv/app/config.yml.bak
-remmina-qtctl sftp mv "我的服务器" /srv/app/new.yml /srv/app/config.yml
-remmina-qtctl sftp get "我的服务器" /var/log/example.log ./example.log
-remmina-qtctl sftp put "我的服务器" ./config.yml /tmp/config.yml
-```
+GUI「设置 → AI / MCP」提供 MCP 配置 JSON 和一键复制说明。
 
-如果用户已经打开 SSH 标签页，`session list/view/send/key` 会通过当前用户的 D-Bus 直接操作那个 QTermWidget/PTY，不会再开第二条 SSH：`view` 只返回当前屏幕、不包含上滚历史，`send`/`key` 的输入也会实时出现在用户眼前。没有可共享 GUI 会话时，可用 `pty`/`shell` 打开独立 PTY。
-
-SSH/SFTP 命令会自动复用 profile 中的主机、端口、用户名、认证方式、私钥/证书、代理命令等设置。同服务器内 `cp`/`mv` 在远端执行；只有 `get`/`put` 明确经过本机传输。这样自动化工具只需要知道 profile 名称，不需要读取或复制真实凭据。
+在可信任的 MCP 客户端中注册 `/usr/bin/remmina-qt-mcp`（stdio）；访问现有 GUI 终端须与 RemminaQt 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
 
 ## 安装
 
@@ -83,7 +68,7 @@ Remmina Qt 继续使用原版数据格式：
 - SFTP 前进/后退/Home、侧键、Enter 打开选中项、上传下载、重命名、删除和右键菜单；同一远端内复制/移动优先服务器端完成，避免无意义下载再上传；
 - 远程文件本地编辑同步：打开的 SFTP 文件会监控本地内容变化，返回 Remmina 后询问是否上传覆盖，并在覆盖前检查远端是否也发生变化；
 - 文件传输队列显示大小、已传输、速度、ETA、进度和状态，并支持暂停/继续/终止；
-- SFTP 拖到 Dolphin 时通过只读 SSHFS 暴露本地 `file://`，避免二次认证；
+- SFTP 不再创建 SSHFS 挂载，远程文件拖出到 Dolphin 暂时禁用；请使用下载按钮将文件保存到本地；
 - 编辑 profile 时保留未知 Remmina 字段并在修改前创建 `.bak`。
 ## 开发与路线图
 

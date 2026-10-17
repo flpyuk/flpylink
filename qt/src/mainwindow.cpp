@@ -329,7 +329,7 @@ void MainWindow::setupActions()
 }
 void MainWindow::setupUi()
 {
-    setWindowTitle(tr("Remmina"));
+    setWindowTitle(tr("RemminaQt"));
     setWindowIcon(QIcon::fromTheme("org.remmina.Remmina"));
     resize(1080, 720);
 

@@ -7,6 +7,17 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QPushButton>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
@@ -64,7 +75,103 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
             QDesktopServices::openUrl(url);
     });
 
+    // Use a user-only local socket to present SSH prompts *inside* RemminaQt.
+    // Standalone askpass windows may be denied activation under KDE Wayland.
+    // The secret is never placed on argv, disk, or in the child's environment.
+    m_askpassServer = new QLocalServer(this);
+    m_askpassServer->setSocketOptions(QLocalServer::UserAccessOption);
+    m_askpassToken = QUuid::createUuid().toString(QUuid::Id128);
+    const QString socketName = QDir(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation))
+        .filePath(QStringLiteral("remmina-qt-askpass-") + m_askpassToken.left(16));
+    if (!m_askpassServer->listen(socketName)) {
+        emit statusChanged(tr("无法创建 SSH 私钥口令通道，将尝试独立认证窗口"));
+        m_askpassServer->deleteLater();
+        m_askpassServer = nullptr;
+    } else {
+        connect(m_askpassServer, &QLocalServer::newConnection,
+                this, &SshSessionPage::acceptAskpassConnections);
+    }
     startSession();
+}
+
+void SshSessionPage::acceptAskpassConnections()
+{
+    while (m_askpassServer && m_askpassServer->hasPendingConnections()) {
+        auto *socket = m_askpassServer->nextPendingConnection();
+        socket->setParent(this);
+        // Each askpass process sends one short JSON request.
+        connect(socket, &QLocalSocket::readyRead, this,
+                [this, socket] { readAskpassRequest(socket); });
+        connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+    }
+}
+
+void SshSessionPage::readAskpassRequest(QLocalSocket *socket)
+{
+    if (socket->property("handled").toBool()) return;
+    if (socket->bytesAvailable() > 4096) { socket->disconnectFromServer(); return; }
+    const QByteArray bytes = socket->readAll();
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isObject()) { socket->disconnectFromServer(); return; }
+    socket->setProperty("handled", true);
+    const QJsonObject request = doc.object();
+    if (request.value(QStringLiteral("token")).toString() != m_askpassToken || m_askpassDialogOpen) {
+        socket->disconnectFromServer();
+        return;
+    }
+    m_askpassDialogOpen = true;
+    const QString prompt = request.value(QStringLiteral("prompt")).toString().left(2048);
+    const bool keyPassphrase = prompt.contains(QStringLiteral("passphrase"), Qt::CaseInsensitive);
+    const bool hostConfirmation = prompt.contains(QStringLiteral("yes/no"), Qt::CaseInsensitive) ||
+        prompt.contains(QStringLiteral("authenticity of host"), Qt::CaseInsensitive) ||
+        prompt.contains(QStringLiteral("fingerprint"), Qt::CaseInsensitive);
+
+    QDialog dialog(window());
+    dialog.setObjectName(QStringLiteral("remminaInWindowAskpassDialog"));
+    dialog.setWindowTitle(hostConfirmation ? tr("确认 SSH 主机") :
+        keyPassphrase ? tr("RemminaQt · 解锁 SSH 私钥") : tr("RemminaQt · SSH 认证"));
+    dialog.setMinimumWidth(430);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *label = new QLabel(prompt, &dialog);
+    label->setWordWrap(true);
+    label->setTextFormat(Qt::PlainText);
+    layout->addWidget(label);
+    auto *secret = new QLineEdit(&dialog);
+    secret->setObjectName(QStringLiteral("sshSecretInput"));
+    secret->setEchoMode(QLineEdit::Password);
+    secret->setPlaceholderText(tr("请输入口令"));
+    if (!hostConfirmation) layout->addWidget(secret);
+    QCheckBox *remember = nullptr;
+    if (keyPassphrase && !m_profile.filePath.isEmpty()) {
+        remember = new QCheckBox(tr("记住此私钥口令（KWallet / Secret Service）"), &dialog);
+        remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
+        layout->addWidget(remember);
+    }
+    auto *buttons = new QDialogButtonBox(
+        hostConfirmation ? QDialogButtonBox::Yes | QDialogButtonBox::No
+                         : QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (!hostConfirmation)
+        connect(secret, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
+    if (hostConfirmation) {
+        connect(buttons->button(QDialogButtonBox::Yes), &QPushButton::clicked, &dialog, &QDialog::accept);
+        connect(buttons->button(QDialogButtonBox::No), &QPushButton::clicked, &dialog, &QDialog::reject);
+    }
+    QTimer::singleShot(0, &dialog, [&dialog, secret] {
+        dialog.raise(); dialog.activateWindow(); secret->setFocus();
+    });
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    const QByteArray value = hostConfirmation ? QByteArrayLiteral("yes") : secret->text().toUtf8();
+    QJsonObject response{{QStringLiteral("accepted"), accepted},
+                         {QStringLiteral("value"), QString::fromLatin1(value.toBase64())},
+                         {QStringLiteral("remember"), remember && remember->isChecked() && accepted}};
+    socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact));
+    socket->flush();
+    socket->disconnectFromServer();
+    secret->clear();
+    m_askpassDialogOpen = false;
 }
 
 void SshSessionPage::configureTerminalInteraction()
@@ -242,8 +349,16 @@ QStringList SshSessionPage::sshArguments() const
         args << QStringLiteral("-o") << QStringLiteral("StrictHostKeyChecking=yes");
     if (!m_profile.sshProxyCommand.trimmed().isEmpty())
         args << QStringLiteral("-o") << (QStringLiteral("ProxyCommand=") + m_profile.sshProxyCommand.trimmed());
-    if (m_profile.sshAuth == 1 && !m_profile.sshPrivateKey.trimmed().isEmpty())
+    if (m_profile.sshAuth == 1 && !m_profile.sshPrivateKey.trimmed().isEmpty()) {
         args << QStringLiteral("-i") << m_profile.sshPrivateKey.trimmed();
+        if (RemminaQtSshAgent::hasPrivateAgent()) {
+            // Unlock the key once via our GUI askpass and retain the decrypted
+            // signing capability in the per-application agent until GUI exit.
+            // IdentitiesOnly prevents trying unrelated keys first.
+            args << QStringLiteral("-o") << QStringLiteral("AddKeysToAgent=yes")
+                 << QStringLiteral("-o") << QStringLiteral("IdentitiesOnly=yes");
+        }
+    }
     if (!m_profile.sshCertFile.trimmed().isEmpty())
         args << QStringLiteral("-o") << (QStringLiteral("CertificateFile=") + m_profile.sshCertFile.trimmed());
     switch (m_profile.sshAuth) {
@@ -265,16 +380,18 @@ QStringList SshSessionPage::sshArguments() const
 QStringList SshSessionPage::sshEnvironment() const
 {
     QStringList env = QProcessEnvironment::systemEnvironment().toStringList();
-    const QByteArray agentSocket = RemminaQtSshAgent::socketForSshChild();
-    if (!agentSocket.isEmpty()) {
-        env.removeIf([](const QString &entry) { return entry.startsWith(QStringLiteral("SSH_AUTH_SOCK=")); });
+    const QByteArray agentSocket = RemminaQtSshAgent::socketForSshChild(m_profile.sshAuth);
+    env.removeIf([](const QString &entry) { return entry.startsWith(QStringLiteral("SSH_AUTH_SOCK=")); });
+    if (!agentSocket.isEmpty())
         env << (QStringLiteral("SSH_AUTH_SOCK=") + QString::fromLocal8Bit(agentSocket));
-    }
     const QString askpass = askpassHelperPath();
     if (QFileInfo::exists(askpass)) {
         env << (QStringLiteral("SSH_ASKPASS=") + askpass)
             << QStringLiteral("SSH_ASKPASS_REQUIRE=force")
             << (QStringLiteral("REMMINA_PROFILE_PATH=") + m_profile.filePath);
+        if (m_askpassServer && m_askpassServer->isListening())
+            env << (QStringLiteral("REMMINA_QT_ASKPASS_SOCKET=") + m_askpassServer->fullServerName())
+                << (QStringLiteral("REMMINA_QT_ASKPASS_TOKEN=") + m_askpassToken);
     }
     return env;
 }

@@ -1,7 +1,14 @@
 #include "preferencesdialog.h"
 #include "profileconnection.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QCheckBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QComboBox>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -11,6 +18,8 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPlainTextEdit>
+#include <QStandardPaths>
 #include <QSettings>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -18,7 +27,7 @@
 PreferencesDialog::PreferencesDialog(QWidget *parent)
     : QDialog(parent)
 {
-    setWindowTitle(tr("Remmina 设置"));
+    setWindowTitle(tr("RemminaQt 设置"));
     setModal(true);
     resize(620, 470);
     buildUi();
@@ -107,6 +116,52 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     credentialsLayout->addWidget(m_refreshCredentialStatus, 0, Qt::AlignLeft);
     credentialsLayout->addStretch(1);
     tabs->addTab(credentials, tr("凭据"));
+
+    auto *ai = new QWidget(tabs);
+    auto *aiLayout = new QVBoxLayout(ai);
+    auto *intro = new QLabel(tr("RemminaQt 通过本地 MCP 服务向 AI Agent 提供连接发现、现有终端控制以及 SSH/SFTP 操作。"
+                                "服务不会自行开启网络端口，也不会暴露已保存的密码。"), ai);
+    intro->setWordWrap(true);
+    aiLayout->addWidget(intro);
+    aiLayout->addWidget(new QLabel(tr("在支持 MCP stdio 的 AI 客户端中添加以下服务器配置："), ai));
+    auto *config = new QPlainTextEdit(ai);
+    config->setObjectName(QStringLiteral("remminaMcpConfig"));
+    config->setReadOnly(true);
+    config->setLineWrapMode(QPlainTextEdit::NoWrap);
+    config->setMaximumHeight(145);
+    QString mcpPath = QStandardPaths::findExecutable(QStringLiteral("remmina-qt-mcp"));
+    if (mcpPath.isEmpty()) {
+        const QString sourceBinary = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
+        const QString candidate = QFileInfo(sourceBinary).dir().filePath(QStringLiteral("remmina-qt-mcp"));
+        if (QFileInfo(candidate).isExecutable()) mcpPath = candidate;
+    }
+    const bool available = !mcpPath.isEmpty();
+    const QJsonObject settings{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("remmina-qt"),
+        QJsonObject{{QStringLiteral("command"), available ? mcpPath : QStringLiteral("/usr/bin/remmina-qt-mcp")}}}}}};
+    config->setPlainText(QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Indented)));
+    aiLayout->addWidget(config);
+    auto *copyMcp = new QPushButton(tr("复制 MCP 配置 JSON"), ai);
+    copyMcp->setObjectName(QStringLiteral("copyMcpConfiguration"));
+    copyMcp->setEnabled(available);
+    aiLayout->addWidget(copyMcp, 0, Qt::AlignLeft);
+    connect(copyMcp, &QPushButton::clicked, ai, [config] {
+        QApplication::clipboard()->setText(config->toPlainText());
+    });
+    auto *serverInfo = new QLabel(available
+        ? tr("已找到 MCP 服务：%1").arg(mcpPath)
+        : tr("未找到 remmina-qt-mcp，请确认是否安装了完整的 RemminaQt 软件包。"), ai);
+    serverInfo->setObjectName(QStringLiteral("mcpServerStatus"));
+    serverInfo->setWordWrap(true);
+    serverInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    aiLayout->addWidget(serverInfo);
+    auto *guide = new QLabel(tr("配置步骤：① 在 AI 客户端中添加 stdio MCP 服务；② 粘贴配置并保存；"
+                                "③ 重新连接或重启 AI 客户端，使其发现工具。"
+                                "访问现有 RemminaQt GUI 终端时，AI 客户端应以相同桌面用户及 D-Bus 会话启动。"
+                                "这里提供配置说明，不会擅自注册或启动 AI 客户端。"), ai);
+    guide->setWordWrap(true);
+    aiLayout->addWidget(guide);
+    aiLayout->addStretch(1);
+    tabs->addTab(ai, tr("AI / MCP"));
 
     connect(m_refreshCredentialStatus, &QPushButton::clicked,
             this, &PreferencesDialog::refreshCredentialStatus);

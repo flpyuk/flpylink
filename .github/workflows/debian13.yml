@@ -56,9 +56,9 @@ jobs:
               apt-get -o Acquire::Retries=5 install -y /dist/*.deb >/dev/null
               dpkg-query -W -f="\${Package} \${Version} \${Status}\n" remmina-qt
               QT_QPA_PLATFORM=offscreen /usr/bin/remmina-qt --version
-              /usr/bin/remmina-qtctl --version
+              test -x /usr/bin/remmina-qt-mcp
               ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
-              ! ldd /usr/libexec/remmina-qt/remmina-qtctl | grep "not found"
+              ! ldd /usr/libexec/remmina-qt/remmina-qt-mcp | grep "not found"
             '
 
   build-archlinux:
@@ -131,9 +131,9 @@ jobs:
               pacman -U --noconfirm /dist/*.pkg.tar.zst >/dev/null
               pacman -Q remmina-qt
               QT_QPA_PLATFORM=offscreen /usr/bin/remmina-qt --version
-              /usr/bin/remmina-qtctl --version
+              test -x /usr/bin/remmina-qt-mcp
               ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
-              ! ldd /usr/libexec/remmina-qt/remmina-qtctl | grep "not found"
+              ! ldd /usr/libexec/remmina-qt/remmina-qt-mcp | grep "not found"
             '
 
   release:

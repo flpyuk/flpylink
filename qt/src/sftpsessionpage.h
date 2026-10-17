@@ -135,6 +135,7 @@ private:
     QTableView *m_view = nullptr;
     QStandardItemModel *m_model = nullptr;
     QProgressBar *m_listingProgress = nullptr;
+    QAction *m_listingProgressAction = nullptr;
     QPointer<KJob> m_listingJob;
     QPointer<QProcess> m_passwordLookup;
     quint64 m_listingGeneration = 0;

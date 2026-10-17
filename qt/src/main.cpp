@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "privateagent.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -86,6 +87,10 @@ int main(int argc, char **argv)
         }
     }
 
+    // Start before creating any KIO jobs, so their workers inherit our
+    // per-GUI SSH_AUTH_SOCK. Previous system agent environment is preserved.
+    PrivateAgent privateAgent;
+    privateAgent.start();
     MainWindow window(backend);
     if (ownsService)
         bus.registerObject(QString::fromLatin1(kObjectPath), &window, QDBusConnection::ExportScriptableSlots);

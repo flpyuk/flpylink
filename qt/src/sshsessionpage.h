@@ -5,6 +5,8 @@
 #include "profilemodel.h"
 
 class QTermWidget;
+class QLocalServer;
+class QLocalSocket;
 
 class SshSessionPage final : public QWidget {
     Q_OBJECT
@@ -41,6 +43,8 @@ private slots:
 
 private:
     void startSession();
+    void acceptAskpassConnections();
+    void readAskpassRequest(QLocalSocket *socket);
     void configureTerminalInteraction();
     void showTerminalContextMenu(QWidget *target, const QPoint &localPos);
     QStringList sshArguments() const;
@@ -49,6 +53,9 @@ private:
 
     RemminaProfile m_profile;
     QTermWidget *m_terminal = nullptr;
+    QLocalServer *m_askpassServer = nullptr;
+    QString m_askpassToken;
+    bool m_askpassDialogOpen = false;
     bool m_running = false;
     QString m_agentSessionId;
 };

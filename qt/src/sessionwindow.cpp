@@ -398,21 +398,21 @@ RdpSessionPage *SessionWindow::currentRdpPage() const
 void SessionWindow::updateWindowTitle()
 {
     if (auto *page = currentSshPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
 #ifdef REMMINA_HAVE_KIO
     } else if (auto *page = currentSftpPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
 #endif
 #ifdef REMMINA_HAVE_VNC
     } else if (auto *page = currentVncPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
 #endif
 #ifdef REMMINA_HAVE_RDP
     } else if (auto *page = currentRdpPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — Remmina"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
 #endif
     } else {
-        setWindowTitle(tr("Remmina 会话"));
+        setWindowTitle(tr("RemminaQt 会话"));
     }
 }
 void SessionWindow::setupMenus()

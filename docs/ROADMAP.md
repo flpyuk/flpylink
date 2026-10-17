@@ -6,7 +6,7 @@ This roadmap describes direction, not a promise of release dates.
 
 ## Current baseline — 0.18 development
 
-The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-safe automation CLI:
+The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-safe MCP-only automation bridge:
 
 - Qt connection manager, profile editor, settings and tray;
 - groups, Remmina-compatible `labels=` tags and search;
@@ -15,7 +15,7 @@ The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-s
 - connection-manager access from active session windows;
 - native SSH through QTermWidget + OpenSSH;
 - native SFTP through KIO, including keyboard Enter-to-open navigation;
-- `remmina-qtctl` profile-based SSH exec/shell and remote file operations without plaintext password argv;
+- MCP-only profile-based SSH exec/PTY and remote file operations without plaintext credential arguments;
 - transfer queue with speed/ETA/pause/resume/cancel;
 - mount-free KIO SFTP browsing, cached navigation, animated loading and explicit downloads;
 - Secret Service compatibility and safe profile duplication;

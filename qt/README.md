@@ -26,9 +26,8 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 - `SessionWindow`: shared tabbed native-session container.
 - `SshSessionPage`: QTermWidget + system OpenSSH, including the shared-GUI-session agent surface.
 - `SftpSessionPage`: KIO file manager, transfer queue, remote-first copy/move, asynchronous directory browsing and cache without FUSE mounts.
-- `remmina-qtctl`: profile-driven SSH/SFTP automation plus live GUI-terminal control.
-- `remmina-qt-mcp`: stdio MCP bridge for saved-profile discovery and existing GUI SSH terminal control ([guide](../docs/MCP.md)).
-- `remmina-qt-askpass`: selectable KWallet / Secret Service bridge for OpenSSH and non-interactive CLI authentication.
+- `remmina-qt-mcp`: the sole stdio AI bridge, with saved-profile discovery, existing GUI SSH tabs, independent SSH exec/PTY and SCP/remote-file tools ([guide](../docs/MCP.md)).
+- `remmina-qt-askpass`: selectable KWallet / Secret Service bridge for OpenSSH and non-interactive MCP authentication.
 
 ## Tests
 
@@ -36,7 +35,7 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 ctest --test-dir build-qt --output-on-failure
 ```
 
-The hermetic suite includes a fake-SSH QTermWidget test plus a D-Bus/CLI smoke test for shared GUI sessions (`session list/view/send/key`). Network smoke targets remain separate: `dev/test-servers/up.sh` starts rootless OpenSSH/XRDP/TigerVNC fixtures, and `dev/test-servers/cli-smoke.sh` validates profile-based CLI exec/transfers plus SFTP Enter-key navigation with a temporary SSH key.
+The hermetic suite includes a fake-SSH QTermWidget test, stdio MCP protocol tests, independent SSH/PTY/SCP fake-process tests, and an isolated D-Bus/MCP shared-GUI-session integration test. `dev/test-servers/up.sh` starts optional rootless OpenSSH/XRDP/TigerVNC fixtures for manual network integration.
 
 ## Current boundary
 

@@ -13,17 +13,17 @@ The shared test password is never committed to the repository or written as
 plaintext into a `.remmina` profile. `create-test-profiles.sh` pipes it directly
 from Podman secret storage to `remmina-qt-askpass --store` for RDP/VNC fixtures.
 
-`cli-smoke.sh` deliberately avoids Secret Service. It creates a temporary,
-passphrase-free SSH key, authorizes it only inside the disposable SSH container,
-uses an isolated temporary profile directory, and removes the key afterward.
-It validates `remmina-qtctl` exec/upload/download/list/remove operations and the
-SFTP Enter-key directory navigation against the real OpenSSH/KIO stack.
+MCP automation is tested hermetically with fake SSH/SCP executables and an
+isolated profile directory in `qt/tests/mcp_remote_operations_test.py`.
+Real OpenSSH/KIO fixture testing can be performed manually with the rootless
+SSH container and a temporary, passphrase-free test key. Never reuse production
+credentials in integration tests.
 
 ```bash
 ./dev/test-servers/up.sh
 ./dev/test-servers/create-test-profiles.sh   # only needed for RDP/VNC smoke
 ./dev/build-qt.sh
-./dev/test-servers/cli-smoke.sh
+ctest --test-dir build-qt --output-on-failure -R remmina-mcp
 ./dev/test-servers/smoke.sh                  # RDP/VNC framebuffer smoke
 ./dev/test-servers/down.sh
 ```

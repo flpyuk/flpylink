@@ -2,17 +2,29 @@
 
 This file tracks concrete usability work that should survive individual chat sessions.
 
+## 2026-10-17 GUI deployment / SFTP key follow-up
+
+- [x] Fix busy toolbar widget visibility by controlling its QWidgetAction as well as the QProgressBar; automated listing/empty/cache regression passes.
+- [x] Add Settings → AI / MCP with per-install executable detection and copyable stdio JSON.
+- [x] In-GUI SSH askpass bridge with optional secret-store persistence for private-key passphrases (SSH terminal only).
+- [x] Rename main and session window titles to RemminaQt in source (needs next package/deployment).
+- [x] Normalize packaged hicolor icon directory permissions to 0755 (needs next package/deployment).
+- [x] **Share the unlocked key after GUI SSH login:** launch a per-RemminaQt temporary SSH Agent and add the selected private key with `AddKeysToAgent=yes`; inherit this agent in KIO SFTP worker. Does not modify global ssh config/agent or write plaintext secrets. Local agent lifecycle and GUI askpass tests pass.
+- [x] **Real encrypted-key SFTP verification (2026-10-17):** on installed RemminaQt 0.18.0-5, reconnected BeroHost SSH, unlocked its encrypted private key once, verified it entered the GUI-only agent, then opened KIO SFTP. The KIO worker inherited the agent socket, no second password dialog appeared, and `kioclient --noninteractive cat sftp://…/etc/hostname` read a small remote file successfully (exit 0).
+- [ ] **Further SFTP key UX:** first-open SFTP before an SSH key has been unlocked still needs a prompt; concurrent password-only SFTP and key-based SFTP can interfere through temporary process-wide `SSH_AUTH_SOCK` suppression. Improve per-profile worker isolation if those workflows are required.
+- [ ] Confirm the user has fully stopped every old RemminaQt GUI process after upgrading: a pre-upgrade executable can remain active with `/proc/$pid/exe` marked `(deleted)`; all new GUI changes are invisible until complete restart.
+
 ## 2026-08-17 automation and session batch
 
-- [x] Add `remmina-qtctl` so automation can resolve Remmina profiles without copying credentials into `~/.ssh/config`.
+- [x] Integrate saved Remmina profiles with MCP without copying credentials into `~/.ssh/config` (migrated to MCP-only on 2026-10-17).
 - [x] Support profile-based SSH `exec`, interactive `shell`/`connect`, and non-interactive authentication through the existing askpass boundary.
 - [x] Support remote file `ls`, `stat`, `cat`, `get`, `put`, `mkdir`, `rm`, `cp`, and `mv` operations.
 - [x] Expose `pty` as the explicit standalone PTY mode for automation agents.
 - [x] Let agents enumerate, view and operate an already-open GUI SSH tab through `session list/view/send/key` without creating another SSH connection.
 - [x] Keep `session view` bounded to the current QTermWidget screen rather than scrollback/history.
 - [x] Make same-host SFTP copy/move server-side-first and require explicit approval before a KIO copy relay fallback.
-- [x] Ensure CLI automation never falls back to a password dialog and never accepts a password on argv.
-- [x] Package `remmina-qtctl` beside `remmina-qt` and expose it from `/usr/bin` in Debian packages.
+- [x] Ensure MCP automation never falls back to a password dialog and never accepts a password parameter.
+- [x] Package the local `remmina-qt-mcp` stdio bridge beside `remmina-qt`; retire the standalone Agent CLI.
 - [x] Enter opens the selected SFTP directory/file.
 - [x] Switching to an SSH tab automatically restores terminal input focus.
 - [x] Session windows can reopen the connection manager to start another session.

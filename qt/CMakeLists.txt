@@ -15,10 +15,16 @@ if(BUILD_TESTING)
     target_include_directories(sshagent-environment-test PRIVATE src)
     target_link_libraries(sshagent-environment-test PRIVATE Qt6::Core)
     add_test(NAME sshagent-password-sftp-isolation COMMAND sshagent-environment-test)
+    add_executable(sshagent-private-reuse-test tests/privateagent_reuse_test.cpp
+        src/privateagent.cpp src/privateagent.h)
+    target_include_directories(sshagent-private-reuse-test PRIVATE src)
+    target_link_libraries(sshagent-private-reuse-test PRIVATE Qt6::Core)
+    add_test(NAME sshagent-private-session-reuse COMMAND sshagent-private-reuse-test)
 endif()
 
 qt_add_executable(remmina-qt
     src/main.cpp
+    src/privateagent.cpp src/privateagent.h
     src/mainwindow.cpp
     src/mainwindow.h
     src/profiledocument.cpp
@@ -44,6 +50,7 @@ target_link_libraries(remmina-qt PRIVATE
 
 qt_add_executable(remmina-qt-mcp
     src/mcpserver.cpp
+    src/mcpoperations.cpp src/mcpoperations.h
     src/profiletypes.h
     src/profiledocument.cpp src/profiledocument.h
     src/profileconnection.cpp src/profileconnection.h
@@ -58,19 +65,17 @@ if(BUILD_TESTING)
         add_test(NAME remmina-mcp-stdio
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_test.py
                     $<TARGET_FILE:remmina-qt-mcp>)
+        add_test(NAME remmina-mcp-remote-operations
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_remote_operations_test.py
+                    $<TARGET_FILE:remmina-qt-mcp>)
+        set_tests_properties(remmina-mcp-remote-operations PROPERTIES TIMEOUT 30)
     endif()
 endif()
 
-qt_add_executable(remmina-qtctl
-    src/climain.cpp
-    src/profiletypes.h
-    src/profiledocument.cpp src/profiledocument.h
-    src/profileconnection.cpp src/profileconnection.h
-    src/protocolhelpers.cpp src/protocolhelpers.h
-)
-target_include_directories(remmina-qtctl PRIVATE src)
-target_link_libraries(remmina-qtctl PRIVATE Qt6::Core Qt6::DBus)
-target_compile_definitions(remmina-qtctl PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
+# The MCP stdio server is RemminaQt's only AI automation executable.
+# Human-oriented documentation remains available with the source/package.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../docs/MCP.md"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/remmina-qt)
 
 set_target_properties(remmina-qt PROPERTIES
     INSTALL_RPATH ""
@@ -264,38 +269,32 @@ if(REMMINA_QTERMWIDGET_ENABLED)
             tests/sessionwindow_tab_test.cpp
             src/sessionwindow.cpp src/sessionwindow.h
             src/sshsessionpage.cpp src/sshsessionpage.h
+            src/protocolhelpers.cpp src/protocolhelpers.h
             src/preferencesdocument.cpp src/preferencesdocument.h)
         target_include_directories(sessionwindow-tab-test PRIVATE src)
         if(REMMINA_QTERMWIDGET_INCLUDES)
             target_include_directories(sessionwindow-tab-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
         endif()
         target_link_libraries(sessionwindow-tab-test PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
         add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
         set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         add_executable(agent-session-test
             tests/agent_session_test.cpp
-            src/sshsessionpage.cpp src/sshsessionpage.h)
+            src/sshsessionpage.cpp src/sshsessionpage.h
+            src/protocolhelpers.cpp src/protocolhelpers.h)
         target_include_directories(agent-session-test PRIVATE src)
         if(REMMINA_QTERMWIDGET_INCLUDES)
             target_include_directories(agent-session-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
         endif()
         target_link_libraries(agent-session-test PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
         add_test(NAME ssh-agent-shared-session COMMAND agent-session-test)
         set_tests_properties(ssh-agent-shared-session PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8")
 
-        find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
-        if(DBUS_RUN_SESSION_EXECUTABLE)
-            add_test(NAME ssh-agent-cli-shared-session
-                COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- bash
-                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/agent_session_cli_smoke.sh
-                        $<TARGET_FILE:remmina-qt> $<TARGET_FILE:remmina-qtctl>)
-            set_tests_properties(ssh-agent-cli-shared-session PROPERTIES TIMEOUT 15)
-        endif()
 
         add_executable(terminal-style-test tests/terminal_style_test.cpp)
         if(REMMINA_QTERMWIDGET_INCLUDES)
@@ -427,11 +426,29 @@ if(REMMINA_SECRET_ENABLED)
         target_include_directories(remmina-qt-askpass PRIVATE ${REMMINA_SECRET_INCLUDES})
     endif()
     target_link_libraries(remmina-qt-askpass PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus PkgConfig::GLIB2 ${REMMINA_SECRET_LIBS})
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network PkgConfig::GLIB2 ${REMMINA_SECRET_LIBS})
     install(TARGETS remmina-qt-askpass RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
     message(STATUS "Remmina libsecret askpass helper enabled")
 else()
     message(WARNING "libsecret development files missing; saved credential integration disabled")
+endif()
+
+if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
+            add_executable(ssh-askpass-gui-test tests/ssh_askpass_gui_test.cpp
+                src/privateagent.cpp src/privateagent.h
+                src/sshsessionpage.cpp src/sshsessionpage.h
+                src/protocolhelpers.cpp src/protocolhelpers.h)
+            target_include_directories(ssh-askpass-gui-test PRIVATE src)
+            if(REMMINA_QTERMWIDGET_INCLUDES)
+                target_include_directories(ssh-askpass-gui-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
+            endif()
+            target_link_libraries(ssh-askpass-gui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets
+                Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
+            add_dependencies(ssh-askpass-gui-test remmina-qt-askpass)
+            add_test(NAME ssh-askpass-in-window-dialog
+                COMMAND ssh-askpass-gui-test $<TARGET_FILE:remmina-qt-askpass>)
+            set_tests_properties(ssh-askpass-in-window-dialog PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;REMMINA_CREDENTIAL_BACKEND=kwallet" TIMEOUT 12)
 endif()
 
 if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
@@ -472,7 +489,7 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND Python3_Interpreter_FOUND)
     endif()
 endif()
 
-install(TARGETS remmina-qt remmina-qtctl remmina-qt-mcp
+install(TARGETS remmina-qt remmina-qt-mcp
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
 install(FILES org.remmina.RemminaQt.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
@@ -497,12 +514,24 @@ if(BUILD_TESTING)
     target_link_libraries(profiledocument-test PRIVATE Qt6::Core)
     add_test(NAME profiledocument-preserves-fields COMMAND profiledocument-test)
 
+    add_executable(mcp-settings-ui-test tests/mcp_settings_ui_test.cpp
+        src/preferencesdialog.cpp src/preferencesdialog.h
+        src/preferencesdocument.cpp src/preferencesdocument.h
+        src/profiledocument.cpp src/profiledocument.h
+        src/profileconnection.cpp src/profileconnection.h
+        src/protocolhelpers.cpp src/protocolhelpers.h)
+    target_include_directories(mcp-settings-ui-test PRIVATE src)
+    target_link_libraries(mcp-settings-ui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus)
+    add_test(NAME mcp-configuration-settings-ui COMMAND mcp-settings-ui-test)
+    set_tests_properties(mcp-configuration-settings-ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(profileeditor-ui-test
         tests/profileeditor_ui_test.cpp
         src/profileeditor.cpp
         src/profileeditor.h
         src/profiledocument.cpp
         src/profiledocument.h
+        src/protocolhelpers.cpp src/protocolhelpers.h
     )
     target_include_directories(profileeditor-ui-test PRIVATE src)
     target_link_libraries(profileeditor-ui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)

@@ -1,6 +1,6 @@
 pkgname=remmina-qt
 pkgver=0.18.0
-pkgrel=2
+pkgrel=5
 pkgdesc='Qt/KDE remote desktop client derived from Remmina'
 arch=('x86_64')
 url='https://github.com/ifloppy/remmina-qt'
@@ -54,7 +54,7 @@ package() {
 
   install -d "$pkgdir/usr/bin"
   ln -s ../libexec/remmina-qt/remmina-qt "$pkgdir/usr/bin/remmina-qt"
-  ln -s ../libexec/remmina-qt/remmina-qtctl "$pkgdir/usr/bin/remmina-qtctl"
+  ln -s ../libexec/remmina-qt/remmina-qt-mcp "$pkgdir/usr/bin/remmina-qt-mcp"
 
   install -d "$pkgdir/usr/share/icons/hicolor"
   local size
@@ -63,6 +63,10 @@ package() {
       cp -a "$startdir/data/desktop/$size" "$pkgdir/usr/share/icons/hicolor/"
     fi
   done
+
+  # Upstream theme directories may be group-writable (775), but standard
+  # system hicolor directories are 755. Avoid pacman permission warnings.
+  find "$pkgdir/usr/share/icons/hicolor" -type d -exec chmod 755 {} +
 
   install -Dm644 \
     "$startdir/data/desktop/org.remmina.Remmina-mime.xml" \

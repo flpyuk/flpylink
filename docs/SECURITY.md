@@ -20,13 +20,11 @@ When a saved password is available, the helper returns it before initializing th
 
 For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the helper may return an already-stored credential, but it must not open a password dialog when no saved credential is available.
 
-## Automation CLI
+## MCP-only automation
 
-`remmina-qtctl` treats a profile name/path as a credential handle. It reads only the profile fields needed to configure OpenSSH and delegates saved-password lookup to `remmina-qt-askpass`. There is intentionally no `--password` option. Passwords and passphrases must never be copied into argv, command output or temporary profile fields.
+`remmina-qt-mcp` uses saved profile names/paths as credential handles. It does not accept any password parameter, write secrets to `.remmina` fields, or expose wallet values through tools. Passwords are read only by `remmina-qt-askpass` in a subprocess, with `REMMINA_ASKPASS_NO_PROMPT=1` and a scrubbed secret-selection environment. Missing saved password credentials fail before launching remote commands.
 
-The CLI sanitizes inherited Remmina secret-selection environment variables before launching OpenSSH. Missing password credentials fail before a connection attempt instead of requesting interactive input. File transfer uses system OpenSSH/SCP (SFTP protocol on modern OpenSSH) with the same profile authentication boundary.
-
-Live GUI-session automation uses the existing per-user D-Bus service rather than exposing a network listener or a second credential channel. `session view` reads only the current QTermWidget screen and intentionally excludes scrollback; `session send/key` inject into the already-authenticated PTY and do not recover or print SSH credentials. Session IDs are random, ephemeral tab identifiers, not authentication secrets and not stable profile identifiers.
+The server is a local stdio child process registered by a trusted MCP client; it has no HTTP/TCP listener. The `tools/list` schema identifies read-only versus write-capable operations. GUI-session tools work through the current desktop user's D-Bus service and expose only the visible SSH terminal screen, not scrollback or credentials. Standalone SSH/PTY and remote file tools use OpenSSH/SCP, enforce bounded output and timeouts, and terminate owned PTYs on exit. Agents should obtain authorization for destructive operations.
 
 ## MCP and remembered private-key passphrases
 
@@ -76,3 +74,11 @@ Changes touching credentials or remote URLs must preserve these invariants:
 ## Reporting security issues
 
 Do not post credentials, private keys, host secrets or sensitive profile contents in public issues. Use GitHub private security reporting when available; otherwise open a minimal public issue asking for a private contact channel without including the sensitive details.
+
+## In-window SSH authentication on Wayland
+
+GUI-owned OpenSSH sessions pass only a random socket path and one-time token in the child environment; no password or passphrase is placed on argv, environment variables, disk, or MCP tool results. The user-only Qt local socket forwards interactive SSH authentication prompts to a modal RemminaQt-owned dialog, preventing an askpass window from being hidden behind Wayland windows. If the user chooses "remember" for an SSH private-key passphrase, only `remmina-qt-askpass` saves the secret in the configured wallet. Cancelling a prompt does not save or return any secret; MCP automation continues to fail closed without an interactive dialog.
+
+## Ephemeral GUI-only SSH Agent
+
+To avoid asking again when a private-key SSH terminal opens SFTP, RemminaQt creates an isolated foreground `ssh-agent` per GUI process. The socket lives under a user-private (0700) runtime directory and is inherited only by its GUI-owned children, including the KIO SFTP worker. OpenSSH adds a private key to it only after successful user-authorized unlock. The agent stores only unlocked signing capability in memory, never writes decrypted key material to disk, and is terminated on GUI exit or Linux parent death. The user's existing SSH Agent remains unchanged and is still used for explicit SSH-Agent profile authentication. The agent socket, like every SSH Agent, is accessible to other processes running as the same user if its path is known; keep desktop user sessions trusted.

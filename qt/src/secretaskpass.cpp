@@ -14,6 +14,9 @@
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalSocket>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -470,6 +473,39 @@ int main(int argc, char **argv)
         if (!saved.isEmpty()) {
             answer(saved);
             return 0;
+        }
+    }
+
+    // When SSH is owned by RemminaQt, show authentication *in the main GUI*
+    // instead of relying on Wayland activation of a detached askpass window.
+    // The short-lived AF_UNIX socket is user-only; no secret goes via argv/env.
+    const QString guiSocket = qEnvironmentVariable("REMMINA_QT_ASKPASS_SOCKET");
+    const QString guiToken = qEnvironmentVariable("REMMINA_QT_ASKPASS_TOKEN");
+    if (!guiSocket.isEmpty() && !guiToken.isEmpty() &&
+        !qEnvironmentVariableIsSet("REMMINA_ASKPASS_NO_PROMPT")) {
+        QLocalSocket socket;
+        socket.connectToServer(guiSocket, QIODevice::ReadWrite);
+        if (socket.waitForConnected(1500)) {
+            const QJsonObject request{{QStringLiteral("token"), guiToken},
+                                      {QStringLiteral("prompt"), prompt}};
+            socket.write(QJsonDocument(request).toJson(QJsonDocument::Compact));
+            if (socket.waitForBytesWritten(1500) && socket.waitForReadyRead(120000)) {
+                const QJsonDocument result = QJsonDocument::fromJson(socket.readAll());
+                if (result.isObject() && result.object().value(QStringLiteral("accepted")).toBool()) {
+                    const QByteArray secret = QByteArray::fromBase64(
+                        result.object().value(QStringLiteral("value")).toString().toLatin1());
+                    if (promptKey == QByteArrayLiteral("ssh_passphrase") &&
+                        result.object().value(QStringLiteral("remember")).toBool() &&
+                        !storeSecret(profilePath, promptKey, secret)) {
+                        // Failed store does not block the current connection.
+                        std::fprintf(stderr, "RemminaQt: unable to save SSH key passphrase\n");
+                    }
+                    answer(secret);
+                    return 0;
+                }
+            }
+            // A cancelled/failed in-GUI request must not open another dialog.
+            return 1;
         }
     }
 

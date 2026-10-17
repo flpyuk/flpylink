@@ -12,7 +12,7 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 **Latest release: v0.16.0 · `main` development version: 0.18.0**
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
-- Profile-driven `remmina-qtctl` automation for SSH commands, shared GUI-terminal control and remote file operations without putting passwords on argv.
+- MCP-only AI integration (`remmina-qt-mcp`) for saved profiles, live GUI terminals, independent SSH commands/PTYs and remote file operations without exposing saved credentials.
 - Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.
 - Remmina-compatible groups and `labels=` tags.
@@ -44,7 +44,7 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - **Qt-native connection manager** with groups, tag filters, search, card-based profiles and KDE Global Menu support.
 - **Compatible profile editor** that preserves unknown Remmina keys and writes backups before edits.
 - **Credential-safe duplication**: copying a profile also copies saved password, SSH passphrase and gateway password entries inside Secret Service.
-- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen, SFTP integration, automatic focus on tab switches, cloning and middle-click close; a per-tab ephemeral ID lets `remmina-qtctl` share the exact visible terminal with an AI/automation agent.
+- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen, SFTP integration, automatic focus on tab switches, cloning and middle-click close; a per-tab ephemeral ID lets `remmina-qt-mcp` share the exact visible terminal with an AI/automation agent.
 - **Session connection manager access** from an already-connected window, so another saved profile can be opened without returning manually to the original window.
 - **SFTP file manager** with back/forward/home navigation, mouse side buttons, Enter-to-open, upload/download, rename, delete and context menus; same-host copy/move prefer remote server-side operations instead of download/re-upload relays.
 - **Remote file edit sync**: files opened through SFTP are watched locally; changed content is offered for upload when Remmina becomes active again, with a remote-change conflict check before overwrite.
@@ -52,28 +52,11 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - **External SFTP drag-out** through a read-only SSHFS-backed local `file://` path, avoiding a second Dolphin/KIO login.
 - **Single-instance + tray integration** for Plasma desktop use.
 
-## Command-line automation
+## AI integration (MCP only)
 
-`remmina-qtctl` resolves the same saved profiles as the GUI. Credentials stay behind the existing Secret Service / askpass boundary: passwords are not accepted as CLI arguments and the automation path refuses to fall back to a password dialog.
+RemminaQt exposes one local **stdio MCP server**: `remmina-qt-mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, existing GUI SSH tabs, independent SSH commands and PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
 
-```bash
-remmina-qtctl profile list
-remmina-qtctl exec "My server" -- uptime
-remmina-qtctl session list
-remmina-qtctl session view <session-id>
-remmina-qtctl session send <session-id> -- 'systemctl status nginx'
-remmina-qtctl session key <session-id> Enter
-remmina-qtctl pty "My server"
-remmina-qtctl sftp ls "My server" /var/log
-remmina-qtctl sftp cp "My server" /srv/app/config.yml /srv/app/config.yml.bak
-remmina-qtctl sftp mv "My server" /srv/app/new.yml /srv/app/config.yml
-remmina-qtctl sftp get "My server" /var/log/example.log ./example.log
-remmina-qtctl sftp put "My server" ./config.yml /tmp/config.yml
-```
-
-When a GUI SSH tab is already open, `session list/view/send/key` operate that exact QTermWidget/PTY over the per-user D-Bus session bus: `view` returns the current terminal screen without scrollback, while `send` and `key` inject input into the same PTY the user can see. `pty`/`shell`/`connect` remain available when an agent needs a separate SSH connection.
-
-Profile-based operations reuse host, port, username, authentication mode, private key/certificate, proxy command and related SSH settings. Same-host SFTP `cp` and `mv` are executed on the remote server; `get` and `put` are the explicit client-transfer operations. Interactive CLI automation only uses already-available authentication material and does not prompt for a missing password.
+Register the installed `/usr/bin/remmina-qt-mcp` as a **stdio server** in your trusted MCP client. GUI SSH tabs require the same desktop user's D-Bus session. See [MCP integration](docs/MCP.md).
 
 ## Install
 

@@ -19,7 +19,7 @@ mkdir -p "$stage" "$out"
 DESTDIR="$stage" cmake --install "$build" --prefix /usr
 mkdir -p "$stage/usr/bin"
 ln -s ../libexec/remmina-qt/remmina-qt "$stage/usr/bin/remmina-qt"
-ln -s ../libexec/remmina-qt/remmina-qtctl "$stage/usr/bin/remmina-qtctl"
+ln -s ../libexec/remmina-qt/remmina-qt-mcp "$stage/usr/bin/remmina-qt-mcp"
 
 mkdir -p "$stage/usr/share/icons/hicolor"
 for size in 16x16 22x22 24x24 32x32 48x48 64x64 72x72 96x96 128x128 256x256 512x512 scalable; do
