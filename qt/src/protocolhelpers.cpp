@@ -1,6 +1,7 @@
 #include "protocolhelpers.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -22,12 +23,30 @@ RemoteEndpoint parseRemoteEndpoint(const QString &server, quint16 defaultPort)
     return {url.host(), quint16(parsedPort), true};
 }
 
+QString askpassHelperPath()
+{
+    const QString fromLauncher = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/remmina-qt-askpass");
+    if (QFileInfo::exists(fromLauncher))
+        return fromLauncher;
+
+    // Packaged launchers may be symlinks in /usr/bin to executables in libexec.
+    const QString executable = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
+    if (!executable.isEmpty()) {
+        const QString alongsideExecutable = QFileInfo(executable).dir()
+            .filePath(QStringLiteral("remmina-qt-askpass"));
+        if (QFileInfo::exists(alongsideExecutable))
+            return alongsideExecutable;
+    }
+
+    return fromLauncher;
+}
+
 QByteArray lookupProfileSecret(const QString &profilePath, const QByteArray &key)
 {
     if (profilePath.isEmpty() || key.isEmpty())
         return {};
-    const QString helper = QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
+    const QString helper = askpassHelperPath();
     if (!QFileInfo::exists(helper))
         return {};
 

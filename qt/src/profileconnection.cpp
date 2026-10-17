@@ -194,12 +194,6 @@ QString profileAuthenticationName(int sshAuth)
     }
 }
 
-QString askpassHelperPath()
-{
-    return QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
-}
-
 CredentialStoreStatus credentialStoreStatus(const QString &backendOverride)
 {
     CredentialStoreStatus status;

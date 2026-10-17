@@ -13,7 +13,6 @@ bool findRemminaProfile(const QString &selector, RemminaProfile *profile,
 
 bool profileSupportsSsh(const RemminaProfile &profile);
 QString profileAuthenticationName(int sshAuth);
-QString askpassHelperPath();
 
 struct CredentialStoreStatus {
     QString selected;

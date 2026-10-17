@@ -1,4 +1,5 @@
 #include "profileeditor.h"
+#include "protocolhelpers.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -349,8 +350,7 @@ void ProfileEditor::loadAdvancedFields()
         (m_sshAuth->currentData().toInt() == 1 || m_sshAuth->currentData().toInt() == 3) &&
         !profileBool(m_document, QStringLiteral("remmina_qt_remember_passphrase")) &&
         !m_document.secretMarkerStored(QStringLiteral("ssh_passphrase"))) {
-        const QString helper = QCoreApplication::applicationDirPath()
-            + QStringLiteral("/remmina-qt-askpass");
+        const QString helper = askpassHelperPath();
         if (QFileInfo::exists(helper)) {
             QProcess check;
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -421,8 +421,7 @@ void ProfileEditor::choosePrivateKey()
 bool ProfileEditor::updateSecret(const QString &path, const QString &key,
                                  const QString &value, bool remove, QString *error)
 {
-    const QString helper = QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
+    const QString helper = askpassHelperPath();
     if (!QFileInfo::exists(helper)) {
         if (error) *error = tr("找不到 Remmina Qt 凭据存储 helper：%1").arg(helper);
         return false;

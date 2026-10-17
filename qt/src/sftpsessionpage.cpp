@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "protocolhelpers.h"
 #include "profileconnection.h"
 #include "parallelsftpdownloadjob.h"
 #include "sshagentenvironment.h"
@@ -565,8 +566,7 @@ QByteArray SftpSessionPage::savedPassword() const
     if (m_profile.filePath.isEmpty()) return {};
     if (!isFtpProtocol() && m_profile.sshAuth != 0 && m_profile.sshAuth != 5) return {};
 
-    const QString helper = QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
+    const QString helper = askpassHelperPath();
     if (!QFileInfo::exists(helper)) return {};
 
     QProcess process;
@@ -683,8 +683,7 @@ void SftpSessionPage::requestDirectoryListing()
     const bool needsPassword = isFtpProtocol() || m_profile.sshAuth == 0 || m_profile.sshAuth == 5;
     if (!m_passwordLoaded && needsPassword && !m_profile.filePath.isEmpty()) {
         if (m_passwordLookup) return;
-        const QString helper = QCoreApplication::applicationDirPath()
-            + QStringLiteral("/remmina-qt-askpass");
+        const QString helper = askpassHelperPath();
         if (QFileInfo::exists(helper)) {
             auto *lookup = new QProcess(this);
             m_passwordLookup = lookup;

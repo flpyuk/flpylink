@@ -1,4 +1,5 @@
 #include "sshsessionpage.h"
+#include "protocolhelpers.h"
 #include "sshagentenvironment.h"
 
 #include <qtermwidget.h>
@@ -269,8 +270,7 @@ QStringList SshSessionPage::sshEnvironment() const
         env.removeIf([](const QString &entry) { return entry.startsWith(QStringLiteral("SSH_AUTH_SOCK=")); });
         env << (QStringLiteral("SSH_AUTH_SOCK=") + QString::fromLocal8Bit(agentSocket));
     }
-    const QString askpass = QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
+    const QString askpass = askpassHelperPath();
     if (QFileInfo::exists(askpass)) {
         env << (QStringLiteral("SSH_ASKPASS=") + askpass)
             << QStringLiteral("SSH_ASKPASS_REQUIRE=force")

@@ -2,6 +2,7 @@
 #include "profilemodel.h"
 #include "profileeditor.h"
 #include "profileconnection.h"
+#include "protocolhelpers.h"
 #include "profiledocument.h"
 #include "preferencesdialog.h"
 #include "preferencesdocument.h"
@@ -765,8 +766,7 @@ void MainWindow::duplicateSelected()
         return;
     }
 
-    const QString helper = QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
+    const QString helper = askpassHelperPath();
     if (QFileInfo::exists(helper)) {
         QProcess secretCopy;
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
