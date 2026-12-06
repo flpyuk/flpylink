@@ -49,6 +49,14 @@
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QDialog>
+#include <QTreeWidget>
+#include <QHBoxLayout>
+#include <QTimer>
+#include <QUuid>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include "sshagentenvironment.h"
 
 class ProfileFilterModel final : public QSortFilterProxyModel {
 public:
@@ -308,7 +316,14 @@ void MainWindow::setupActions()
     connectionMenu->addSeparator();
     connectionMenu->addAction(m_deleteAction);
 
+    auto *sessionsAction = new QAction(QIcon::fromTheme("view-list-details"), tr("活动会话…"), this);
+    sessionsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")));
+    connect(sessionsAction, &QAction::triggered, this, &MainWindow::showSessionManager);
+#ifndef REMMINA_HAVE_QTERMWIDGET
+    sessionsAction->setEnabled(false);
+#endif
     auto *viewMenu = menuBar()->addMenu(tr("视图(&V)"));
+    viewMenu->addAction(sessionsAction);
     viewMenu->addAction(searchAction);
     viewMenu->addAction(refreshAction);
 
@@ -326,6 +341,7 @@ void MainWindow::setupActions()
     m_toolbar->addAction(m_editAction);
     m_toolbar->addSeparator();
     m_toolbar->addAction(refreshAction);
+    m_toolbar->addAction(sessionsAction);
 }
 void MainWindow::setupUi()
 {
@@ -509,6 +525,8 @@ void MainWindow::updateTray(bool enabled)
             raise();
             activateWindow();
         });
+        menu->addAction(QIcon::fromTheme(QStringLiteral("view-list-details")), tr("活动会话…"),
+                        this, &MainWindow::showSessionManager);
         menu->addAction(QIcon::fromTheme(QStringLiteral("document-new")), tr("新建连接"),
                         this, &MainWindow::createProfile);
         menu->addAction(QIcon::fromTheme(QStringLiteral("settings-configure")), tr("设置…"),
@@ -973,5 +991,178 @@ bool MainWindow::agentSessionKey(const QString &sessionId, const QString &key)
     Q_UNUSED(sessionId)
     Q_UNUSED(key)
     return false;
+#endif
+}
+
+QString MainWindow::agentSessionStart(const QString &selector)
+{
+    auto result = [](const QJsonObject &obj) {
+        return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    };
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    int count = 0;
+    for (const auto &line : SessionWindow::agentSshSessions())
+        if (line.split(QLatin1Char('\t')).value(4) == QStringLiteral("mcp")) ++count;
+    if (count >= 8) return result({{QStringLiteral("error"), QStringLiteral("maximum 8 managed MCP sessions; close unused sessions")}});
+    RemminaProfile profile;
+    QString error;
+    if (!findRemminaProfile(selector.trimmed(), &profile, &error) || !profileSupportsSsh(profile))
+        return result({{QStringLiteral("error"), error.isEmpty() ? QStringLiteral("Profile is not SSH/SFTP") : error}});
+    if ((profile.sshAuth == 0 || profile.sshAuth == 5) &&
+        (!QFileInfo::exists(askpassHelperPath()) || !profileSecretStored(profile, QByteArrayLiteral("password"))))
+        return result({{QStringLiteral("error"), QStringLiteral("saved password unavailable; configure it in RemminaQt first")}});
+    QStringList args = sshArgumentsForProfile(profile, true, &error);
+    if (!error.isEmpty()) return result({{QStringLiteral("error"), error}});
+    QString ssh = qEnvironmentVariable("REMMINA_QT_SSH").trimmed();
+    if (ssh.isEmpty()) ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    if (ssh.isEmpty() || !QFileInfo(ssh).isExecutable())
+        return result({{QStringLiteral("error"), QStringLiteral("SSH executable not found")}});
+    auto env = sshEnvironmentForProfile(profile);
+    env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
+    env.insert(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"), QStringLiteral("1"));
+    env.remove(QStringLiteral("REMMINA_SECRET_KEY"));
+    env.remove(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"));
+    env.remove(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"));
+    const auto agentSocket = RemminaQtSshAgent::socketForSshChild(profile.sshAuth);
+    env.remove(QStringLiteral("SSH_AUTH_SOCK"));
+    if (!agentSocket.isEmpty()) env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(agentSocket));
+    // Keep hidden, managed terminals alive when the main window is closed.
+    qApp->setQuitOnLastWindowClosed(false);
+    const QString id = SessionWindow::openAgentSshSession(profile, args, env.toStringList(), ssh);
+    return result({{QStringLiteral("session_id"), id}, {QStringLiteral("state"), QStringLiteral("running")},
+                   {QStringLiteral("source"), QStringLiteral("mcp")}, {QStringLiteral("managed"), true},
+                   {QStringLiteral("hint"), QStringLiteral("Discover with session_list; visible in GUI Activity Sessions. Explicitly close when done.")}});
+#else
+    Q_UNUSED(selector)
+    return result({{QStringLiteral("error"), QStringLiteral("Native SSH terminal support unavailable")}});
+#endif
+}
+
+QString MainWindow::agentSessionRead(const QString &id, qlonglong offset)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshRead(id, offset);
+#else
+    Q_UNUSED(id)
+    return QStringLiteral("{\"error\":\"Native SSH unavailable\"}");
+#endif
+}
+bool MainWindow::agentSessionClose(const QString &id)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshClose(id);
+#else
+    Q_UNUSED(id)
+    return false;
+#endif
+}
+bool MainWindow::agentSessionAttach(const QString &id)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentSshAttach(id);
+#else
+    Q_UNUSED(id)
+    return false;
+#endif
+}
+
+QString MainWindow::agentTaskStart(const QString &kind, const QString &profile)
+{
+    if (m_agentTasks.size() >= 128) return {};
+    QString id = QStringLiteral("task-") + QUuid::createUuid().toString(QUuid::Id128).left(16);
+    auto clean = [](QString value) {
+        return value.replace(QLatin1Char('\t'), QLatin1Char(' ')).replace(QLatin1Char('\n'), QLatin1Char(' ')).left(256);
+    };
+    m_agentTasks.insert(id, id + QLatin1Char('\t') + clean(profile) + QLatin1Char('\t') + clean(kind));
+    QTimer::singleShot(135000, this, [this, id] { m_agentTasks.remove(id); });
+    return id;
+}
+void MainWindow::agentTaskFinish(const QString &id) { m_agentTasks.remove(id); }
+QStringList MainWindow::agentTaskList() { return m_agentTasks.values(); }
+
+void MainWindow::showSessionManager()
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("活动会话 · Session Manager"));
+    dialog.resize(780, 430);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *description = new QLabel(tr("所有原生 SSH 终端（包括 AI 后台会话）共享同一列表。接管输入后 AI 无法继续输入或断开该会话。"), &dialog);
+    description->setWordWrap(true);
+    layout->addWidget(description);
+    auto *tree = new QTreeWidget(&dialog);
+    tree->setHeaderLabels({tr("连接"), tr("来源"), tr("状态"), tr("输入控制")});
+    tree->setRootIsDecorated(false);
+    tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    layout->addWidget(tree);
+    auto *buttons = new QHBoxLayout;
+    auto *attach = new QPushButton(tr("打开终端"), &dialog);
+    auto *take = new QPushButton(tr("接管输入"), &dialog);
+    auto *give = new QPushButton(tr("交还 AI"), &dialog);
+    auto *share = new QPushButton(tr("共享输入"), &dialog);
+    auto *close = new QPushButton(tr("断开"), &dialog);
+    for (auto *button : {attach, take, give, share, close}) buttons->addWidget(button);
+    buttons->addStretch();
+    layout->addLayout(buttons);
+    auto selected = [tree] {
+        auto *item = tree->currentItem();
+        return item ? item->data(0, Qt::UserRole).toString() : QString();
+    };
+    auto updateButtons = [&] {
+        const bool session = selected().startsWith(QStringLiteral("ssh-"));
+        for (auto *button : {attach, take, give, share, close}) button->setEnabled(session);
+    };
+    auto refresh = [&] {
+        const QString before = selected();
+        tree->clear();
+        for (const QString &line : agentSessionList()) {
+            const QStringList f = line.split(QLatin1Char('\t'));
+            if (f.size() < 7) continue;
+            const QString state = f.at(3) == QStringLiteral("ended") ? tr("已结束")
+                : f.at(6) == QStringLiteral("hidden") ? tr("后台 · 未打开") : tr("运行中");
+            auto *item = new QTreeWidgetItem(tree, {f.at(1), f.at(4) == QStringLiteral("mcp") ? tr("AI / MCP") : tr("用户"), state,
+                f.at(5) == QStringLiteral("user") ? tr("用户") : f.at(5) == QStringLiteral("mcp") ? tr("AI") : tr("共享")});
+            item->setData(0, Qt::UserRole, f.at(0));
+            item->setToolTip(0, f.at(0));
+            if (f.at(0) == before) tree->setCurrentItem(item);
+        }
+        for (const QString &line : agentTaskList()) {
+            const auto f = line.split(QLatin1Char('\t'));
+            auto *item = new QTreeWidgetItem(tree, {f.value(1) + QStringLiteral(" · ") + f.value(2), tr("AI / MCP"), tr("临时任务"), QStringLiteral("—")});
+            item->setData(0, Qt::UserRole, f.value(0));
+            if (f.value(0) == before) tree->setCurrentItem(item);
+        }
+        updateButtons();
+    };
+    connect(tree, &QTreeWidget::itemSelectionChanged, &dialog, updateButtons);
+    connect(attach, &QPushButton::clicked, &dialog, [&] {
+        const auto id = selected();
+        dialog.accept();
+        SessionWindow::agentSshAttach(id);
+    });
+    connect(tree, &QTreeWidget::itemDoubleClicked, &dialog, [&](QTreeWidgetItem *, int) {
+        if (selected().startsWith(QStringLiteral("ssh-"))) attach->click();
+    });
+    connect(take, &QPushButton::clicked, &dialog, [&] {
+        SessionWindow::agentSshControl(selected(), QStringLiteral("user")); refresh();
+    });
+    connect(give, &QPushButton::clicked, &dialog, [&] {
+        SessionWindow::agentSshControl(selected(), QStringLiteral("mcp")); refresh();
+    });
+    connect(share, &QPushButton::clicked, &dialog, [&] {
+        SessionWindow::agentSshControl(selected(), QStringLiteral("shared")); refresh();
+    });
+    connect(close, &QPushButton::clicked, &dialog, [&] {
+        const QString id = selected();
+        if (QMessageBox::question(&dialog, tr("断开 SSH"), tr("断开此会话？正在运行的远程前台任务可能中断。")) == QMessageBox::Yes)
+            SessionWindow::agentSshClose(id, true);
+        refresh();
+    });
+    QTimer timer;
+    connect(&timer, &QTimer::timeout, &dialog, refresh);
+    timer.start(800);
+    refresh();
+    dialog.exec();
 #endif
 }

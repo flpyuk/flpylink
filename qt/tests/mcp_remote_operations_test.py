@@ -73,6 +73,10 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-ops-") as folder:
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / 'config'),
                XDG_DATA_HOME=str(root / 'data'), REMMINA_QT_SSH=str(fake),
                REMMINA_QT_SCP=str(scp))
+    env.pop('DISPLAY', None)
+    env.pop('WAYLAND_DISPLAY', None)
+    env['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=/nonexistent-remmina-test-bus'
+    env['REMMINA_QT_HEADLESS_PTY'] = '1'
     proc = subprocess.Popen([mcp_binary], env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     try:

@@ -34,9 +34,13 @@
 #include <QVBoxLayout>
 #include <QUuid>
 
-SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
+SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
+                               QStringList agentArguments, QStringList agentEnvironment,
+                               QString agentExecutable)
     : QWidget(parent), m_profile(std::move(profile)),
-      m_agentSessionId(QStringLiteral("ssh-") + QUuid::createUuid().toString(QUuid::Id128).left(12))
+      m_agentSessionId(QStringLiteral("ssh-") + QUuid::createUuid().toString(QUuid::Id128).left(12)),
+      m_agentArguments(std::move(agentArguments)), m_agentEnvironment(std::move(agentEnvironment)),
+      m_agentExecutable(std::move(agentExecutable))
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -74,6 +78,22 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent)
         if (fromContextMenu || QApplication::keyboardModifiers().testFlag(Qt::ControlModifier))
             QDesktopServices::openUrl(url);
     });
+
+    if (agentOrigin()) {
+        // Agent sessions use validated profile arguments and wallet-only authentication.
+        // Keep a bounded, separate output buffer; never drain the terminal emulator.
+        connect(m_terminal, &QTermWidget::receivedData, this, [this](const QString &text) {
+            constexpr qsizetype cap = 128 * 1024;
+            const auto bytes = text.toUtf8();
+            m_agentOutputEnd += bytes.size();
+            m_agentOutput.append(bytes);
+            if (m_agentOutput.size() > cap)
+                m_agentOutput.remove(0, m_agentOutput.size() - cap);
+        });
+        setInputOwner(QStringLiteral("mcp"));
+        startSession();
+        return;
+    }
 
     // Use a user-only local socket to present SSH prompts *inside* RemminaQt.
     // Standalone askpass windows may be denied activation under KDE Wayland.
@@ -255,16 +275,41 @@ bool SshSessionPage::agentSessionRunning() const
     return m_terminal && m_terminal->getShellPID() > 0;
 }
 
+void SshSessionPage::setInputOwner(const QString &owner)
+{
+    if (owner != QStringLiteral("user") && owner != QStringLiteral("mcp") &&
+        owner != QStringLiteral("shared")) return;
+    m_inputOwner = owner;
+    // QTermWidget has no portable read-only API across supported versions.
+    // Disable local keyboard/paste/mouse delivery while MCP owns input;
+    // direct programmatic terminal methods remain available to MCP.
+    m_terminal->setEnabled(owner != QStringLiteral("mcp"));
+    emit statusChanged(tr("输入控制：%1").arg(owner == QStringLiteral("user") ? tr("用户") :
+        owner == QStringLiteral("mcp") ? tr("AI") : tr("共享")));
+}
+
+QJsonObject SshSessionPage::agentOutputSince(qint64 offset) const
+{
+    if (!agentOrigin()) return {{QStringLiteral("error"), QStringLiteral("Raw output is available only for MCP-origin sessions; use session_view for GUI-origin sessions")}};
+    const qint64 start = m_agentOutputEnd - m_agentOutput.size();
+    const bool lost = offset < start || offset > m_agentOutputEnd;
+    const qint64 pos = qBound(start, offset, m_agentOutputEnd);
+    const QString output = QString::fromUtf8(m_agentOutput.mid(qsizetype(pos - start)));
+    return {{QStringLiteral("state"), agentSessionRunning() ? QStringLiteral("running") : QStringLiteral("ended")},
+            {QStringLiteral("exit_code"), -1}, {QStringLiteral("next_offset"), m_agentOutputEnd},
+            {QStringLiteral("output"), output}, {QStringLiteral("output_lost"), lost}};
+}
+
 bool SshSessionPage::sendAgentText(const QString &text)
 {
-    if (!agentSessionRunning()) return false;
+    if (!agentSessionRunning() || m_inputOwner == QStringLiteral("user")) return false;
     m_terminal->sendText(text);
     return true;
 }
 
 bool SshSessionPage::sendAgentKey(const QString &keyName)
 {
-    if (!agentSessionRunning()) return false;
+    if (!agentSessionRunning() || m_inputOwner == QStringLiteral("user")) return false;
     QString name = keyName.trimmed();
     Qt::KeyboardModifiers modifiers = Qt::NoModifier;
     while (true) {
@@ -400,6 +445,15 @@ void SshSessionPage::startSession()
 {
     if (m_running)
         return;
+    if (agentOrigin()) {
+        m_terminal->setEnvironment(m_agentEnvironment);
+        m_terminal->setShellProgram(m_agentExecutable);
+        m_terminal->setArgs(m_agentArguments);
+        m_terminal->startShellProgram();
+        m_running = true;
+        emit statusChanged(tr("AI 正在连接 %1…").arg(m_profile.server));
+        return;
+    }
     QString ssh = qEnvironmentVariable("REMMINA_QT_SSH");
     if (ssh.isEmpty())
         ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
@@ -436,7 +490,7 @@ void SshSessionPage::reconnect()
     startSession();
 }
 void SshSessionPage::copy() { m_terminal->copyClipboard(); }
-void SshSessionPage::paste() { m_terminal->pasteClipboard(); }
+void SshSessionPage::paste() { if (m_inputOwner != QStringLiteral("mcp")) m_terminal->pasteClipboard(); }
 void SshSessionPage::find() { m_terminal->toggleShowSearchBar(); }
 void SshSessionPage::zoomIn() { m_terminal->zoomIn(); }
 void SshSessionPage::zoomOut() { m_terminal->zoomOut(); }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RemminaQtShell VERSION 0.19.0 LANGUAGES CXX)
+project(RemminaQtShell VERSION 0.20.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,6 +47,7 @@ qt_add_executable(remmina-qt
 target_link_libraries(remmina-qt PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
 )
+target_compile_definitions(remmina-qt PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(remmina-qt-mcp
     src/mcpserver.cpp
@@ -241,7 +242,7 @@ endif()
 
 if(REMMINA_QTERMWIDGET_ENABLED)
     target_sources(remmina-qt PRIVATE
-        src/sessionwindow.cpp src/sessionwindow.h
+        src/sessionwindow.cpp src/sessionwindow.h src/sessionmanager.h
         src/sshsessionpage.cpp src/sshsessionpage.h)
     if(REMMINA_QTERMWIDGET_INCLUDES)
         target_include_directories(remmina-qt PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})

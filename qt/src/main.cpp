@@ -22,7 +22,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.18.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(REMMINA_QT_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
     if (QIcon::themeName().isEmpty())
@@ -49,6 +49,8 @@ int main(int argc, char **argv)
     parser.addOption(sftpOption);
     parser.addOption(preferencesOption);
     parser.addOption(trayOption);
+    QCommandLineOption managerOption(QStringLiteral("session-manager"), QStringLiteral("Host managed SSH sessions without showing a window"));
+    parser.addOption(managerOption);
     parser.addPositionalArgument(QStringLiteral("profile"),
                                  QStringLiteral("Connect to a .remmina profile"),
                                  QStringLiteral("[profile]"));
@@ -81,11 +83,13 @@ int main(int argc, char **argv)
                 remote.call(QStringLiteral("connectProfilePath"), positional);
                 requested = true;
             }
-            if (!requested && !parser.isSet(trayOption))
+            if (!requested && !parser.isSet(trayOption) && !parser.isSet(managerOption))
                 remote.call(QStringLiteral("showMainWindow"));
             return 0;
         }
     }
+
+    if (!ownsService && parser.isSet(managerOption)) return 0;
 
     // Start before creating any KIO jobs, so their workers inherit our
     // per-GUI SSH_AUTH_SOCK. Previous system agent environment is preserved.
@@ -98,7 +102,9 @@ int main(int argc, char **argv)
     const bool hasForegroundAction = parser.isSet(newOption) || parser.isSet(sftpOption) ||
                                      parser.isSet(preferencesOption) || !positional.isEmpty();
     const bool startInTray = parser.isSet(trayOption) && !hasForegroundAction && window.trayActive();
-    if (!startInTray)
+    const bool managerOnly = parser.isSet(managerOption) && !hasForegroundAction;
+    if (managerOnly) app.setQuitOnLastWindowClosed(false);
+    if (!startInTray && !managerOnly)
         window.show();
     if (parser.isSet(newOption))
         QMetaObject::invokeMethod(&window, "createProfile", Qt::QueuedConnection);

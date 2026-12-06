@@ -6,6 +6,12 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QProcess>
+#include <QThread>
+#include <QDir>
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QJsonArray>
@@ -47,7 +53,7 @@ QJsonObject tool(const QString &name, const QString &description,
 
 QJsonArray tools()
 {
-    const auto id = stringProperty(QStringLiteral("Ephemeral ID from session_list; rediscover after restarting the GUI."));
+    const auto id = stringProperty(QStringLiteral("Managed SSH session ID from session_list or ssh_pty_start; rediscover after restarting the desktop host."));
     const auto profile = stringProperty(QStringLiteral("Name or path from profile_list. Uses RemminaQt saved profile and wallet; NEVER pass a password."));
     const auto remotePath = stringProperty(QStringLiteral("Remote Linux path. Spaces and shell metacharacters are quoted, not executed."));
     const auto timeout = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
@@ -57,7 +63,7 @@ QJsonArray tools()
                                       {QStringLiteral("description"), QStringLiteral("Subprocess deadline in milliseconds (1..120 seconds); output capped at 256 KiB.")}};
     QJsonArray result = {
         tool(QStringLiteral("session_list"),
-             QStringLiteral("List live SSH GUI tabs. These are existing QTermWidget sessions, not new SSH connections."),
+             QStringLiteral("List all managed desktop SSH sessions, both GUI and MCP origin, with source, input_owner, visibility, and state. Reuse an existing ID instead of opening a new connection."),
              schema({}, {}), true),
         tool(QStringLiteral("session_view"),
              QStringLiteral("Read the visible screen of one live SSH terminal; no scrollback or credentials."),
@@ -83,26 +89,31 @@ QJsonArray tools()
                                                              {QStringLiteral("default"), false}}}}), true)
     };
     const QJsonObject ptyId{{QStringLiteral("session_id"),
-                              stringProperty(QStringLiteral("ID from ssh_pty_start; scoped to this MCP server process."))}};
+                              stringProperty(QStringLiteral("ID from ssh_pty_start or session_list. Desktop-managed IDs are shared across clients; headless fallback IDs are process-local."))}};
     result.append(tool(QStringLiteral("ssh_exec"),
         QStringLiteral("Execute ONE remote shell command in a new SSH connection using a saved RemminaQt profile; noninteractive, not a GUI tab. Exit code, capped output and timeout returned. Remote commands may modify systems. Never transmit a password."),
         schema({QStringLiteral("profile"), QStringLiteral("command")},
                {{QStringLiteral("profile"), profile}, {QStringLiteral("command"), stringProperty(QStringLiteral("Remote shell command text, e.g. uname -a; run ONLY with user authorization when needed."))},
                 {QStringLiteral("timeout_ms"), timeout}}), false));
     result.append(tool(QStringLiteral("ssh_pty_start"),
-        QStringLiteral("Start an independent interactive SSH PTY using a saved profile. Reuse its ID with ssh_pty_read/write/close; it is NOT a GUI tab. Close when done; automatically closes on MCP disconnect."),
+        QStringLiteral("Start a managed interactive SSH session from a saved profile without stealing focus. On a desktop it is visible in GUI Activity Sessions and survives MCP disconnect; explicitly close it when done. Without a desktop host this fails closed unless REMMINA_QT_HEADLESS_PTY=1 explicitly enables legacy, process-local PTYs."),
         schema({QStringLiteral("profile")}, {{QStringLiteral("profile"), profile}}), false));
     result.append(tool(QStringLiteral("ssh_pty_read"),
-        QStringLiteral("Read and DRAIN up to 128 KiB of pending PTY text. Returns state, exit_code, output and output_lost. Poll after writing; output may include terminal escape sequences."),
+        QStringLiteral("Read up to 128 KiB of new retained text for an MCP-origin session using this client's own cursor; GUI-origin sessions use session_view. Returns state, exit_code (unknown=-1 for native desktop terminals), output and output_lost. GUI display is not drained."),
         schema({QStringLiteral("session_id")}, ptyId), true));
     result.append(tool(QStringLiteral("ssh_pty_write"),
-        QStringLiteral("Write literal text to an independent SSH PTY (max 8192 bytes). Include a newline to execute a command; changes the remote terminal."),
+        QStringLiteral("Write literal text to a managed SSH session (max 8192 bytes). Include a newline to execute. Rejected if the human has taken input control."),
         schema({QStringLiteral("session_id"), QStringLiteral("text")},
                {{QStringLiteral("session_id"), ptyId.value(QStringLiteral("session_id"))},
                 {QStringLiteral("text"), stringProperty(QStringLiteral("Literal text; append \n to submit a shell command."))}}), false));
     result.append(tool(QStringLiteral("ssh_pty_close"),
-        QStringLiteral("Terminate and reap an independent PTY and its SSH subprocess; does not close a GUI tab."),
+        QStringLiteral("Close a managed SSH session and its terminal, or a headless fallback PTY. Rejected when the human owns input. Only close when authorized."),
         schema({QStringLiteral("session_id")}, ptyId), false));
+    result.append(tool(QStringLiteral("session_close"),
+        QStringLiteral("Close a managed SSH session (GUI or MCP origin). Rejected when the human owns input; only close when authorized."),
+        schema({QStringLiteral("session_id")}, {{QStringLiteral("session_id"), id}}), false));
+    result.append(tool(QStringLiteral("activity_list"),
+        QStringLiteral("List current desktop-tracked noninteractive SSH/SFTP/SCP tasks without command content."), schema({}, {}), true));
     for (const QString &action : {QStringLiteral("ls"), QStringLiteral("stat"), QStringLiteral("cat"),
                                   QStringLiteral("mkdir"), QStringLiteral("rm")}) {
         const bool readOnly = action == QStringLiteral("ls") || action == QStringLiteral("stat") || action == QStringLiteral("cat");
@@ -145,6 +156,50 @@ QJsonObject resultText(const QString &value, bool error = false)
             {QStringLiteral("isError"), error}};
 }
 
+// The desktop process is the authority for interactive sessions. A desktop
+// client must never silently create an independent PTY if that host fails.
+bool graphicalEnvironment()
+{
+    return !qEnvironmentVariableIsEmpty("DISPLAY") || !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+}
+
+bool desktopHostPresent()
+{
+    auto bus = QDBusConnection::sessionBus();
+    auto *iface = bus.interface();
+    if (!bus.isConnected() || !iface) return false;
+    const auto registered = iface->isServiceRegistered(QStringLiteral("org.remmina.RemminaQt"));
+    return registered.isValid() && registered.value();
+}
+
+bool ensureDesktopHost()
+{
+    if (!desktopHostPresent()) {
+        if (!graphicalEnvironment() || !QDBusConnection::sessionBus().isConnected()) return false;
+        const QString app = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("remmina-qt"));
+        if (!QFileInfo(app).isExecutable()) return false;
+        QProcess child;
+        child.setProgram(app);
+        child.setArguments({QStringLiteral("--session-manager")});
+        // A GUI subprocess must never inherit the MCP JSON-RPC stdout pipe.
+        child.setStandardInputFile(QProcess::nullDevice());
+        child.setStandardOutputFile(QProcess::nullDevice());
+        child.setStandardErrorFile(QProcess::nullDevice());
+        if (!child.startDetached()) return false;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    do {
+        if (desktopHostPresent()) {
+            QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
+                               QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
+            if (gui.isValid()) return true;
+        }
+        QThread::msleep(40);
+    } while (timer.elapsed() < 5000);
+    return false;
+}
+
 QJsonObject runTool(const QString &name, const QJsonObject &args)
 {
     if (name == QStringLiteral("profile_list")) {
@@ -177,7 +232,13 @@ QJsonObject runTool(const QString &name, const QJsonObject &args)
     if (name != QStringLiteral("session_list") &&
         name != QStringLiteral("session_view") &&
         name != QStringLiteral("session_send") &&
-        name != QStringLiteral("session_key"))
+        name != QStringLiteral("session_key") &&
+        name != QStringLiteral("session_close") &&
+        name != QStringLiteral("ssh_pty_start") &&
+        name != QStringLiteral("ssh_pty_read") &&
+        name != QStringLiteral("ssh_pty_write") &&
+        name != QStringLiteral("ssh_pty_close") &&
+        name != QStringLiteral("activity_list"))
         return resultText(QStringLiteral("unknown tool"), true);
 
     QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"),
@@ -186,6 +247,28 @@ QJsonObject runTool(const QString &name, const QJsonObject &args)
     if (!gui.isValid())
         return resultText(QStringLiteral("Remmina Qt GUI is not running on this user's session bus"), true);
 
+    if (name == QStringLiteral("ssh_pty_start")) {
+        const QString profile = args.value(QStringLiteral("profile")).toString().trimmed();
+        if (profile.isEmpty()) return resultText(QStringLiteral("profile is required"), true);
+        const QDBusReply<QString> reply = gui.call(QStringLiteral("agentSessionStart"), profile);
+        if (!reply.isValid()) return resultText(reply.error().message(), true);
+        const auto data = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        return data.contains(QStringLiteral("error")) ? resultText(data.value(QStringLiteral("error")).toString(), true)
+            : resultText(reply.value(), data.isEmpty());
+    }
+    if (name == QStringLiteral("activity_list")) {
+        const QDBusReply<QStringList> reply = gui.call(QStringLiteral("agentTaskList"));
+        if (!reply.isValid()) return resultText(reply.error().message(), true);
+        QJsonArray tasks;
+        for (const auto &line : reply.value()) {
+            const auto f = line.split(QLatin1Char('\t'));
+            if (f.size() != 3) continue;
+            tasks.append(QJsonObject{{QStringLiteral("id"), f.at(0)},
+                                     {QStringLiteral("profile"), f.at(1)},
+                                     {QStringLiteral("kind"), f.at(2)}});
+        }
+        return resultText(QString::fromUtf8(QJsonDocument(tasks).toJson(QJsonDocument::Compact)));
+    }
     const QDBusReply<QStringList> listed = gui.call(QStringLiteral("agentSessionList"));
     if (!listed.isValid()) return resultText(listed.error().message(), true);
     if (name == QStringLiteral("session_list")) {
@@ -196,7 +279,10 @@ QJsonObject runTool(const QString &name, const QJsonObject &args)
             sessions.append(QJsonObject{{QStringLiteral("id"), fields.at(0)},
                                         {QStringLiteral("profile"), fields.at(1)},
                                         {QStringLiteral("title"), fields.at(2)},
-                                        {QStringLiteral("state"), fields.mid(3).join(QStringLiteral("\t"))}});
+                                        {QStringLiteral("state"), fields.at(3)},
+                                        {QStringLiteral("source"), fields.value(4, QStringLiteral("gui"))},
+                                        {QStringLiteral("input_owner"), fields.value(5, QStringLiteral("shared"))},
+                                        {QStringLiteral("visibility"), fields.value(6, QStringLiteral("visible"))}});
         }
         return resultText(QString::fromUtf8(QJsonDocument(sessions).toJson(QJsonDocument::Compact)));
     }
@@ -208,6 +294,28 @@ QJsonObject runTool(const QString &name, const QJsonObject &args)
     }
     if (!found) return resultText(QStringLiteral("SSH session not found; call session_list again"), true);
 
+    if (name == QStringLiteral("ssh_pty_read")) {
+        const QDBusReply<QString> reply = gui.call(QStringLiteral("agentSessionRead"), id, args.value(QStringLiteral("_cursor")).toInteger());
+        if (!reply.isValid()) return resultText(reply.error().message(), true);
+        const auto data = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        return data.contains(QStringLiteral("error")) ? resultText(data.value(QStringLiteral("error")).toString(), true)
+            : resultText(reply.value(), data.isEmpty());
+    }
+    if (name == QStringLiteral("ssh_pty_close") || name == QStringLiteral("session_close")) {
+        const QDBusReply<bool> reply = gui.call(QStringLiteral("agentSessionClose"), id);
+        return !reply.isValid() ? resultText(reply.error().message(), true)
+            : reply.value() ? resultText(QStringLiteral("Session closed"))
+                            : resultText(QStringLiteral("Session unavailable or human owns input"), true);
+    }
+    if (name == QStringLiteral("ssh_pty_write")) {
+        const QString value = args.value(QStringLiteral("text")).toString();
+        const auto bytes = value.toUtf8().size();
+        if (bytes < 1 || bytes > 8192) return resultText(QStringLiteral("text must be 1..8192 UTF-8 bytes"), true);
+        const QDBusReply<bool> reply = gui.call(QStringLiteral("agentSessionSend"), id, value);
+        if (!reply.isValid()) return resultText(reply.error().message(), true);
+        if (!reply.value()) return resultText(QStringLiteral("Session closed or human owns input"), true);
+        return resultText(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("bytes_written"), int(bytes)}}).toJson(QJsonDocument::Compact)));
+    }
     if (name == QStringLiteral("session_view")) {
         const QDBusReply<QString> reply = gui.call(QStringLiteral("agentSessionView"), id);
         return reply.isValid() ? resultText(reply.value())
@@ -220,14 +328,14 @@ QJsonObject runTool(const QString &name, const QJsonObject &args)
         const QDBusReply<bool> reply = gui.call(QStringLiteral("agentSessionSend"), id, value);
         return !reply.isValid() ? resultText(reply.error().message(), true)
              : reply.value() ? resultText(QStringLiteral("Text sent. Use session_key with Enter to execute."))
-                             : resultText(QStringLiteral("Session closed"), true);
+                             : resultText(QStringLiteral("Session closed or human owns input"), true);
     }
     const QString key = args.value(QStringLiteral("key")).toString();
     if (key.isEmpty()) return resultText(QStringLiteral("key is required"), true);
     const QDBusReply<bool> reply = gui.call(QStringLiteral("agentSessionKey"), id, key);
     return !reply.isValid() ? resultText(reply.error().message(), true)
          : reply.value() ? resultText(QStringLiteral("Key sent"))
-                         : resultText(QStringLiteral("Session closed or unsupported key"), true);
+                         : resultText(QStringLiteral("Session closed, human owns input, or unsupported key"), true);
 }
 
 class McpServer final : public QObject {
@@ -241,6 +349,72 @@ private:
     McpOperations remoteOperations;
     QSocketNotifier notifier;
     QByteArray pending;
+    QHash<QString, qint64> sessionReadOffsets;
+
+    QJsonObject callTool(const QString &name, const QJsonObject &args)
+    {
+        if (name == QStringLiteral("ssh_pty_start")) {
+            if (desktopHostPresent() || graphicalEnvironment()) {
+                if (!ensureDesktopHost())
+                    return resultText(QStringLiteral("Cannot reach desktop Session Manager; refusing to create an invisible SSH session"), true);
+                return runTool(name, args);
+            }
+            if (qEnvironmentVariableIntValue("REMMINA_QT_HEADLESS_PTY") == 1)
+                return remoteOperations.call(name, args);
+            return resultText(QStringLiteral("No desktop Session Manager available. Start RemminaQt in the desktop session; for intentional headless-only work set REMMINA_QT_HEADLESS_PTY=1 or use ssh_exec."), true);
+        }
+        if (name == QStringLiteral("ssh_pty_read") || name == QStringLiteral("ssh_pty_write") ||
+            name == QStringLiteral("ssh_pty_close")) {
+            const QString id = args.value(QStringLiteral("session_id")).toString();
+            if (id.startsWith(QStringLiteral("pty-"))) return remoteOperations.call(name, args);
+            if (name == QStringLiteral("ssh_pty_read")) {
+                auto query = args;
+                query.insert(QStringLiteral("_cursor"), sessionReadOffsets.value(id, 0));
+                const auto result = runTool(name, query);
+                if (!result.value(QStringLiteral("isError")).toBool()) {
+                    const auto payload = result.value(QStringLiteral("content")).toArray().at(0).toObject();
+                    const auto data = QJsonDocument::fromJson(payload.value(QStringLiteral("text")).toString().toUtf8()).object();
+                    if (data.contains(QStringLiteral("next_offset"))) {
+                        if (sessionReadOffsets.size() >= 128 && !sessionReadOffsets.contains(id)) sessionReadOffsets.clear();
+                        sessionReadOffsets.insert(id, data.value(QStringLiteral("next_offset")).toInteger());
+                    }
+                } else sessionReadOffsets.remove(id);
+                return result;
+            }
+            const auto result = runTool(name, args);
+            if (name == QStringLiteral("ssh_pty_close") && !result.value(QStringLiteral("isError")).toBool())
+                sessionReadOffsets.remove(id);
+            return result;
+        }
+        if (name == QStringLiteral("session_close") && args.value(QStringLiteral("session_id")).toString().startsWith(QStringLiteral("pty-")))
+            return remoteOperations.call(QStringLiteral("ssh_pty_close"), args);
+        if (name == QStringLiteral("session_list")) {
+            if (!desktopHostPresent() && !graphicalEnvironment())
+                return remoteOperations.listPtys();
+            if (!desktopHostPresent()) return resultText(QStringLiteral("[]"));
+            return runTool(name, args);
+        }
+        if (name == QStringLiteral("activity_list") && !desktopHostPresent())
+            return resultText(QStringLiteral("[]"));
+        if (!McpOperations::supports(name)) return runTool(name, args);
+        // Temporary operations remain noninteractive and bounded. Track metadata
+        // in the desktop host, never remote command text or credentials.
+        QString taskId;
+        if ((desktopHostPresent() || graphicalEnvironment()) && ensureDesktopHost()) {
+            QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
+                               QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
+            const QDBusReply<QString> task = gui.call(QStringLiteral("agentTaskStart"), name,
+                args.value(QStringLiteral("profile")).toString());
+            if (task.isValid()) taskId = task.value();
+        }
+        const auto result = remoteOperations.call(name, args);
+        if (!taskId.isEmpty()) {
+            QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
+                               QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
+            gui.call(QDBus::NoBlock, QStringLiteral("agentTaskFinish"), taskId);
+        }
+        return result;
+    }
 
     static void writeJson(const QJsonObject &message)
     {
@@ -292,7 +466,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is RemminaQt, the independent Qt-based fork (ifloppy/remmina-qt), NOT upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; prefer existing GUI sessions via session_list/view/send/key, otherwise ssh_exec or ssh_pty_* on saved profiles. Remote file tools are sftp_* (SSH remote shell and SCP, no SSHFS). Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral("This is RemminaQt, the independent Qt-based fork (ifloppy/remmina-qt), NOT upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Remote file tools are sftp_* (SSH remote shell and SCP, no SSHFS). Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("remmina-qt-mcp")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {
@@ -307,9 +481,7 @@ private:
                 return;
             }
             const QJsonObject args = params.value(QStringLiteral("arguments")).toObject();
-            reply(id, McpOperations::supports(name)
-                          ? remoteOperations.call(name, args)
-                          : runTool(name, args));
+            reply(id, callTool(name, args));
         } else {
             error(id, -32601, QStringLiteral("Method not found"));
         }
@@ -344,7 +516,7 @@ int main(int argc, char **argv)
 #ifdef REMMINA_QT_VERSION
     app.setApplicationVersion(QStringLiteral(REMMINA_QT_VERSION));
 #else
-    app.setApplicationVersion(QStringLiteral("0.18.0"));
+    app.setApplicationVersion(QStringLiteral("0.20.0"));
 #endif
     McpServer server;
     return app.exec();

@@ -76,6 +76,10 @@ int main(int argc, char **argv)
     if (!visible.contains(QStringLiteral("VISIBLE_AGENT_READY")))
         return 4;
 
+    page.setInputOwner(QStringLiteral("user"));
+    if (page.sendAgentText(QStringLiteral("must not be sent")) ||
+        page.sendAgentKey(QStringLiteral("Enter"))) return 13;
+    page.setInputOwner(QStringLiteral("mcp"));
     if (!page.sendAgentText(QStringLiteral("hello agent")))
         return 5;
     if (!page.sendAgentKey(QStringLiteral("Enter")))

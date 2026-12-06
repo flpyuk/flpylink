@@ -23,10 +23,10 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 - `MainWindow`: connection management, search, groups/tags, tray and app actions.
 - `ProfileDocument` / `ProfileModel`: conservative Remmina profile compatibility.
 - `ProfileEditor`: Qt editor for migrated/common profile options.
-- `SessionWindow`: shared tabbed native-session container.
+- `SessionWindow`: shared tabbed native-session container; `SessionManager`: authoritative desktop SSH registry for both GUI and MCP, with background attach and human input control.
 - `SshSessionPage`: QTermWidget + system OpenSSH, including the shared-GUI-session agent surface.
 - `SftpSessionPage`: KIO file manager, transfer queue, remote-first copy/move, asynchronous directory browsing and cache without FUSE mounts.
-- `remmina-qt-mcp`: the sole stdio AI bridge, with saved-profile discovery, existing GUI SSH tabs, independent SSH exec/PTY and SCP/remote-file tools ([guide](../docs/MCP.md)).
+- `remmina-qt-mcp`: the sole stdio AI bridge, with saved-profile discovery, unified desktop SSH sessions, bounded SSH exec and SCP/remote-file tools ([guide](../docs/MCP.md)).
 - `remmina-qt-askpass`: selectable KWallet / Secret Service bridge for OpenSSH and non-interactive MCP authentication.
 
 ## Tests
@@ -35,7 +35,7 @@ The build intentionally uses repository-private Qt/KIO/QTermWidget development d
 ctest --test-dir build-qt --output-on-failure
 ```
 
-The hermetic suite includes a fake-SSH QTermWidget test, stdio MCP protocol tests, independent SSH/PTY/SCP fake-process tests, and an isolated D-Bus/MCP shared-GUI-session integration test. `dev/test-servers/up.sh` starts optional rootless OpenSSH/XRDP/TigerVNC fixtures for manual network integration.
+The hermetic suite includes a fake-SSH QTermWidget test, stdio MCP protocol tests, headless SSH/PTY/SCP fake-process tests, and an isolated D-Bus/MCP shared-GUI-session integration test. `dev/test-servers/up.sh` starts optional rootless OpenSSH/XRDP/TigerVNC fixtures for manual network integration.
 
 ## Current boundary
 

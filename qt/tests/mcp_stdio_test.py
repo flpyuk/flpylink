@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     assert by_id[1]["result"]["protocolVersion"] == "2025-06-18"
     names = {tool["name"] for tool in by_id[3]["result"]["tools"]}
     assert names == {"profile_list", "profile_show", "session_list", "session_view",
-                     "session_send", "session_key", "ssh_exec", "ssh_pty_start",
+                     "session_send", "session_key", "session_close", "activity_list", "ssh_exec", "ssh_pty_start",
                      "ssh_pty_read", "ssh_pty_write", "ssh_pty_close", "sftp_ls",
                      "sftp_stat", "sftp_cat", "sftp_mkdir", "sftp_rm", "sftp_cp",
                      "sftp_mv", "sftp_get", "sftp_put"}, names

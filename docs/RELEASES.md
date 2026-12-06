@@ -21,3 +21,7 @@ The source tree remains the authoritative source for license and build instructi
 - [v0.16.0 release notes](releases/v0.16.0.md)
 
 v0.16.0 is the first public Remmina Qt release and establishes the SSH/SFTP-focused baseline before native RDP work begins.
+
+## Unified Session Manager
+
+- [v0.20.0 release notes](releases/v0.20.0.md)

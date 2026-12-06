@@ -1,5 +1,5 @@
 pkgname=remmina-qt
-pkgver=0.19.0
+pkgver=0.20.0
 pkgrel=1
 pkgdesc='Qt/KDE remote desktop client derived from Remmina'
 arch=('x86_64')

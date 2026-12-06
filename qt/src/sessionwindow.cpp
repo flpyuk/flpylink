@@ -2,6 +2,8 @@
 
 #include "preferencesdocument.h"
 #include "sshsessionpage.h"
+#include "sessionmanager.h"
+#include <QJsonDocument>
 #ifdef REMMINA_HAVE_KIO
 #include "sftpsessionpage.h"
 #endif
@@ -140,73 +142,105 @@ void SessionWindow::openRdpSession(const RemminaProfile &profile)
 void SessionWindow::openRdpSession(const RemminaProfile &) {}
 #endif
 
+QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
+                                           const QStringList &environment, const QString &executable)
+{
+    // Do not steal focus or create a visible window. The user can attach from
+    // the main session manager; it is the very same QTermWidget and SSH process.
+    PreferencesDocument preferences;
+    preferences.load();
+    const QString key = registryKeyFor(profile, preferences.integerValue(QStringLiteral("tab_mode"), 0));
+    SessionWindow *window = key.isEmpty() ? nullptr : sessionWindows().value(key);
+    if (!window) {
+        window = new SessionWindow(key);
+        if (!key.isEmpty()) sessionWindows().insert(key, window);
+    }
+    return window->addSshSession(profile, arguments, environment, executable, false);
+}
+
 QStringList SessionWindow::agentSshSessions()
 {
     QStringList result;
-    for (QWidget *top : QApplication::topLevelWidgets()) {
-        auto *window = qobject_cast<SessionWindow *>(top);
-        if (!window || !window->m_tabs) continue;
-        for (int i = 0; i < window->m_tabs->count(); ++i) {
-            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
-            if (!page) continue;
-            const bool active = window->isActiveWindow() && window->m_tabs->currentIndex() == i;
-            const QString state = page->agentSessionRunning()
-                ? (active ? QStringLiteral("active") : QStringLiteral("background"))
-                : QStringLiteral("ended");
-            auto field = [](QString value) {
-                value.replace(QLatin1Char('\t'), QLatin1Char(' '));
-                value.replace(QLatin1Char('\n'), QLatin1Char(' '));
-                value.replace(QLatin1Char('\r'), QLatin1Char(' '));
-                return value;
-            };
-            result << QStringLiteral("%1\t%2\t%3\t%4")
-                          .arg(page->agentSessionId(), field(page->profile().name),
-                               field(page->displayName()), state);
-        }
+    for (const auto &entry : SessionManager::instance().all()) {
+        auto *window = entry.window.data();
+        auto *page = entry.page.data();
+        if (!window || !page) continue;
+        const int index = window->m_tabs->indexOf(page);
+        if (index < 0) continue;
+        const bool active = window->isActiveWindow() && window->m_tabs->currentIndex() == index;
+        const QString state = page->agentSessionRunning()
+            ? (active ? QStringLiteral("active") : QStringLiteral("background"))
+            : QStringLiteral("ended");
+        auto field = [](QString value) {
+            value.replace(QLatin1Char('\t'), QLatin1Char(' '));
+            value.replace(QLatin1Char('\n'), QLatin1Char(' '));
+            value.replace(QLatin1Char('\r'), QLatin1Char(' '));
+            return value;
+        };
+        result << QStringLiteral("%1\t%2\t%3\t%4\t%5\t%6\t%7")
+            .arg(page->agentSessionId(), field(page->profile().name), field(page->displayName()), state,
+                 page->agentOrigin() ? QStringLiteral("mcp") : QStringLiteral("gui"),
+                 page->inputOwner(), window->isVisible() ? QStringLiteral("visible") : QStringLiteral("hidden"));
     }
+    result.sort();
     return result;
 }
 
-QString SessionWindow::agentSshVisibleText(const QString &sessionId)
+QString SessionWindow::agentSshVisibleText(const QString &id)
 {
-    for (QWidget *top : QApplication::topLevelWidgets()) {
-        auto *window = qobject_cast<SessionWindow *>(top);
-        if (!window || !window->m_tabs) continue;
-        for (int i = 0; i < window->m_tabs->count(); ++i) {
-            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
-            if (page && page->agentSessionId() == sessionId)
-                return page->visibleTerminalText();
-        }
-    }
-    return {};
+    const auto entry = SessionManager::instance().find(id);
+    return entry.page ? entry.page->visibleTerminalText() : QString();
 }
 
-bool SessionWindow::agentSshSendText(const QString &sessionId, const QString &text)
+bool SessionWindow::agentSshSendText(const QString &id, const QString &text)
 {
-    for (QWidget *top : QApplication::topLevelWidgets()) {
-        auto *window = qobject_cast<SessionWindow *>(top);
-        if (!window || !window->m_tabs) continue;
-        for (int i = 0; i < window->m_tabs->count(); ++i) {
-            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
-            if (page && page->agentSessionId() == sessionId)
-                return page->sendAgentText(text);
-        }
-    }
-    return false;
+    const auto entry = SessionManager::instance().find(id);
+    return entry.page && entry.page->sendAgentText(text);
 }
 
-bool SessionWindow::agentSshSendKey(const QString &sessionId, const QString &key)
+bool SessionWindow::agentSshSendKey(const QString &id, const QString &key)
 {
-    for (QWidget *top : QApplication::topLevelWidgets()) {
-        auto *window = qobject_cast<SessionWindow *>(top);
-        if (!window || !window->m_tabs) continue;
-        for (int i = 0; i < window->m_tabs->count(); ++i) {
-            auto *page = qobject_cast<SshSessionPage *>(window->m_tabs->widget(i));
-            if (page && page->agentSessionId() == sessionId)
-                return page->sendAgentKey(key);
-        }
-    }
-    return false;
+    const auto entry = SessionManager::instance().find(id);
+    return entry.page && entry.page->sendAgentKey(key);
+}
+
+QString SessionWindow::agentSshRead(const QString &id, qint64 offset)
+{
+    const auto entry = SessionManager::instance().find(id);
+    const QJsonObject result = entry.page ? entry.page->agentOutputSince(offset)
+        : QJsonObject{{QStringLiteral("error"), QStringLiteral("Session not found")}};
+    return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
+}
+
+bool SessionWindow::agentSshClose(const QString &id, bool userInitiated)
+{
+    const auto entry = SessionManager::instance().find(id);
+    if (!entry.window || !entry.page) return false;
+    // The user's takeover is authoritative, including against a remote close.
+    if (!userInitiated && entry.page->inputOwner() == QStringLiteral("user")) return false;
+    const int index = entry.window->m_tabs->indexOf(entry.page);
+    if (index < 0) return false;
+    entry.window->closeTab(index);
+    return true;
+}
+
+bool SessionWindow::agentSshAttach(const QString &id)
+{
+    const auto entry = SessionManager::instance().find(id);
+    if (!entry.window || !entry.page) return false;
+    entry.window->m_tabs->setCurrentWidget(entry.page);
+    entry.window->showNormal();
+    entry.window->raise();
+    entry.window->activateWindow();
+    return true;
+}
+
+bool SessionWindow::agentSshControl(const QString &id, const QString &owner)
+{
+    const auto entry = SessionManager::instance().find(id);
+    if (!entry.page) return false;
+    entry.page->setInputOwner(owner);
+    return true;
 }
 
 SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
@@ -271,12 +305,16 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
     return QMainWindow::eventFilter(watched, event);
 }
 
-void SessionWindow::addSshSession(const RemminaProfile &profile)
+QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList arguments,
+                                     QStringList environment, QString executable, bool select)
 {
-    auto *page = new SshSessionPage(profile, m_tabs);
+    auto *page = new SshSessionPage(profile, m_tabs, std::move(arguments), std::move(environment), std::move(executable));
+    const QString id = page->agentSessionId();
+    SessionManager::instance().add(id, this, page);
+    connect(page, &QObject::destroyed, [id] { SessionManager::instance().remove(id); });
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("utilities-terminal")),
-                                     page->displayName());
-    m_tabs->setCurrentIndex(index);
+                                     (page->agentOrigin() ? QStringLiteral("[AI] ") : QString()) + page->displayName());
+    if (select) m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &SshSessionPage::displayTitleChanged, this,
             [this, page](const QString &title) {
@@ -298,6 +336,7 @@ void SessionWindow::addSshSession(const RemminaProfile &profile)
             [this](const RemminaProfile &requested) { addSftpSession(requested); });
 #endif
     updateWindowTitle();
+    return id;
 }
 
 #ifdef REMMINA_HAVE_KIO
@@ -443,6 +482,14 @@ void SessionWindow::setupMenus()
     auto *manager = sessionMenu->addAction(QIcon::fromTheme("network-server"), tr("打开连接管理器…"));
     manager->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
     connect(manager, &QAction::triggered, this, &SessionWindow::showConnectionManager);
+    auto *live = sessionMenu->addAction(QIcon::fromTheme("view-list-details"), tr("活动 SSH 会话…"));
+    connect(live, &QAction::triggered, this, [] {
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->inherits("MainWindow")) {
+                QMetaObject::invokeMethod(widget, "showSessionManager", Qt::QueuedConnection);
+                break;
+            }
+    });
     auto *clone = sessionMenu->addAction(QIcon::fromTheme("tab-duplicate"), tr("克隆当前会话"));
     clone->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")));
     connect(clone, &QAction::triggered, this, &SessionWindow::cloneCurrentSession);
@@ -502,6 +549,8 @@ void SessionWindow::closeTab(int index)
     QWidget *page = m_tabs->widget(index);
     if (!page)
         return;
+    if (auto *ssh = qobject_cast<SshSessionPage *>(page))
+        SessionManager::instance().remove(ssh->agentSessionId());
     m_tabs->removeTab(index);
     page->deleteLater();
     if (m_tabs->count() == 0)

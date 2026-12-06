@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QWidget>
+#include <QByteArray>
+#include <QStringList>
+#include <QJsonObject>
 
 #include "profilemodel.h"
 
@@ -12,7 +15,13 @@ class SshSessionPage final : public QWidget {
     Q_OBJECT
 
 public:
-    explicit SshSessionPage(RemminaProfile profile, QWidget *parent = nullptr);
+    explicit SshSessionPage(RemminaProfile profile, QWidget *parent = nullptr,
+                            QStringList agentArguments = {}, QStringList agentEnvironment = {},
+                            QString agentExecutable = {});
+    bool agentOrigin() const { return !m_agentExecutable.isEmpty(); }
+    QString inputOwner() const { return m_inputOwner; }
+    void setInputOwner(const QString &owner);
+    QJsonObject agentOutputSince(qint64 offset) const;
     const RemminaProfile &profile() const { return m_profile; }
     QString displayName() const;
     QString agentSessionId() const { return m_agentSessionId; }
@@ -58,4 +67,9 @@ private:
     bool m_askpassDialogOpen = false;
     bool m_running = false;
     QString m_agentSessionId;
+    QStringList m_agentArguments, m_agentEnvironment;
+    QString m_agentExecutable;
+    QString m_inputOwner = QStringLiteral("shared");
+    QByteArray m_agentOutput;
+    qint64 m_agentOutputEnd = 0;
 };

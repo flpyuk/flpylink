@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QStringList>
+#include <QHash>
 
 class QAction;
 class QLabel;
@@ -31,6 +32,14 @@ public slots:
     Q_SCRIPTABLE void createProfile();
     Q_SCRIPTABLE void showPreferences();
     Q_SCRIPTABLE QStringList agentSessionList();
+    Q_SCRIPTABLE QString agentSessionStart(const QString &profile);
+    Q_SCRIPTABLE QString agentSessionRead(const QString &sessionId, qlonglong offset);
+    Q_SCRIPTABLE bool agentSessionClose(const QString &sessionId);
+    Q_SCRIPTABLE bool agentSessionAttach(const QString &sessionId);
+    Q_SCRIPTABLE QString agentTaskStart(const QString &kind, const QString &profile);
+    Q_SCRIPTABLE void agentTaskFinish(const QString &id);
+    Q_SCRIPTABLE QStringList agentTaskList();
+    void showSessionManager();
     Q_SCRIPTABLE QString agentSessionView(const QString &sessionId);
     Q_SCRIPTABLE bool agentSessionSend(const QString &sessionId, const QString &text);
     Q_SCRIPTABLE bool agentSessionKey(const QString &sessionId, const QString &key);
@@ -60,6 +69,7 @@ private:
     const RemminaProfile *selectedProfile() const;
     void launchBackend(const QStringList &arguments) const;
 
+    QHash<QString, QString> m_agentTasks;
     QString m_backend;
     ProfileModel *m_model = nullptr;
     ProfileFilterModel *m_proxy = nullptr;

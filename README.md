@@ -9,10 +9,10 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 [![Debian 13 CI/CD](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml/badge.svg)](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml)
 [![License](https://img.shields.io/badge/license-GPL--2.0%2B-blue)](COPYING)
 
-**Latest release: v0.16.0 · `main` development version: 0.18.0**
+**Version: 0.20.0** · [Releases](https://github.com/ifloppy/remmina-qt/releases)
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
-- MCP-only AI integration (`remmina-qt-mcp`) for saved profiles, live GUI terminals, independent SSH commands/PTYs and remote file operations without exposing saved credentials.
+- MCP-only AI integration (`remmina-qt-mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
 - Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.
 - Remmina-compatible groups and `labels=` tags.
@@ -22,7 +22,7 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 | Protocol | Status | Backend |
 |---|---|---|
 | SSH | ✅ Native | Qt + QTermWidget + OpenSSH |
-| SFTP | ✅ Native | Qt + KIO + SSHFS for external drag-out |
+| SFTP | ✅ Native | Qt + KIO |
 | RDP | ✅ Native MVP | Qt + FreeRDP 3; direct sessions, framebuffer, mouse/keyboard, saved password, certificate prompt |
 | VNC | ✅ Native MVP | Qt + LibVNCClient; framebuffer, mouse/keyboard and saved password |
 | SPICE | 🛠 Planned | Native Qt session page planned |
@@ -49,21 +49,21 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - **SFTP file manager** with back/forward/home navigation, mouse side buttons, Enter-to-open, upload/download, rename, delete and context menus; same-host copy/move prefer remote server-side operations instead of download/re-upload relays.
 - **Remote file edit sync**: files opened through SFTP are watched locally; changed content is offered for upload when Remmina becomes active again, with a remote-change conflict check before overwrite.
 - **Transfer queue** with size, transferred bytes, live speed, ETA, progress, pause/resume/cancel and a resizable pane.
-- **External SFTP drag-out** through a read-only SSHFS-backed local `file://` path, avoiding a second Dolphin/KIO login.
+- **Unified SSH Session Manager** with background terminals, shared session IDs across MCP clients, terminal attachment and human input takeover. Temporary SSH/SCP activity is listed separately.
 - **Single-instance + tray integration** for Plasma desktop use.
 
 ## AI integration (MCP only)
 
-RemminaQt exposes one local **stdio MCP server**: `remmina-qt-mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, existing GUI SSH tabs, independent SSH commands and PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
+RemminaQt exposes one local **stdio MCP server**: `remmina-qt-mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
 
-Register the installed `/usr/bin/remmina-qt-mcp` as a **stdio server** in your trusted MCP client. GUI SSH tabs require the same desktop user's D-Bus session. See [MCP integration](docs/MCP.md).
+Register the installed `/usr/bin/remmina-qt-mcp` as a **stdio server** in your trusted MCP client. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
 
 ## Install
 
-Binary CI/CD now targets **Debian 13 amd64** using only Debian 13 system development/runtime packages. KDE Plasma / Wayland remains the primary desktop test environment.
+Binary CI/CD targets **Debian 13 amd64** and **Arch Linux x86_64** using system development/runtime packages. KDE Plasma / Wayland remains the primary desktop test environment.
 
 ```bash
-sudo apt install ./remmina-qt_0.16.0_amd64.deb
+sudo apt install ./remmina-qt_0.20.0_amd64.deb
 ```
 
 The package conflicts with and replaces the APT `remmina` / `remmina-common` packages. User profiles and Secret Service credentials are stored outside the package and are not removed by the package transaction.

@@ -2,6 +2,9 @@
 """Exercise MCP against an actual offscreen Remmina Qt GUI and fake SSH PTY."""
 import json
 import os
+import re
+import shutil
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -84,6 +87,57 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
             missing = rpc("tools/call", {"name": "session_view",
                                           "arguments": {"session_id": "stale-session"}})
             assert missing["isError"] is True
+            # Every rpc() launches a fresh MCP process. The managed PTY must
+            # outlive the creating stdio client and remain visible to the GUI.
+            start = rpc("tools/call", {"name": "ssh_pty_start",
+                                       "arguments": {"profile": str(profile)}})
+            assert not start["isError"], start
+            managed = json.loads(start["content"][0]["text"])
+            assert managed["managed"] is True, managed
+            mid = managed["session_id"]
+            assert mid.startswith("ssh-") and mid != session_id
+            listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
+            sessions = json.loads(listing["content"][0]["text"])
+            by_id = {entry["id"]: entry for entry in sessions}
+            assert by_id[session_id]["source"] == "gui", by_id
+            assert by_id[mid]["source"] == "mcp", by_id
+            assert by_id[mid]["input_owner"] == "mcp", by_id
+            def managed_call(name, **kwargs):
+                return rpc("tools/call", {"name": name, "arguments": {"session_id": mid, **kwargs}})
+            out = ""
+            for _ in range(60):
+                r = managed_call("ssh_pty_read")
+                assert not r["isError"], r
+                out += json.loads(r["content"][0]["text"])["output"]
+                if "READY_MCP_GUI" in out: break
+                time.sleep(0.06)
+            assert "READY_MCP_GUI" in out, out
+            # Another client starts at its own cursor and sees retained output.
+            independent = managed_call("ssh_pty_read")
+            assert "READY_MCP_GUI" in json.loads(independent["content"][0]["text"])["output"], independent
+            written = managed_call("ssh_pty_write", text="unified-pty\n")
+            assert not written["isError"], written
+            for _ in range(60):
+                r = managed_call("session_view")
+                assert not r["isError"], r
+                if "MCP_ECHO:unified-pty" in r["content"][0]["text"]: break
+                time.sleep(0.06)
+            assert "MCP_ECHO:unified-pty" in r["content"][0]["text"], r
+            # A second operation uses the same terminal, not a second connection.
+            assert not managed_call("session_send", text="unified-key")["isError"]
+            assert not managed_call("session_key", key="Enter")["isError"]
+            for _ in range(60):
+                r = managed_call("session_view")
+                if "MCP_ECHO:unified-key" in r["content"][0]["text"]: break
+                time.sleep(0.06)
+            assert "MCP_ECHO:unified-key" in r["content"][0]["text"], r
+            # GUI-created sessions retain the previous visible-screen-only policy.
+            assert rpc("tools/call", {"name": "ssh_pty_read",
+                       "arguments": {"session_id": session_id}})["isError"]
+            assert not managed_call("ssh_pty_close")["isError"]
+            listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
+            assert mid not in {e["id"] for e in json.loads(listing["content"][0]["text"])}
+            assert session_id in {e["id"] for e in json.loads(listing["content"][0]["text"])}
         finally:
             gui.terminate()
             try:
@@ -91,5 +145,41 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
             except subprocess.TimeoutExpired:
                 gui.kill()
                 gui.wait(timeout=3)
+
+    # Auto-start an invisible desktop host after the original GUI has exited.
+    if shutil.which("dbus-send"):
+        env["DISPLAY"] = ":remmina-test-offscreen"
+        pid = None
+        try:
+            start = rpc("tools/call", {"name": "ssh_pty_start", "arguments": {"profile": str(profile)}})
+            # Fetch the owner PID on this isolated test bus for cleanup even
+            # when the subsequent assertions fail.
+            reply = subprocess.run(["dbus-send", "--session", "--print-reply",
+                "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus.GetConnectionUnixProcessID",
+                "string:org.remmina.RemminaQt"], env=env, capture_output=True, text=True)
+            match = re.search(r"uint32\s+(\d+)", reply.stdout)
+            if match: pid = int(match.group(1))
+            assert not start["isError"], start
+            assert pid, reply.stderr
+            mid = json.loads(start["content"][0]["text"])["session_id"]
+            listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
+            by_id = {e["id"]: e for e in json.loads(listing["content"][0]["text"])}
+            assert by_id[mid]["source"] == "mcp" and by_id[mid]["visibility"] == "hidden", by_id
+            # D-Bus attach is the same operation the manager's Open Terminal
+            # button invokes; it reveals the existing widget without reconnecting.
+            attached = subprocess.run(["dbus-send", "--session", "--print-reply",
+                "--dest=org.remmina.RemminaQt", "/RemminaQt",
+                "org.remmina.RemminaQt.agentSessionAttach", "string:" + mid],
+                env=env, capture_output=True, text=True)
+            assert "boolean true" in attached.stdout, attached.stderr
+            listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
+            by_id = {e["id"]: e for e in json.loads(listing["content"][0]["text"])}
+            assert by_id[mid]["visibility"] == "visible", by_id
+            assert not rpc("tools/call", {"name": "session_close", "arguments": {"session_id": mid}})["isError"]
+        finally:
+            if pid:
+                try: os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError: pass
 
 print("Remmina MCP GUI shared-session smoke test passed")

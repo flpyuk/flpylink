@@ -17,9 +17,11 @@ public:
 
     static bool supports(const QString &name);
     QJsonObject call(const QString &name, const QJsonObject &args);
+    QJsonObject listPtys();
 
 private:
     struct PtySession {
+        QString profile;
         int master = -1;
         qint64 pid = -1;
         QSocketNotifier *reader = nullptr;

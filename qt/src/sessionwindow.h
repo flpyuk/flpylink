@@ -21,6 +21,12 @@ public:
     static void openVncSession(const RemminaProfile &profile);
     static void openRdpSession(const RemminaProfile &profile);
     static QStringList agentSshSessions();
+    static QString openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
+                                       const QStringList &environment, const QString &executable);
+    static QString agentSshRead(const QString &id, qint64 offset);
+    static bool agentSshClose(const QString &id, bool userInitiated = false);
+    static bool agentSshAttach(const QString &id);
+    static bool agentSshControl(const QString &id, const QString &owner);
     static QString agentSshVisibleText(const QString &sessionId);
     static bool agentSshSendText(const QString &sessionId, const QString &text);
     static bool agentSshSendKey(const QString &sessionId, const QString &key);
@@ -31,7 +37,8 @@ protected:
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
-    void addSshSession(const RemminaProfile &profile);
+    QString addSshSession(const RemminaProfile &profile, QStringList arguments = {},
+                          QStringList environment = {}, QString executable = {}, bool select = true);
     void addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false);
     void addVncSession(const RemminaProfile &profile);
     void addRdpSession(const RemminaProfile &profile);

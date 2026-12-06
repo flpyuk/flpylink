@@ -317,6 +317,7 @@ QJsonObject McpOperations::startPty(const QJsonObject &args)
     const int flags = ::fcntl(master, F_GETFL, 0);
     ::fcntl(master, F_SETFL, flags | O_NONBLOCK);
     auto *session = new PtySession;
+    session->profile = profile.name;
     session->master = master;
     session->pid = pid;
     session->reader = new QSocketNotifier(master, QSocketNotifier::Read, this);
@@ -367,4 +368,20 @@ QJsonObject McpOperations::closePty(const QJsonObject &args)
     if (!session) return answer(QStringLiteral("PTY not found"), true);
     destroyPty(session);
     return answer(QStringLiteral("PTY closed"));
+}
+
+QJsonObject McpOperations::listPtys()
+{
+    QJsonArray sessions;
+    for (auto it = ptys.cbegin(); it != ptys.cend(); ++it) {
+        auto *session = it.value();
+        updatePty(session);
+        sessions.append(QJsonObject{{QStringLiteral("id"), it.key()},
+            {QStringLiteral("profile"), session->profile}, {QStringLiteral("title"), session->profile},
+            {QStringLiteral("state"), session->ended ? QStringLiteral("ended") : QStringLiteral("background")},
+            {QStringLiteral("source"), QStringLiteral("mcp-headless")},
+            {QStringLiteral("input_owner"), QStringLiteral("mcp")},
+            {QStringLiteral("visibility"), QStringLiteral("headless")}});
+    }
+    return answer(QString::fromUtf8(QJsonDocument(sessions).toJson(QJsonDocument::Compact)));
 }
