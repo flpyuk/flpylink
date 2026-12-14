@@ -8,9 +8,13 @@ Other Linux systems may build the source successfully if they provide compatible
 
 ## Important protocol warning
 
-The Debian package conflicts with and replaces the upstream APT `remmina` / `remmina-common` packages. The Arch package conflicts with the upstream pacman `remmina` package. Current `main` provides native SSH, SFTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features are not yet implemented.
+The FlpyLink Debian package conflicts with and replaces the legacy `remmina-qt` package and the upstream APT `remmina` / `remmina-common` packages. The Arch package replaces legacy `remmina-qt` and conflicts with upstream pacman `remmina`. Current `main` provides native SSH, SFTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features are not yet implemented.
 
 If you still depend on those protocols, keep the upstream Remmina package until the corresponding Qt pages are implemented.
+
+## Migrating from RemminaQt
+
+FlpyLink was formerly named RemminaQt. It keeps existing Remmina-profile and wallet formats and the previous D-Bus identifiers so local configurations continue to work. Use `flpylink` and `flpylink mcp` for new launches. Download the FlpyLink-named package from [Releases](https://github.com/flpyuk/flpylink/releases) when it is available; older releases keep their original names. Replace the filename placeholders below with the downloaded asset.
 
 ## User data
 
@@ -36,7 +40,7 @@ This archive does **not** contain Secret Service credentials; those remain in yo
 Download the `.deb` from the GitHub release and install it with APT so dependencies and package conflicts are handled in one transaction:
 
 ```bash
-sudo apt install ./remmina-qt_0.18.0_amd64.deb
+sudo apt install ./flpylink_VERSION_amd64.deb
 ```
 
 Do not run `apt autoremove` blindly after replacing upstream Remmina; APT may mark libraries such as FreeRDP/VTE as automatically installed even if you still use them elsewhere.
@@ -46,7 +50,7 @@ Do not run `apt autoremove` blindly after replacing upstream Remmina; APT may ma
 Download the `.pkg.tar.zst` from the same GitHub release and install it through pacman:
 
 ```bash
-sudo pacman -U ./remmina-qt-0.18.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
 ```
 
 Or build the package directly from a source checkout:
@@ -60,8 +64,7 @@ See `Arch-Packaging.md` for package-maintenance details.
 Expected command after either installation:
 
 ```bash
-remmina-qt --version
-# Remmina Qt 0.18.0
+flpylink --version
 ```
 
 ## Upgrade
@@ -70,10 +73,10 @@ Install a newer release package over the existing package with the native packag
 
 ```bash
 # Debian
-sudo apt install ./remmina-qt_NEW_VERSION_amd64.deb
+sudo apt install ./flpylink_VERSION_amd64.deb
 
 # Arch Linux / CachyOS
-sudo pacman -U ./remmina-qt-NEW_VERSION-1-x86_64.pkg.tar.zst
+sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
 ```
 
 Profiles and Secret Service credentials stay in the same locations.
@@ -82,10 +85,10 @@ Profiles and Secret Service credentials stay in the same locations.
 
 ```bash
 # Debian
-sudo apt remove remmina-qt
+sudo apt remove flpylink
 
 # Arch Linux / CachyOS
-sudo pacman -R remmina-qt
+sudo pacman -R flpylink
 ```
 
 This removes package-owned application files but leaves user profiles and credentials untouched. Remove user data manually only if you explicitly want to erase it.

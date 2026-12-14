@@ -275,12 +275,12 @@ void MainWindow::setupActions()
     auto *restoreAction = new QAction(QIcon::fromTheme("edit-undo"), tr("恢复已移除连接…"), this);
     connect(restoreAction, &QAction::triggered, this, &MainWindow::restoreDeletedProfile);
 
-    auto *quitAction = new QAction(QIcon::fromTheme("application-exit"), tr("退出 Remmina"), this);
+    auto *quitAction = new QAction(QIcon::fromTheme("application-exit"), tr("退出 FlpyLink"), this);
     quitAction->setShortcut(QKeySequence::Quit);
     quitAction->setMenuRole(QAction::QuitRole);
     connect(quitAction, &QAction::triggered, qApp, &QApplication::quit);
 
-    auto *aboutAction = new QAction(QIcon::fromTheme("help-about"), tr("关于 Remmina"), this);
+    auto *aboutAction = new QAction(QIcon::fromTheme("help-about"), tr("关于 FlpyLink"), this);
     aboutAction->setMenuRole(QAction::AboutRole);
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
 
@@ -296,7 +296,7 @@ void MainWindow::setupActions()
     });
 
     menuBar()->setNativeMenuBar(true);
-    auto *appMenu = menuBar()->addMenu(tr("Remmina"));
+    auto *appMenu = menuBar()->addMenu(tr("FlpyLink"));
     appMenu->addAction(aboutAction);
     appMenu->addAction(settingsAction);
     appMenu->addSeparator();
@@ -532,7 +532,7 @@ void MainWindow::updateTray(bool enabled)
         menu->addAction(QIcon::fromTheme(QStringLiteral("settings-configure")), tr("设置…"),
                         this, &MainWindow::showPreferences);
         menu->addSeparator();
-        menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), tr("退出 Remmina"),
+        menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), tr("退出 FlpyLink"),
                         qApp, &QApplication::quit);
         m_tray->setContextMenu(menu);
         connect(m_tray, &QSystemTrayIcon::activated, this,
@@ -653,7 +653,7 @@ void MainWindow::launchBackend(const QStringList &arguments) const
     if (trayActive() && !backendArgs.contains(QStringLiteral("--no-tray-icon")))
         backendArgs.prepend(QStringLiteral("--no-tray-icon"));
     if (!QProcess::startDetached(program, backendArgs)) {
-        QMessageBox::warning(const_cast<MainWindow *>(this), tr("无法启动 Remmina"),
+        QMessageBox::warning(const_cast<MainWindow *>(this), tr("无法启动上游 Remmina 后端"),
                              tr("无法启动后端：%1").arg(program));
     }
 }

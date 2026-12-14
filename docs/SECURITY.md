@@ -1,6 +1,6 @@
 # Security model
 
-Remmina Qt inherits sensitive connection data from existing Remmina installations. Preserving that data without widening exposure is a core design constraint.
+FlpyLink inherits sensitive connection data from existing Remmina installations. Preserving that data without widening exposure is a core design constraint.
 
 ## Credentials
 
@@ -85,8 +85,8 @@ Do not post credentials, private keys, host secrets or sensitive profile content
 
 ## In-window SSH authentication on Wayland
 
-GUI-owned OpenSSH sessions pass only a random socket path and one-time token in the child environment; no password or passphrase is placed on argv, environment variables, disk, or MCP tool results. The user-only Qt local socket forwards interactive SSH authentication prompts to a modal RemminaQt-owned dialog, preventing an askpass window from being hidden behind Wayland windows. If the user chooses "remember" for an SSH private-key passphrase, only `remmina-qt-askpass` saves the secret in the configured wallet. Cancelling a prompt does not save or return any secret; MCP automation continues to fail closed without an interactive dialog.
+GUI-owned OpenSSH sessions pass only a random socket path and one-time token in the child environment; no password or passphrase is placed on argv, environment variables, disk, or MCP tool results. The user-only Qt local socket forwards interactive SSH authentication prompts to a modal FlpyLink-owned dialog, preventing an askpass window from being hidden behind Wayland windows. If the user chooses "remember" for an SSH private-key passphrase, only `remmina-qt-askpass` saves the secret in the configured wallet. Cancelling a prompt does not save or return any secret; MCP automation continues to fail closed without an interactive dialog.
 
 ## Ephemeral GUI-only SSH Agent
 
-To avoid asking again when a private-key SSH terminal opens SFTP, RemminaQt creates an isolated foreground `ssh-agent` per GUI process. The socket lives under a user-private (0700) runtime directory and is inherited only by its GUI-owned children, including the KIO SFTP worker. OpenSSH adds a private key to it only after successful user-authorized unlock. The agent stores only unlocked signing capability in memory, never writes decrypted key material to disk, and is terminated on GUI exit or Linux parent death. The user's existing SSH Agent remains unchanged and is still used for explicit SSH-Agent profile authentication. The agent socket, like every SSH Agent, is accessible to other processes running as the same user if its path is known; keep desktop user sessions trusted.
+To avoid asking again when a private-key SSH terminal opens SFTP, FlpyLink creates an isolated foreground `ssh-agent` per GUI process. The socket lives under a user-private (0700) runtime directory and is inherited only by its GUI-owned children, including the KIO SFTP worker. OpenSSH adds a private key to it only after successful user-authorized unlock. The agent stores only unlocked signing capability in memory, never writes decrypted key material to disk, and is terminated on GUI exit or Linux parent death. The user's existing SSH Agent remains unchanged and is still used for explicit SSH-Agent profile authentication. The agent socket, like every SSH Agent, is accessible to other processes running as the same user if its path is known; keep desktop user sessions trusted.

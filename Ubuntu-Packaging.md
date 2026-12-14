@@ -1,3 +1,7 @@
+# Legacy upstream Ubuntu packaging
+
+These historical Ubuntu/Launchpad steps apply to upstream GTK Remmina, not FlpyLink. See [FlpyLink installation](docs/INSTALL.md) for supported Debian and Arch release packages.
+
 === BUILD PACKAGES ===
 
 You can build Ubuntu packages with just 2 steps for Ubuntu series  `yakkety`, `wily`, `xenial` and  `trusty`.

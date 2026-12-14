@@ -1179,7 +1179,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         setListingLoading(false);
         setStatus(m_model->rowCount() == 0
             ? tr("此文件夹为空 — 0 个项目")
-            : tr("%1 个项目 — 双击文件会由 Remmina 下载后打开")
+            : tr("%1 个项目 — 双击文件会由 FlpyLink 下载后打开")
                   .arg(m_model->rowCount()));
         updateActions();
     });
@@ -1338,7 +1338,7 @@ void SftpSessionPage::openRemoteFile(const QUrl &url)
         }
         registerOpenedRemoteFile(url, localPath, remoteSize, remoteModified);
         setProperty("remminaLastOpenedLocalPath", localPath);
-        setStatus(tr("已下载 %1，正在打开…；本地修改会在返回 Remmina 后询问是否同步").arg(fileName));
+        setStatus(tr("已下载 %1，正在打开…；本地修改会在返回 FlpyLink 后询问是否同步").arg(fileName));
         if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_NO_OPEN")) return;
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(localPath)))
             setStatus(tr("文件已下载，但没有找到可打开它的本地应用：%1").arg(localPath));
@@ -1402,7 +1402,7 @@ void SftpSessionPage::scanOpenedRemoteFiles()
         it->dirty = dirty;
     }
     if (newlyDirty)
-        setStatus(tr("检测到已打开的远程文件有本地修改；返回 Remmina 后会询问是否上传覆盖。"));
+        setStatus(tr("检测到已打开的远程文件有本地修改；返回 FlpyLink 后会询问是否上传覆盖。"));
 
     if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_REMOTE_EDIT_DECISION") ||
         qApp->applicationState() == Qt::ApplicationActive)
@@ -1463,7 +1463,7 @@ void SftpSessionPage::promptChangedRemoteFile(const QString &localPath)
         setStatus(tr("保留 %1 的本地修改，本次不上传。").arg(fileName));
     } else if (box.clickedButton() == later) {
         promptNextDirtyFile = false;
-        setStatus(tr("%1 的本地修改仍待同步；下次返回 Remmina 时会再次询问。").arg(fileName));
+        setStatus(tr("%1 的本地修改仍待同步；下次返回 FlpyLink 时会再次询问。").arg(fileName));
     }
     if (promptNextDirtyFile)
         QTimer::singleShot(0, this, &SftpSessionPage::maybePromptChangedRemoteFiles);
@@ -1734,7 +1734,7 @@ void SftpSessionPage::startParallelDownload(const QUrl &cleanUrl, const QString 
         box.setWindowTitle(tr("检测到可验证的断点"));
         box.setIcon(QMessageBox::Question);
         box.setText(tr("发现之前未完成的并行下载。远端文件的大小和修改时间与断点元数据完全一致。"));
-        box.setInformativeText(tr("只有在这两个指纹都匹配时 Remmina Qt 才允许续传；否则会拒绝续写。"));
+        box.setInformativeText(tr("只有在这两个指纹都匹配时 FlpyLink 才允许续传；否则会拒绝续写。"));
         QPushButton *resumeButton = box.addButton(tr("安全续传"), QMessageBox::AcceptRole);
         QPushButton *restartButton = box.addButton(tr("重新下载"), QMessageBox::DestructiveRole);
         box.addButton(QMessageBox::Cancel);
@@ -1753,7 +1753,7 @@ void SftpSessionPage::startParallelDownload(const QUrl &cleanUrl, const QString 
         }
     } else if (state.partialExists) {
         if (QMessageBox::question(this, tr("断点不可安全恢复"),
-                tr("发现旧的部分下载，但缺少可信的 lftp 状态或指纹元数据。为避免写坏文件，Remmina Qt 拒绝续传。\n\n是否删除这份不可信断点并从头下载？"),
+                tr("发现旧的部分下载，但缺少可信的 lftp 状态或指纹元数据。为避免写坏文件，FlpyLink 拒绝续传。\n\n是否删除这份不可信断点并从头下载？"),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
             return;
         QString error;

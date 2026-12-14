@@ -12,7 +12,7 @@ A 1.0 version is reserved for the Qt-only core-protocol criteria described in [R
 
 ## Release artifacts
 
-Binary artifacts are platform-specific and must state the distribution/architecture they were built and tested on. Release notes should include a SHA-256 checksum for manually downloaded packages.
+New builds produce `flpylink_VERSION_amd64.deb` (Debian 13) and `flpylink-VERSION-REV-x86_64.pkg.tar.zst` (Arch Linux/CachyOS). Historical release filenames and notes are retained. Binary artifacts are platform-specific and must state the distribution/architecture they were built and tested on. Release notes should include a SHA-256 checksum for manually downloaded packages.
 
 The source tree remains the authoritative source for license and build instructions. Release packages must not silently bundle credentials, user profiles or machine-specific configuration.
 

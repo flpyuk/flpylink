@@ -1,6 +1,6 @@
 # Arch Linux / CachyOS packaging
 
-Remmina Qt ships an Arch `PKGBUILD` at the repository root. It builds against
+FlpyLink ships an Arch `PKGBUILD` at the repository root. It builds against
 system Qt 6, KF6/KIO, QTermWidget, FreeRDP, LibVNCClient and libsecret packages
 instead of the Debian-oriented private dependency directories used by the local
 development bootstrap scripts.
@@ -17,16 +17,16 @@ makepkg -si
 produces a package named like:
 
 ```text
-remmina-qt-0.18.0-1-x86_64.pkg.tar.zst
+flpylink-VERSION-REV-x86_64.pkg.tar.zst
 ```
 
 Install an already-built release package with:
 
 ```bash
-sudo pacman -U remmina-qt-*.pkg.tar.zst
+sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
 ```
 
-The package conflicts with the upstream Arch `remmina` package because both
+The package replaces the former `remmina-qt` package and conflicts with the upstream Arch `remmina` package because both
 install shared Remmina desktop integration files. User profiles and Secret
 Service credentials under the home directory are not package-owned and are
 left untouched.

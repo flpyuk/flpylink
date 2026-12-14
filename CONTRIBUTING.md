@@ -1,4 +1,4 @@
-# Contributing to Remmina Qt
+# Contributing to FlpyLink
 
 Thanks for helping with the Qt migration. This repository is an independent fork of Remmina; contributions to the Qt frontend should be submitted here on GitHub, while fixes that belong to the original Remmina project may also be appropriate upstream.
 

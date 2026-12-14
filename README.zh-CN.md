@@ -5,9 +5,9 @@
 **FlpyLink** 是从 [Remmina](https://gitlab.com/Remmina/Remmina) 派生的 Qt 6 / KDE 前端项目。
 目标是在尽量保持 Remmina 配置文件、凭据和使用习惯兼容的前提下，逐步把 GTK 界面和会话窗口迁移为原生 Qt 实现。
 
-> 这是独立 fork，**不是 Remmina 官方发布版本**。
+> FlpyLink（旧名 RemminaQt）是独立项目，**不是 Remmina 官方发布版本**。
 
-兼容基线：**RemminaQt v0.20.0**。新版本的软件包可用 `flpylink` 和 `flpylink mcp` 启动，旧命令继续兼容。
+桌面入口为 `flpylink`，AI 接口为 `flpylink mcp`。下载见 [Releases](https://github.com/flpyuk/flpylink/releases)。
 
 目前已经原生完成：
 
@@ -32,26 +32,28 @@ Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 R
 
 ## AI 自动化（仅 MCP）
 
-RemminaQt 统一使用本地 **stdio MCP 服务** `flpylink mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
+FlpyLink 统一使用本地 **stdio MCP 服务** `flpylink mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
 
 GUI「设置 → AI / MCP」提供 MCP 配置 JSON 和一键复制说明。
 
-在可信任的 MCP 客户端中注册 stdio 服务：命令 `/usr/bin/flpylink`，参数 `["mcp"]`。访问现有 GUI 终端须与 RemminaQt 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
+在可信任的 MCP 客户端中注册 stdio 服务：命令 `/usr/bin/flpylink`，参数 `["mcp"]`。访问现有 GUI 终端须与 FlpyLink 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
 
 ## 安装
 
-CI/CD 现在以 **Debian 13 amd64** 为发行基线，并只使用 Debian 13 官方开发/运行库；主要桌面测试环境仍为 **KDE Plasma / Wayland**：
+发布构建以 **Debian 13 amd64** 和 **Arch Linux x86_64** 为基线。CachyOS 使用 Arch 软件包，主要桌面测试环境是 **KDE Plasma / Wayland**。请用下载到的实际文件名替换下面的示例：
 
 ```bash
-sudo apt install ./remmina-qt_0.16.0_amd64.deb
+sudo apt install ./flpylink_VERSION_amd64.deb
+# Arch Linux / CachyOS
+sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
 ```
 
-该包与 APT 的 `remmina` / `remmina-common` 冲突并会替换它们。用户目录中的 `.remmina` 配置和 Secret Service 密码不会因为软件包替换而被删除。
+新包会替换旧 `remmina-qt` 包；与上游 GTK Remmina 的兼容限制见安装文档。用户目录中的 `.remmina` 配置和 Secret Service 密码不会因为软件包替换而被删除。
 
 升级前请先阅读 [安装与迁移说明](docs/INSTALL.md)。
 ## 数据兼容
 
-Remmina Qt 继续使用原版数据格式：
+FlpyLink 继续使用原版数据格式：
 
 - 连接配置：`~/.local/share/remmina/*.remmina`
 - 偏好设置：`~/.config/remmina/remmina.pref`

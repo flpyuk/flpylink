@@ -26,13 +26,13 @@ safe_profile() {
     exit 3
   fi
 }
-safe_profile "$rdp" "Remmina Qt Test RDP"
-safe_profile "$vnc" "Remmina Qt Test VNC"
+safe_profile "$rdp" "FlpyLink Test RDP"
+safe_profile "$vnc" "FlpyLink Test VNC"
 
 cat > "$rdp" <<'EOF'
 [remmina]
-name=Remmina Qt Test RDP
-group=Remmina Qt Tests
+name=FlpyLink Test RDP
+group=FlpyLink Tests
 labels=local,test,rdp
 server=127.0.0.1:13389
 protocol=RDP
@@ -44,8 +44,8 @@ cert_ignore=1
 EOF
 cat > "$vnc" <<'EOF'
 [remmina]
-name=Remmina Qt Test VNC
-group=Remmina Qt Tests
+name=FlpyLink Test VNC
+group=FlpyLink Tests
 labels=local,test,vnc
 server=127.0.0.1:15900
 protocol=VNC

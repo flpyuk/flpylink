@@ -60,10 +60,10 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
                      "sftp_mv", "sftp_get", "sftp_put", "tab_list", "file_list",
                      "file_stat", "file_mkdir", "file_upload", "file_download",
                      "file_status", "file_cancel"}, names
-    assert "RemminaQt" in by_id[1]["result"]["instructions"]
+    assert "FlpyLink" in by_id[1]["result"]["instructions"]
     assert "MCP Hermetic Test" in str(by_id[4])
     assert "example.invalid" in str(by_id[5])
     assert by_id[6]["result"]["isError"] is True
     assert by_id[7]["result"]["isError"] is True
     assert by_id[8]["error"]["code"] == -32601
-print("Remmina MCP stdio smoke test passed")
+print("FlpyLink MCP stdio smoke test passed")

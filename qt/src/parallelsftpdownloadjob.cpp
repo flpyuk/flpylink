@@ -97,7 +97,7 @@ ParallelSftpDownloadJob::ResumeState ParallelSftpDownloadJob::inspectResume(
 
     QFile metadata(state.metadataPath);
     if (!metadata.open(QIODevice::ReadOnly)) {
-        state.reason = QStringLiteral("Partial data exists without trusted Remmina metadata");
+        state.reason = QStringLiteral("Partial data exists without trusted transfer metadata");
         return state;
     }
     const QJsonDocument doc = QJsonDocument::fromJson(metadata.readAll());
