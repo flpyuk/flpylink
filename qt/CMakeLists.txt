@@ -454,6 +454,21 @@ if(BUILD_TESTING AND REMMINA_SECRET_ENABLED)
     endif()
 endif()
 
+if(BUILD_TESTING AND REMMINA_KIO_ENABLED AND REMMINA_SECRET_ENABLED)
+    add_executable(sftp-passphrase-loopback-test
+        tests/sftp_passphrase_loopback_test.cpp
+        src/sftpsessionpage.cpp src/sftpsessionpage.h
+        src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
+        src/profiledocument.cpp src/profiledocument.h
+        src/profileconnection.cpp src/profileconnection.h
+        src/protocolhelpers.cpp src/protocolhelpers.h
+        src/privateagent.cpp src/privateagent.h)
+    target_include_directories(sftp-passphrase-loopback-test PRIVATE src ${REMMINA_KIO_INCLUDES})
+    target_link_libraries(sftp-passphrase-loopback-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::DBus ${REMMINA_KIO_LIBS})
+    add_dependencies(sftp-passphrase-loopback-test remmina-qt-askpass)
+endif()
+
 if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
             add_executable(ssh-askpass-gui-test tests/ssh_askpass_gui_test.cpp
                 src/privateagent.cpp src/privateagent.h

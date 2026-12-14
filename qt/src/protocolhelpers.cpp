@@ -1,6 +1,8 @@
 #include "protocolhelpers.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -21,6 +23,35 @@ RemoteEndpoint parseRemoteEndpoint(const QString &server, quint16 defaultPort)
     if (parsedPort <= 0 || parsedPort > 65535)
         return {};
     return {url.host(), quint16(parsedPort), true};
+}
+
+QString sftpPrivateKeyPath(const QString &privateKey)
+{
+    QString path = privateKey.trimmed();
+    if (path.startsWith(QStringLiteral("~/")))
+        path = QDir::homePath() + path.mid(1);
+    const QFileInfo file(path);
+    if (!QDir::isAbsolutePath(path) || !file.isFile() || !file.isReadable() ||
+        file.size() <= 0 || file.size() > 1024 * 1024)
+        return {};
+    return file.canonicalFilePath();
+}
+
+QByteArray sftpPassphraseStorageKey(const QString &privateKey)
+{
+    const QString path = sftpPrivateKeyPath(privateKey);
+    if (path.isEmpty()) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    // Hash the envelope, never write or expose it. The bounded read also
+    // distinguishes a different key replacing the old one at the same path.
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QFile::encodeName(path));
+    hash.addData(QByteArray(1, '\0'));
+    const auto envelope = file.read(1024 * 1024 + 1);
+    if (envelope.isEmpty() || envelope.size() > 1024 * 1024) return {};
+    hash.addData(envelope);
+    return QByteArrayLiteral("ssh_passphrase:") + hash.result().toHex();
 }
 
 QString askpassHelperPath()

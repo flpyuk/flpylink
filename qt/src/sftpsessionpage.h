@@ -22,6 +22,9 @@ class QTreeWidgetItem;
 class QTimer;
 class QProgressBar;
 class QProcess;
+class QLocalServer;
+class QLocalSocket;
+class QDialog;
 class KJob;
 
 class SftpSessionPage final : public QWidget {
@@ -77,6 +80,11 @@ private:
     };
     void loadUrl(const QUrl &url, bool addHistory = true);
     void requestDirectoryListing();
+    bool preparePrivateKeyForListing();
+    void handleKeyUnlockRequest(QLocalSocket *socket);
+    void finishKeyUnlock(bool success);
+    void rememberUnlockedKey(const QByteArray &value);
+
     void beginDirectoryListing(quint64 generation);
     void setListingLoading(bool loading);
     void appendDirectoryEntries(const QVector<DirectoryEntry> &entries);
@@ -159,6 +167,13 @@ private:
     QAction *m_listingProgressAction = nullptr;
     QPointer<KJob> m_listingJob;
     QPointer<QProcess> m_passwordLookup;
+    QPointer<QProcess> m_keyUnlockProcess;
+    QPointer<QLocalServer> m_keyUnlockServer;
+    QPointer<QDialog> m_keyUnlockDialog;
+    QByteArray m_keyUnlockToken;
+    QByteArray m_keyUnlockScope;
+    QByteArray m_keyUnlockRemember;
+
     quint64 m_listingGeneration = 0;
     QHash<QString, CachedDirectory> m_directoryCache;
     QVector<DirectoryEntry> m_receivedDirectoryEntries;
