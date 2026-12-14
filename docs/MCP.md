@@ -1,6 +1,6 @@
 # FlpyLink — MCP integration
 
-RemminaQt is an independent Qt-based fork of Remmina (`ifloppy/remmina-qt`), **not the GTK upstream application**. Its sole supported AI integration is the local `flpylink mcp` subcommand; `remmina-qtctl` has been removed.
+RemminaQt is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not the GTK upstream application**. Its sole supported AI integration is the local `flpylink mcp` subcommand; `remmina-qtctl` has been removed.
 
 ## Connecting an AI client
 

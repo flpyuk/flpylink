@@ -55,8 +55,9 @@ jobs:
               apt-get -o Acquire::Retries=5 update >/dev/null
               apt-get -o Acquire::Retries=5 install -y /dist/*.deb >/dev/null
               dpkg-query -W -f="\${Package} \${Version} \${Status}\n" remmina-qt
-              QT_QPA_PLATFORM=offscreen /usr/bin/remmina-qt --version
+              QT_QPA_PLATFORM=offscreen /usr/bin/flpylink --version
               test -x /usr/bin/remmina-qt-mcp
+              test ! -e /usr/bin/flpylink-mcp
               ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
               ! ldd /usr/libexec/remmina-qt/remmina-qt-mcp | grep "not found"
             '
@@ -76,7 +77,9 @@ jobs:
           test -n "$pkgver"
           test "$pkgver" = "$cmakever"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            test "$pkgver" = "${GITHUB_REF_NAME#v}"
+            tagver="${GITHUB_REF_NAME#v}"
+            pkgrel="$(sed -n 's/^pkgrel=//p' PKGBUILD)"
+            [[ "$tagver" == "$pkgver" || "$tagver" == "$pkgver-$pkgrel" ]]
           fi
 
       - name: Build, test and package in Arch Linux
@@ -94,9 +97,9 @@ jobs:
               chown -R builder:builder /src
               runuser -u builder -- env HOME=/home/builder bash -lc "cd /src && makepkg --syncdeps --noconfirm --cleanbuild --clean"
               mkdir -p /src/dist
-              mv /src/remmina-qt-*.pkg.tar.zst /src/dist/
+              mv /src/flpylink-*.pkg.tar.zst /src/dist/
               cd /src/dist
-              for package in remmina-qt-*.pkg.tar.zst; do
+              for package in flpylink-*.pkg.tar.zst; do
                 sha256sum "$package" > "$package.sha256"
               done
             '
@@ -104,7 +107,7 @@ jobs:
       - name: Upload Arch Linux package artifact
         uses: actions/upload-artifact@v7
         with:
-          name: remmina-qt-archlinux-x86_64
+          name: flpylink-archlinux-x86_64
           path: |
             dist/*.pkg.tar.zst
             dist/*.pkg.tar.zst.sha256
@@ -117,7 +120,7 @@ jobs:
       - name: Download Arch Linux artifact
         uses: actions/download-artifact@v7
         with:
-          name: remmina-qt-archlinux-x86_64
+          name: flpylink-archlinux-x86_64
           path: dist
 
       - name: Install package in fresh Arch Linux
@@ -129,9 +132,10 @@ jobs:
               set -euo pipefail
               pacman -Syu --noconfirm >/dev/null
               pacman -U --noconfirm /dist/*.pkg.tar.zst >/dev/null
-              pacman -Q remmina-qt
-              QT_QPA_PLATFORM=offscreen /usr/bin/remmina-qt --version
+              pacman -Q flpylink
+              QT_QPA_PLATFORM=offscreen /usr/bin/flpylink --version
               test -x /usr/bin/remmina-qt-mcp
+              test ! -e /usr/bin/flpylink-mcp
               ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
               ! ldd /usr/libexec/remmina-qt/remmina-qt-mcp | grep "not found"
             '
@@ -152,7 +156,7 @@ jobs:
       - name: Download Arch Linux artifact
         uses: actions/download-artifact@v7
         with:
-          name: remmina-qt-archlinux-x86_64
+          name: flpylink-archlinux-x86_64
           path: dist
 
       - name: Publish GitHub Release assets
@@ -167,6 +171,6 @@ jobs:
               --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" "${assets[@]}" \
-              --title "Remmina Qt $TAG" --generate-notes \
+              --title "FlpyLink $TAG" --generate-notes \
               --repo "$GITHUB_REPOSITORY"
           fi

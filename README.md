@@ -7,11 +7,11 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 
 > This is an independent fork and is **not an official Remmina release**.
 
-[![Release](https://img.shields.io/github/v/release/ifloppy/remmina-qt?display_name=tag)](https://github.com/ifloppy/remmina-qt/releases)
-[![Debian 13 CI/CD](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml/badge.svg)](https://github.com/ifloppy/remmina-qt/actions/workflows/debian13.yml)
+[![Release](https://img.shields.io/github/v/release/flpyuk/flpylink?display_name=tag)](https://github.com/flpyuk/flpylink/releases)
+[![Debian 13 CI/CD](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml/badge.svg)](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml)
 [![License](https://img.shields.io/badge/license-GPL--2.0%2B-blue)](COPYING)
 
-**Version: 0.20.0** · [Releases](https://github.com/ifloppy/remmina-qt/releases)
+**Version: 0.20.0** (Arch package revision 4) · [Releases](https://github.com/flpyuk/flpylink/releases)
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
 - The GUI and MCP see the same ordered remote tab list. [AI] marks activity on the affected tab, not simply a tab created by AI.
@@ -90,8 +90,8 @@ Passwords are not migrated into plaintext files. See [docs/SECURITY.md](docs/SEC
 Development dependencies are bootstrapped into repository-private directories; the bootstrap scripts do not install system packages automatically.
 
 ```bash
-git clone https://github.com/ifloppy/remmina-qt.git
-cd remmina-qt
+git clone https://github.com/flpyuk/flpylink.git
+cd flpylink
 ./dev/bootstrap-qt-deps.sh
 ./dev/build-qt.sh
 ./dev/run-qt.sh

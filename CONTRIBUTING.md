@@ -17,7 +17,7 @@ The bootstrap scripts prepare repository-private build dependencies and should n
 
 ## Pull requests
 
-1. Fork `ifloppy/remmina-qt` on GitHub.
+1. Fork `flpyuk/flpylink` on GitHub.
 2. Create a focused branch from `main`.
 3. Keep commits scoped and explain user-visible behavior changes.
 4. Run the regression suite before opening a pull request.

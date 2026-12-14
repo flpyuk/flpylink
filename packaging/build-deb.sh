@@ -67,7 +67,7 @@ Maintainer: ifloppy <ifloppy@users.noreply.github.com>
 Depends: $depends
 Conflicts: remmina, remmina-common
 Replaces: remmina, remmina-common
-Homepage: https://github.com/ifloppy/remmina-qt
+Homepage: https://github.com/flpyuk/flpylink
 Installed-Size: $installed_size
 Description: FlpyLink, a remote workspace for people and agents
  Native Qt client compatible with Remmina profiles and Secret Service

@@ -3,7 +3,7 @@ pkgver=0.20.0
 pkgrel=4
 pkgdesc='FlpyLink, a remote workspace for people and agents'
 arch=('x86_64')
-url='https://github.com/ifloppy/remmina-qt'
+url='https://github.com/flpyuk/flpylink'
 license=('GPL-2.0-or-later')
 depends=(
   'qt6-base'

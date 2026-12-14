@@ -2,11 +2,11 @@
 
 ## Versioning
 
-During the migration period, Remmina Qt uses `0.x.y` versions:
+During the migration period, FlpyLink uses `0.x.y` versions:
 
 - minor releases (`0.x.0`) mark user-visible migration/features;
 - patch releases (`0.x.y`) contain focused fixes that should not change the compatibility contract;
-- Git tags use `vX.Y.Z`.
+- Git tags use `vX.Y.Z`; packaging-only revisions may use `vX.Y.Z-N`, where N is the Arch package revision.
 
 A 1.0 version is reserved for the Qt-only core-protocol criteria described in [ROADMAP.md](ROADMAP.md).
 
