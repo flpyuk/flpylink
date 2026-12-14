@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-binary = sys.argv[1]
+command = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     home = Path(tmp)
     profiles = home / "data" / "remmina"
@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     )
     env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(home / "data"),
                XDG_CONFIG_HOME=str(home / "config"))
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
+        env.pop(key, None)
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize",
          "params": {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -41,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
         {"jsonrpc": "2.0", "id": 8, "method": "unknown"},
     ]
     wire = "".join(json.dumps(msg) + "\n" for msg in requests)
-    process = subprocess.run([binary], input=wire, capture_output=True, text=True,
+    process = subprocess.run(command, input=wire, capture_output=True, text=True,
                              env=env, timeout=12, check=True)
     assert "NEVER_LEAK_THIS_SECRET" not in process.stdout
     responses = [json.loads(line) for line in process.stdout.splitlines()]

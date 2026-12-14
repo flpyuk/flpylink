@@ -15,8 +15,8 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
 - The GUI and MCP see the same ordered remote tab list. [AI] marks activity on the affected tab, not simply a tab created by AI.
-- New launches: flpylink and flpylink-mcp. Previous command names, Remmina profiles and desktop login credentials remain compatible.
-- MCP-only AI integration (`remmina-qt-mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
+- New launches: `flpylink` and `flpylink mcp`. Previous command names, Remmina profiles and desktop login credentials remain compatible.
+- MCP-only AI integration (`flpylink mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
 - Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.
 - Remmina-compatible groups and `labels=` tags.
@@ -48,7 +48,7 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - **Qt-native connection manager** with groups, tag filters, search, card-based profiles and KDE Global Menu support.
 - **Compatible profile editor** that preserves unknown Remmina keys and writes backups before edits.
 - **Credential-safe duplication**: copying a profile also copies saved password, SSH passphrase and gateway password entries inside Secret Service.
-- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen, SFTP integration, automatic focus on tab switches, cloning and middle-click close; a per-tab ephemeral ID lets `remmina-qt-mcp` share the exact visible terminal with an AI/automation agent.
+- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen, SFTP integration, automatic focus on tab switches, cloning and middle-click close; a per-tab ephemeral ID lets `flpylink mcp` share the exact visible terminal with an AI/automation agent.
 - **Session connection manager access** from an already-connected window, so another saved profile can be opened without returning manually to the original window.
 - **SFTP file manager** with back/forward/home navigation, mouse side buttons, Enter-to-open, upload/download, rename, delete and context menus; same-host copy/move prefer remote server-side operations instead of download/re-upload relays.
 - **Remote file edit sync**: files opened through SFTP are watched locally; changed content is offered for upload when Remmina becomes active again, with a remote-change conflict check before overwrite.
@@ -58,9 +58,9 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 
 ## AI integration (MCP only)
 
-RemminaQt exposes one local **stdio MCP server**: `remmina-qt-mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
+RemminaQt exposes one local **stdio MCP server**: `flpylink mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
 
-Register the installed `/usr/bin/remmina-qt-mcp` as a **stdio server** in your trusted MCP client. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
+In your trusted MCP client, register a **stdio server** with command `/usr/bin/flpylink` and args `["mcp"]`. Existing `flpylink-mcp` and `remmina-qt-mcp` configs remain supported. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
 
 ## Install
 
