@@ -52,6 +52,8 @@ Duplicating a profile copies secrets **inside Secret Service** from the source p
 
 ## SFTP
 
+If a native SFTP profile is in private-key mode without a path, FlpyLink asks the user to select the local key before contacting the server. It does not evaluate arbitrary SSH config commands or search the account's keys for an unlockable one. If selected, the app saves only the chosen path to the connection profile after successful local key unlock; canceling either dialog leaves the profile unchanged. Users can keep a selection limited to one tab.
+
 An explicit private-key SFTP profile verifies the key locally through the app-owned SSH agent before the first KIO request. The in-app prompt does not persist the phrase until decryption succeeds. Native SFTP passphrases are additionally scoped to the canonical key path and key-envelope digest in the OS wallet; no credential bytes enter the profile, MCP or logs. A legacy SSH-only saved phrase has no key identity binding, so the first native SFTP use may need the phrase once. Changing the key or duplicating a connection does not reuse the original native SFTP credential. Server identity is still verified by KIO; local key decryption is not remote authorization.
 
 KIO receives authenticated internal URLs only inside the process/job boundary. Displayed URLs, item-model URLs and external drag MIME must never include passwords.

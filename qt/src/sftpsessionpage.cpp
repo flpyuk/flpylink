@@ -1,6 +1,7 @@
 #include "sftpsessionpage.h"
 #include "protocolhelpers.h"
 #include "profileconnection.h"
+#include "profiledocument.h"
 #include "parallelsftpdownloadjob.h"
 #include "sshagentenvironment.h"
 
@@ -310,6 +311,10 @@ SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
 SftpSessionPage::~SftpSessionPage()
 {
     setAgentFileAccess(false);
+    if (m_keyChoiceDialog) {
+        m_keyChoiceDialog->disconnect(this);
+        m_keyChoiceDialog->close();
+    }
     if (m_keyUnlockDialog) m_keyUnlockDialog->reject();
     if (m_keyUnlockProcess) {
         m_keyUnlockProcess->disconnect(this);
@@ -714,11 +719,99 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
     requestDirectoryListing();
 }
 
+void SftpSessionPage::promptForPrivateKey()
+{
+    if (m_keyChoiceDialog) return;
+    auto *dialog = new QDialog(window());
+    m_keyChoiceDialog = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName(QStringLiteral("flpylinkSftpKeyChoice"));
+    dialog->setWindowTitle(tr("FlpyLink · 选择 SFTP 私钥"));
+    dialog->setWindowModality(Qt::WindowModal);
+    auto *layout = new QVBoxLayout(dialog);
+    auto *label = new QLabel(tr("「%1」没有指定 SSH 私钥。请选择此连接使用的本地私钥，而不是 .pub 公钥。")
+        .arg(m_profile.name.isEmpty() ? m_profile.server : m_profile.name), dialog);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    auto *row = new QHBoxLayout;
+    auto *path = new QLineEdit(dialog);
+    path->setObjectName(QStringLiteral("sftpPrivateKeyPath"));
+    path->setPlaceholderText(tr("本地 SSH 私钥路径"));
+    row->addWidget(path);
+    auto *browse = new QPushButton(tr("浏览…"), dialog);
+    row->addWidget(browse);
+    layout->addLayout(row);
+    connect(browse, &QPushButton::clicked, dialog, [dialog, path] {
+        auto *picker = new QFileDialog(dialog, QObject::tr("选择本地 SSH 私钥"),
+                                       QDir::homePath() + QStringLiteral("/.ssh"));
+        picker->setFileMode(QFileDialog::ExistingFile);
+        picker->setAttribute(Qt::WA_DeleteOnClose);
+        connect(picker, &QFileDialog::fileSelected, path, &QLineEdit::setText);
+        picker->open();
+    });
+    auto *save = new QCheckBox(tr("将私钥路径保存到这个连接配置"), dialog);
+    save->setObjectName(QStringLiteral("saveSftpPrivateKeyPath"));
+    save->setEnabled(!m_profile.filePath.isEmpty());
+    save->setChecked(save->isEnabled());
+    layout->addWidget(save);
+    auto *error = new QLabel(dialog);
+    error->setWordWrap(true);
+    layout->addWidget(error);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [dialog, path, error] {
+        const QString selected = sftpPrivateKeyPath(path->text());
+        if (selected.isEmpty() || selected.endsWith(QStringLiteral(".pub")) ||
+            selected.contains(QLatin1Char('\r')) || selected.contains(QLatin1Char('\n'))) {
+            error->setText(QObject::tr("请选择一个可读取的本地 SSH 私钥文件。"));
+            return;
+        }
+        dialog->accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this, [this, path, save](int result) {
+        m_keyChoiceDialog.clear();
+        const QString selected = result == QDialog::Accepted ? sftpPrivateKeyPath(path->text()) : QString{};
+        if (selected.isEmpty() || selected.endsWith(QStringLiteral(".pub")) ||
+            selected.contains(QLatin1Char('\r')) || selected.contains(QLatin1Char('\n'))) {
+            setListingLoading(false);
+            setStatus(tr("尚未选择 SFTP 私钥。可刷新后重试。"));
+            return;
+        }
+        m_profile.sshPrivateKey = selected;
+        m_chosenKeyPending = true;
+        m_saveChosenKey = save->isChecked() && save->isEnabled();
+        requestDirectoryListing();
+    });
+    setStatus(tr("等待选择此连接使用的 SSH 私钥…"));
+    dialog->open();
+}
+
+bool SftpSessionPage::saveChosenPrivateKey()
+{
+    ProfileDocument document;
+    // Do not overwrite another open editor's identity choice, or save to a
+    // profile that no longer describes the connection displayed in this tab.
+    if (!document.load(m_profile.filePath) ||
+        document.value(QStringLiteral("protocol")).compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) != 0 ||
+        document.value(QStringLiteral("ssh_auth")).toInt() != 1 ||
+        document.value(QStringLiteral("server")) != m_profile.server ||
+        document.value(QStringLiteral("username")) != m_profile.username ||
+        !document.value(QStringLiteral("ssh_privatekey")).trimmed().isEmpty())
+        return false;
+    document.setValue(QStringLiteral("ssh_privatekey"), m_profile.sshPrivateKey);
+    return document.save();
+}
+
 bool SftpSessionPage::preparePrivateKeyForListing()
 {
-    if (m_currentUrl.scheme() != QStringLiteral("sftp") || m_profile.sshAuth != 1 ||
-        m_profile.sshPrivateKey.trimmed().isEmpty())
+    if (m_currentUrl.scheme() != QStringLiteral("sftp") || m_profile.sshAuth != 1)
         return false;
+    if (m_profile.sshPrivateKey.trimmed().isEmpty()) {
+        promptForPrivateKey();
+        return true;
+    }
     if (m_keyUnlockProcess) return true;
 
     const QString keyPath = sftpPrivateKeyPath(m_profile.sshPrivateKey);
@@ -737,7 +830,7 @@ bool SftpSessionPage::preparePrivateKeyForListing()
         setStatus(tr("当前有密码模式的 SFTP 标签页。关闭它后重新打开本私钥标签页。"));
         return true;
     }
-    if (RemminaQtSshAgent::g_sftpLoadedKeys.contains(scope)) return false;
+    if (!m_chosenKeyPending && RemminaQtSshAgent::g_sftpLoadedKeys.contains(scope)) return false;
 
     auto *server = new QLocalServer(this);
     server->setSocketOptions(QLocalServer::UserAccessOption);
@@ -831,7 +924,7 @@ void SftpSessionPage::handleKeyUnlockRequest(QLocalSocket *client)
     layout->addWidget(secret);
     auto *remember = new QCheckBox(tr("记住此私钥口令（存入系统安全凭据库）"), dialog);
     remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
-    remember->setEnabled(!m_profile.filePath.isEmpty());
+    remember->setEnabled(!m_profile.filePath.isEmpty() && (!m_chosenKeyPending || m_saveChosenKey));
     layout->addWidget(remember);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     layout->addWidget(buttons);
@@ -914,8 +1007,21 @@ void SftpSessionPage::finishKeyUnlock(bool success)
     success = success && sftpPassphraseStorageKey(m_profile.sshPrivateKey) == m_keyUnlockScope;
     if (success) {
         RemminaQtSshAgent::g_sftpLoadedKeys.insert(m_keyUnlockScope);
-        rememberUnlockedKey(m_keyUnlockRemember);
+        const bool pathSaved = !m_chosenKeyPending || (m_saveChosenKey && saveChosenPrivateKey());
+        if (pathSaved) {
+            rememberUnlockedKey(m_keyUnlockRemember);
+        } else if (m_saveChosenKey) {
+            auto *dialog = new QMessageBox(QMessageBox::Warning, tr("未能保存 SFTP 私钥路径"),
+                tr("此连接配置无法写入或已被其他窗口修改。本次连接可以继续，下次需重新选择私钥。"),
+                QMessageBox::Ok, window());
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->open();
+        }
+    } else if (m_chosenKeyPending) {
+        m_profile.sshPrivateKey.clear();
     }
+    m_chosenKeyPending = false;
+    m_saveChosenKey = false;
     m_keyUnlockRemember.fill('\0');
     m_keyUnlockRemember.clear();
     m_keyUnlockScope.clear();

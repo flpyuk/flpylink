@@ -81,6 +81,8 @@ private:
     void loadUrl(const QUrl &url, bool addHistory = true);
     void requestDirectoryListing();
     bool preparePrivateKeyForListing();
+    void promptForPrivateKey();
+    bool saveChosenPrivateKey();
     void handleKeyUnlockRequest(QLocalSocket *socket);
     void finishKeyUnlock(bool success);
     void rememberUnlockedKey(const QByteArray &value);
@@ -170,6 +172,9 @@ private:
     QPointer<QProcess> m_keyUnlockProcess;
     QPointer<QLocalServer> m_keyUnlockServer;
     QPointer<QDialog> m_keyUnlockDialog;
+    QPointer<QDialog> m_keyChoiceDialog;
+    bool m_chosenKeyPending = false;
+    bool m_saveChosenKey = false;
     QByteArray m_keyUnlockToken;
     QByteArray m_keyUnlockScope;
     QByteArray m_keyUnlockRemember;
