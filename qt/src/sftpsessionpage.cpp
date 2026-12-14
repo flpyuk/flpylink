@@ -663,7 +663,7 @@ void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entr
 
 void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
 {
-    m_verifiedListing = QUrl{}; 
+    m_verifiedListing = QUrl{};
     if (!url.isValid() || (url.host().isEmpty() && !url.isLocalFile())) return;
     QUrl clean = url.adjusted(QUrl::NormalizePathSegments);
     clean.setPassword({});
