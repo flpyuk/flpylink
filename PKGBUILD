@@ -1,4 +1,4 @@
-pkgname=remmina-qt
+pkgname=flpylink
 pkgver=0.20.0
 pkgrel=1
 pkgdesc='FlpyLink, a remote workspace for people and agents'
@@ -23,7 +23,9 @@ makedepends=(
   'cmake'
   'ninja'
 )
-conflicts=('remmina')
+provides=("remmina-qt=$pkgver")
+conflicts=('remmina-qt' 'remmina')
+replaces=('remmina-qt')
 options=('!debug')
 
 # This PKGBUILD is part of the source tree and packages the checked-out revision.
