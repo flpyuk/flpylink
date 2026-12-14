@@ -36,8 +36,11 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
     profiles.mkdir(parents=True)
     (base / "config").mkdir()
     fake_ssh = base / "fake-ssh"
-    fake_ssh.write_text("#!/bin/sh\nprintf 'READY_MCP_GUI\\n'\n"
-                        "while IFS= read -r line; do printf 'MCP_ECHO:%s\\n' \"$line\"; done\n")
+    fake_ssh.write_text("#!/bin/sh\nprintf 'READY_MCP_GUI PID=%s\\n' \"$$\"\n"
+                        "while IFS= read -r line; do\n"
+                        "  [ \"$line\" != unified-key ] || trap '' HUP\n"
+                        "  printf 'MCP_ECHO:%s\\n' \"$line\"\n"
+                        "done\n")
     fake_ssh.chmod(0o700)
     profile = profiles / "test.remmina"
     profile.write_text("[remmina]\nname=MCP GUI Integration\n"
@@ -146,12 +149,23 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
             # GUI-created sessions retain the previous visible-screen-only policy.
             assert rpc("tools/call", {"name": "ssh_pty_read",
                        "arguments": {"session_id": session_id}})["isError"]
+            pty_output = json.loads(managed_call("ssh_pty_read")["content"][0]["text"])["output"]
+            pty_pid = re.search(r"READY_MCP_GUI PID=(\d+)", pty_output).group(1)
+            pty_proc = Path("/proc") / pty_pid
+            assert pty_proc.is_dir(), pty_output
             closed = managed_call("ssh_pty_close")
             assert not closed["isError"], (closed, gui.poll(), (base / "gui.log").read_text())
             listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
             assert not listing["isError"], (listing, gui.poll(), (base / "gui.log").read_text())
             closed_ids = {e["id"] for e in json.loads(listing["content"][0]["text"])}
             assert mid not in closed_ids and session_id in closed_ids, listing
+            # The fake child ignores SIGHUP. Verify it is actually reaped
+            # while the original GUI tab continues working.
+            for _ in range(100):
+                if not pty_proc.exists(): break
+                time.sleep(0.025)
+            assert not pty_proc.exists(), "closed PTY child still running"
+            assert "MCP_ECHO:mcp integration" in view()
         finally:
             gui.terminate()
             try:

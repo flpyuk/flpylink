@@ -18,6 +18,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QContextMenuEvent>
 #include <QFileDialog>
 #include <QDialog>
@@ -817,21 +818,42 @@ void SessionWindow::closeCurrentTab()
         closeTab(m_tabs->currentIndex());
 }
 
+void SessionWindow::closeEvent(QCloseEvent *event)
+{
+    QMainWindow::closeEvent(event);
+    if (!event->isAccepted()) return;
+    for (int i = m_tabs->count() - 1; i >= 0; --i) {
+        if (qobject_cast<SshSessionPage *>(m_tabs->widget(i))) removeTab(i);
+    }
+}
+
 void SessionWindow::closeTab(int index)
+{
+    removeTab(index);
+    if (m_tabs->count() == 0) close();
+}
+
+void SessionWindow::removeTab(int index)
 {
     QWidget *page = m_tabs->widget(index);
     if (!page)
         return;
-    if (auto *ssh = qobject_cast<SshSessionPage *>(page))
-        SessionManager::instance().remove(ssh->agentSessionId());
+    auto *ssh = qobject_cast<SshSessionPage *>(page);
+    if (ssh) SessionManager::instance().remove(ssh->agentSessionId());
 #ifdef REMMINA_HAVE_KIO
     if (auto *files = qobject_cast<SftpSessionPage *>(page)) files->setAgentFileAccess(false);
 #endif
     m_remoteTabs.remove(page);
     m_tabs->removeTab(index);
-    page->deleteLater();
-    if (m_tabs->count() == 0)
-        close();
+    if (ssh) {
+        // Closing the last tab destroys the SessionWindow. Keep the hidden
+        // terminal independent until its PTY has been reaped.
+        ssh->hide();
+        ssh->setParent(nullptr);
+        ssh->closeSessionAsync();
+    } else {
+        page->deleteLater();
+    }
 }
 
 void SessionWindow::nextTab()

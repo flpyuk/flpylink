@@ -29,6 +29,7 @@ public:
     bool sendAgentText(const QString &text);
     bool agentSessionRunning() const;
     bool sendAgentKey(const QString &key);
+    void closeSessionAsync();
 
 public slots:
     void reconnect();

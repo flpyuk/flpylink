@@ -43,10 +43,12 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
+    void removeTab(int index);
     QString addSshSession(const RemminaProfile &profile, QStringList arguments = {},
                           QStringList environment = {}, QString executable = {}, bool select = true);
     void addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false);

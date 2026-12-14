@@ -36,6 +36,8 @@
 #include <QVBoxLayout>
 #include <QUuid>
 
+#include <csignal>
+
 SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
                                QStringList agentArguments, QStringList agentEnvironment,
                                QString agentExecutable)
@@ -447,6 +449,31 @@ QStringList SshSessionPage::sshEnvironment() const
                 << (QStringLiteral("REMMINA_QT_ASKPASS_TOKEN=") + m_askpassToken);
     }
     return env;
+}
+
+void SshSessionPage::closeSessionAsync()
+{
+    const int pid = m_terminal->getShellPID();
+    if (pid <= 0) {
+        deleteLater();
+        return;
+    }
+    // Old QTermWidget deletes the emulator before waiting for its PTY
+    // process. Reaping a live child from that destructor can deliver output
+    // to the freed emulator. Retire this already-hidden tab only after Qt
+    // has observed the end of the actual OpenSSH child we started.
+    ::kill(pid, SIGHUP);
+    auto *reaper = new QTimer(this);
+    reaper->setInterval(25);
+    connect(reaper, &QTimer::timeout, this, [this, reaper, pid, ticks = 0]() mutable {
+        if (m_terminal->getShellPID() != pid) {
+            reaper->stop();
+            deleteLater();
+        } else if (++ticks == 20) {
+            ::kill(pid, SIGKILL);
+        }
+    });
+    reaper->start();
 }
 
 void SshSessionPage::showEvent(QShowEvent *event)
