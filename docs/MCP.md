@@ -2,6 +2,10 @@
 
 RemminaQt is an independent Qt-based fork of Remmina (`ifloppy/remmina-qt`), **not the GTK upstream application**. Its sole supported AI integration is the local `flpylink mcp` subcommand; `remmina-qtctl` has been removed.
 
+## Approving live FTP/SFTP transfers
+
+Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review, change or revoke the grant, use the same File menu; closing the tab also revokes it.
+
 ## Connecting an AI client
 
 RemminaQt's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP/HTTP/SSE endpoint. For a compatible MCP client, register a stdio server with the **actual installed executable path**. An Arch-style package installs:

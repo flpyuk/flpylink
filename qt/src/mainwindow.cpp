@@ -1158,7 +1158,8 @@ void MainWindow::showSessionManager()
                 ? tr("已选中") : tr("已打开");
             const auto owner = row.value(QStringLiteral("input_owner")).toString();
             QString activity = row.value(QStringLiteral("agent_active")).toBool() ? tr("[AI] 活动中")
-                : row.value(QStringLiteral("file_agent_allowed")).toBool() ? tr("文件访问已授权")
+                : row.value(QStringLiteral("file_agent_local_allowed")).toBool() ? tr("AI 传输已授权")
+                : row.value(QStringLiteral("file_agent_allowed")).toBool() ? tr("AI 远端访问已授权")
                 : owner == QStringLiteral("user") ? tr("用户输入") : owner == QStringLiteral("mcp")
                 ? tr("AI 输入") : owner == QStringLiteral("shared") ? tr("共享输入") : QStringLiteral("—");
             const auto title = row.value(QStringLiteral("title")).toString();

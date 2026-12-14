@@ -54,11 +54,20 @@ int main(int argc, char **argv)
         QElapsedTimer timer;
         QTimer::singleShot(0, &live, [&] { SftpPageListingTest::navigate(live, url); });
         timer.start();
-        while (!live.setAgentFileAccess(true) && timer.elapsed() < 15000) {
+        while (!live.agentTransferCandidate().isValid() && timer.elapsed() < 15000) {
             app.processEvents();
             QThread::msleep(10);
         }
-        if (!live.agentFileAccessAllowed() || !live.setAgentLocalScope(scratch.path())) return 40;
+        const auto remoteRoot = live.agentTransferCandidate();
+        if (!remoteRoot.isValid()) return 40;
+        QUrl other = remoteRoot;
+        other.setPath(other.path() + QStringLiteral("/not-confirmed"));
+        if (live.setAgentTransferScope(other, scratch.path()) ||
+            live.setAgentTransferScope(remoteRoot, QStringLiteral("/")) ||
+            live.setAgentTransferScope(remoteRoot, QDir::homePath()) ||
+            live.agentFileAccessAllowed() || !live.agentLocalScope().isEmpty()) return 54;
+        if (!live.setAgentTransferScope(remoteRoot, scratch.path()) ||
+            !live.agentFileAccessAllowed() || live.agentLocalScope() != scratch.path()) return 55;
         const auto call = [&](const QString &operation, QJsonObject args) {
             const QString state = QStringLiteral("state"), job = QStringLiteral("job_id");
             auto result = live.agentFileOperation(operation, args);
