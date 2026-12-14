@@ -19,6 +19,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QFileDialog>
 #include <QHash>
 #include <QIcon>
 #include <QKeySequence>
@@ -200,8 +201,10 @@ QStringList SessionWindow::agentTabs()
                 row.insert(QStringLiteral("running"), ssh->agentSessionRunning());
             }
 #ifdef REMMINA_HAVE_KIO
-            if (const auto *files = qobject_cast<SftpSessionPage *>(page))
+            if (const auto *files = qobject_cast<SftpSessionPage *>(page)) {
                 row.insert(QStringLiteral("file_agent_allowed"), files->agentFileAccessAllowed());
+                row.insert(QStringLiteral("file_agent_local_allowed"), !files->agentLocalScope().isEmpty());
+            }
 #endif
             result << compact(row);
         }
@@ -655,16 +658,38 @@ void SessionWindow::setupMenus()
     m_agentFileAccessAction = m_fileMenu->addAction(tr("允许 AI 操作此文件标签页"));
     m_agentFileAccessAction->setCheckable(true);
     m_agentFileAccessAction->setToolTip(tr("仅授权当前服务器目录及其子目录；关闭此标签即撤销"));
-    connect(m_fileMenu, &QMenu::aboutToShow, this, [this] {
+    auto *chooseLocalScope = m_fileMenu->addAction(tr("为 AI 选择本地传输目录…"));
+    auto *clearLocalScope = m_fileMenu->addAction(tr("撤销 AI 的本地目录授权"));
+    chooseLocalScope->setToolTip(tr("上传来源和下载目标仅限所选目录。"));
+    connect(m_fileMenu, &QMenu::aboutToShow, this, [this, chooseLocalScope, clearLocalScope] {
         const auto *page = currentSftpPage();
+        const bool remoteAllowed = page && page->agentFileAccessAllowed();
+        const QString local = remoteAllowed ? page->agentLocalScope() : QString();
         m_agentFileAccessAction->setEnabled(page != nullptr);
-        m_agentFileAccessAction->setChecked(page && page->agentFileAccessAllowed());
+        m_agentFileAccessAction->setChecked(remoteAllowed);
+        chooseLocalScope->setEnabled(remoteAllowed);
+        clearLocalScope->setEnabled(!local.isEmpty());
+        chooseLocalScope->setToolTip(local.isEmpty()
+            ? tr("上传来源和下载目标仅限所选目录。")
+            : tr("当前授权目录：%1").arg(local));
+    });
+    connect(chooseLocalScope, &QAction::triggered, this, [this] {
+        QPointer<SftpSessionPage> page = currentSftpPage();
+        if (!page || !page->agentFileAccessAllowed()) return;
+        const QString directory = QFileDialog::getExistingDirectory(this,
+            tr("选择 AI 可读写的本地目录（仅此标签页）"), page->agentLocalScope());
+        if (!page || directory.isEmpty() || !page->agentFileAccessAllowed()) return;
+        if (!page->setAgentLocalScope(directory))
+            QMessageBox::information(this, tr("本地目录未授权"), tr("没有授予该本地目录的访问权限。请选择普通的可访问目录。"));
+    });
+    connect(clearLocalScope, &QAction::triggered, this, [this] {
+        if (auto *page = currentSftpPage()) page->setAgentLocalScope(QString());
     });
     connect(m_agentFileAccessAction, &QAction::triggered, this, [this](bool enabled) {
         QPointer<SftpSessionPage> page = currentSftpPage();
         if (!page) return;
         if (enabled && QMessageBox::question(this, tr("授权当前文件标签页"),
-                tr("允许本机 MCP 客户端读写当前服务器目录及其子目录？权限只对这个标签页生效，可随时撤销。"),
+                tr("允许本机 MCP 客户端读写当前服务器目录及其子目录？权限只对这个标签页生效，可随时撤销。上传或下载还需单独选择一个本地目录。"),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
             m_agentFileAccessAction->setChecked(false);
             return;
