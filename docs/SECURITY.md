@@ -38,7 +38,11 @@ The optional private-key passphrase is saved under the pre-existing
 file may contain `remmina_qt_remember_passphrase=1` and/or a non-secret
 `ssh_passphrase=.` marker, never the passphrase itself. The custom Qt askpass
 password dialog is interactive only; the existing non-interactive CLI
-fail-closed behavior remains unchanged.
+fail-closed behavior remains unchanged. On KDE the askpass helper opens
+KWallet from a headless Qt core application, so saving and reusing a credential
+does not depend on a display server. Forgetting a credential also clears any
+copy in the other installed backend; an absent backend or missing entry is
+already forgotten.
 
 ## Profile editing and duplication
 
