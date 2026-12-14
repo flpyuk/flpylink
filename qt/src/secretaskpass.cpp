@@ -515,7 +515,7 @@ int main(int argc, char **argv)
         return 1;
 
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("Remmina Qt Askpass"));
+    app.setApplicationName(QStringLiteral("FlpyLink Askpass"));
 
     if (isHostConfirmation(prompt)) {
         const auto result = QMessageBox::question(nullptr, QObject::tr("确认 SSH 主机"), prompt,
@@ -531,8 +531,8 @@ int main(int argc, char **argv)
     QDialog dialog;
     dialog.setObjectName(QStringLiteral("remminaAskpassDialog"));
     dialog.setWindowTitle(promptKey == QByteArrayLiteral("ssh_passphrase")
-                              ? QObject::tr("Remmina Qt · 解锁 SSH 私钥")
-                              : QObject::tr("Remmina Qt · SSH 认证"));
+                              ? QObject::tr("FlpyLink · 解锁 SSH 私钥")
+                              : QObject::tr("FlpyLink · SSH 认证"));
     dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
     dialog.setWindowModality(Qt::ApplicationModal);
     dialog.setMinimumWidth(430);

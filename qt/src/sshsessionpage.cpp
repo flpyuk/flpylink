@@ -149,7 +149,7 @@ void SshSessionPage::readAskpassRequest(QLocalSocket *socket)
     QDialog dialog(window());
     dialog.setObjectName(QStringLiteral("remminaInWindowAskpassDialog"));
     dialog.setWindowTitle(hostConfirmation ? tr("确认 SSH 主机") :
-        keyPassphrase ? tr("RemminaQt · 解锁 SSH 私钥") : tr("RemminaQt · SSH 认证"));
+        keyPassphrase ? tr("FlpyLink · 解锁 SSH 私钥") : tr("FlpyLink · SSH 认证"));
     dialog.setMinimumWidth(430);
     auto *layout = new QVBoxLayout(&dialog);
     auto *label = new QLabel(prompt, &dialog);
