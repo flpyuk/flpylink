@@ -22,6 +22,12 @@ public:
         page.loadUrl(url, false);
     }
 
+    static void enableFixturePassword(SftpSessionPage &page)
+    {
+        page.m_cachedPassword = QByteArrayLiteral("fixture-only");
+        page.m_passwordLoaded = true;
+    }
+
     // Only the fixture can inject file://; production authorization forbids it.
     static void enableFixture(SftpSessionPage &page, const QUrl &url)
     {
@@ -34,6 +40,53 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QTemporaryDir scratch;
     if (!scratch.isValid()) return 1;
+    if (argc == 5) {
+        RemminaProfile remote;
+        remote.protocol = QString::fromLocal8Bit(argv[1]);
+        remote.server = QString::fromLocal8Bit(argv[2]);
+        remote.username = QString::fromLocal8Bit(argv[3]);
+        remote.sshAuth = 1;
+        const QString root = QString::fromLocal8Bit(argv[4]);
+        SftpSessionPage live(remote);
+        if (remote.protocol == QStringLiteral("FTP"))
+            SftpPageListingTest::enableFixturePassword(live);
+        QUrl url(root);
+        QElapsedTimer timer;
+        QTimer::singleShot(0, &live, [&] { SftpPageListingTest::navigate(live, url); });
+        timer.start();
+        while (!live.setAgentFileAccess(true) && timer.elapsed() < 15000) {
+            app.processEvents();
+            QThread::msleep(10);
+        }
+        if (!live.agentFileAccessAllowed()) return 40;
+        const auto call = [&](const QString &operation, QJsonObject args) {
+            const QString state = QStringLiteral("state"), job = QStringLiteral("job_id");
+            auto result = live.agentFileOperation(operation, args);
+            const auto id = result.value(job).toString();
+            timer.restart();
+            while (!id.isEmpty() && result.value(state).toString() == QStringLiteral("running") && timer.elapsed() < 8000) {
+                app.processEvents();
+                QThread::msleep(10);
+                result = live.agentFileOperation(QStringLiteral("file_status"), {{job, id}});
+            }
+            qInfo() << operation << result;
+            return result.value(QStringLiteral("ok")).toBool();
+        };
+        const QString path = QStringLiteral("remote_path"), local = QStringLiteral("local_path");
+        const QString src = scratch.filePath(QStringLiteral("source.txt"));
+        const QString dest = scratch.filePath(QStringLiteral("download.txt"));
+        QFile payload(src);
+        if (!payload.open(QIODevice::WriteOnly) || payload.write("loopback deployment\n") != 20) return 41;
+        payload.close();
+        if (!call(QStringLiteral("file_list"), {}) ||
+            !call(QStringLiteral("file_mkdir"), {{path, QStringLiteral("test-deploy")}}) ||
+            !call(QStringLiteral("file_upload"), {{path, QStringLiteral("test-deploy/index.html")}, {local, src}}) ||
+            !call(QStringLiteral("file_stat"), {{path, QStringLiteral("test-deploy/index.html")}}) ||
+            !call(QStringLiteral("file_download"), {{path, QStringLiteral("test-deploy/index.html")}, {local, dest}})) return 42;
+        QFile download(dest);
+        if (!download.open(QIODevice::ReadOnly) || download.readAll() != "loopback deployment\n") return 43;
+        return 0;
+    }
     const QString populated = scratch.filePath(QStringLiteral("populated"));
     const QString empty = scratch.filePath(QStringLiteral("empty"));
     if (!QDir().mkpath(populated) || !QDir().mkpath(empty)) return 2;
