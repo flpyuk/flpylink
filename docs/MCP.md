@@ -71,6 +71,10 @@ already has a GUI FTP/SFTP tab open. In the exact tab, navigate to the desired
 remote directory and enable **允许 AI 在此文件标签操作** once. This authorizes
 that tab and directory only; the user can revoke it or close the tab. A new
 tab, profile discovery or an existing login does not itself grant AI access.
+Choose a local directory in the same file tab before uploading or downloading.
+Without a local grant, listing, stat and remote directory creation remain
+available but transfers are denied. Local grants are canonical, reject
+symbolic-link traversal, and clear with remote revocation or tab close.
 File jobs use the same Qt/KIO file transport and tab authentication as the
 GUI, without shell access, mouse control, credentials in arguments, or
 an externally listening API. KIO can reuse or open a worker connection as
