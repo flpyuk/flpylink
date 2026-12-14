@@ -1,6 +1,8 @@
-# Remmina Qt
+# FlpyLink
 
-**Remmina Qt** 是从 [Remmina](https://gitlab.com/Remmina/Remmina) 派生的 Qt 6 / KDE 前端项目。
+<img src="qt/branding/flpylink.svg" width="76" height="76" alt="FlpyLink logo" />
+
+**FlpyLink** 是从 [Remmina](https://gitlab.com/Remmina/Remmina) 派生的 Qt 6 / KDE 前端项目。
 目标是在尽量保持 Remmina 配置文件、凭据和使用习惯兼容的前提下，逐步把 GTK 界面和会话窗口迁移为原生 Qt 实现。
 
 > 这是独立 fork，**不是 Remmina 官方发布版本**。

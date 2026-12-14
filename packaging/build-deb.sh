@@ -11,7 +11,7 @@ stage="$work/root"
 trap 'rm -rf "$work"' EXIT
 
 if [[ -z "$version" || ! -x "$build/remmina-qt" ]]; then
-  echo "A configured Remmina Qt build is required before packaging." >&2
+  echo "A configured FlpyLink build is required before packaging." >&2
   exit 2
 fi
 
@@ -19,6 +19,8 @@ mkdir -p "$stage" "$out"
 DESTDIR="$stage" cmake --install "$build" --prefix /usr
 mkdir -p "$stage/usr/bin"
 ln -s ../libexec/remmina-qt/remmina-qt "$stage/usr/bin/remmina-qt"
+ln -s ../libexec/remmina-qt/remmina-qt "$stage/usr/bin/flpylink"
+ln -s ../libexec/remmina-qt/remmina-qt-mcp "$stage/usr/bin/flpylink-mcp"
 ln -s ../libexec/remmina-qt/remmina-qt-mcp "$stage/usr/bin/remmina-qt-mcp"
 
 mkdir -p "$stage/usr/share/icons/hicolor"
@@ -40,7 +42,7 @@ Standards-Version: 4.7.0
 
 Package: remmina-qt
 Architecture: any
-Description: Qt/KDE remote desktop client derived from Remmina
+Description: FlpyLink, a remote workspace for people and agents
 CONTROL
 
 mapfile -t elf_files < <(find "$stage/usr" -type f -exec file {} + | awk -F: '/ELF .*dynamically linked/ {print $1}')
@@ -68,7 +70,7 @@ Conflicts: remmina, remmina-common
 Replaces: remmina, remmina-common
 Homepage: https://github.com/ifloppy/remmina-qt
 Installed-Size: $installed_size
-Description: Qt/KDE remote desktop client derived from Remmina
+Description: FlpyLink, a remote workspace for people and agents
  Native Qt client compatible with Remmina profiles and Secret Service
  credentials. SSH, SFTP, RDP and VNC sessions run inside the Qt session window.
 CONTROL

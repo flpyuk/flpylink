@@ -1,6 +1,10 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QHash>
+#include <QSet>
+#include <QStringList>
+#include <QJsonObject>
 
 #include "profilemodel.h"
 
@@ -16,6 +20,12 @@ class SessionWindow final : public QMainWindow {
     Q_OBJECT
 
 public:
+    // Snapshot the real QTabWidgets in window creation order and tab order.
+    static QStringList agentTabs();
+    static bool attachTab(const QString &tabId);
+    static bool closeTabById(const QString &tabId);
+    static QString agentFileTabOperation(const QString &tabId, const QString &operation,
+                                         const QString &argumentsJson);
     static void openSshSession(const RemminaProfile &profile);
     static void openSftpSession(const RemminaProfile &profile);
     static void openVncSession(const RemminaProfile &profile);
@@ -47,6 +57,12 @@ private:
     VncSessionPage *currentVncPage() const;
     RdpSessionPage *currentRdpPage() const;
     void updateWindowTitle();
+    void registerRemoteTab(QWidget *page, const QString &protocol, QString id = {});
+    void setTabActivity(QWidget *page, const QString &token, bool active);
+    void pulseTabActivity(QWidget *page);
+    void updateTabBadge(QWidget *page);
+    static SessionWindow *findTab(const QString &id, QWidget **pageOut);
+
     static QString registryKeyFor(const RemminaProfile &profile, int tabMode);
 
 private slots:
@@ -74,6 +90,16 @@ private slots:
     void sftpDeleteSelected();
 
 private:
+    struct TabState {
+        QString id;
+        QString protocol;
+        QString title;
+        QSet<QString> active;
+        quint64 activitySerial = 0;
+    };
+    QHash<QWidget *, TabState> m_remoteTabs;
+    QAction *m_agentFileAccessAction = nullptr;
+    QString m_windowId;
     QString m_registryKey;
     QTabWidget *m_tabs = nullptr;
     QMenu *m_fileMenu = nullptr;

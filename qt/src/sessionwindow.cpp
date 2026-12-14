@@ -4,6 +4,8 @@
 #include "sshsessionpage.h"
 #include "sessionmanager.h"
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QUuid>
 #ifdef REMMINA_HAVE_KIO
 #include "sftpsessionpage.h"
 #endif
@@ -24,6 +26,7 @@
 #include <QMenuBar>
 #include <QMetaObject>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QPointer>
 #include <QStatusBar>
 #include <QTabBar>
@@ -31,6 +34,16 @@
 #include <QTimer>
 
 namespace {
+QList<SessionWindow *> &allSessionWindows()
+{
+    static QList<SessionWindow *> windows;
+    return windows;
+}
+
+QString compact(const QJsonObject &obj)
+{
+    return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+}
 QHash<QString, QPointer<SessionWindow>> &sessionWindows()
 {
     static QHash<QString, QPointer<SessionWindow>> windows;
@@ -158,6 +171,147 @@ QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const 
     return window->addSshSession(profile, arguments, environment, executable, false);
 }
 
+QStringList SessionWindow::agentTabs()
+{
+    QStringList result;
+    for (qsizetype w = 0; w < allSessionWindows().size(); ++w) {
+        const auto *window = allSessionWindows().at(w);
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            QWidget *page = window->m_tabs->widget(i);
+            const auto state = window->m_remoteTabs.constFind(page);
+            if (state == window->m_remoteTabs.cend()) continue;
+            const auto *ssh = qobject_cast<SshSessionPage *>(page);
+            QJsonObject row{
+                {QStringLiteral("tab_id"), state->id},
+                {QStringLiteral("window_id"), window->m_windowId},
+                {QStringLiteral("protocol"), state->protocol},
+                {QStringLiteral("title"), state->title},
+                {QStringLiteral("window_index"), static_cast<int>(w)},
+                {QStringLiteral("tab_index"), i},
+                {QStringLiteral("selected"), window->m_tabs->currentIndex() == i},
+                {QStringLiteral("active"), window->isActiveWindow() && window->m_tabs->currentIndex() == i},
+                {QStringLiteral("visible"), window->isVisible()},
+                {QStringLiteral("agent_active"), !state->active.isEmpty()},
+                {QStringLiteral("origin"), ssh && ssh->agentOrigin() ? QStringLiteral("mcp") : QStringLiteral("gui")},
+            };
+            if (ssh) {
+                row.insert(QStringLiteral("session_id"), ssh->agentSessionId());
+                row.insert(QStringLiteral("input_owner"), ssh->inputOwner());
+                row.insert(QStringLiteral("running"), ssh->agentSessionRunning());
+            }
+#ifdef REMMINA_HAVE_KIO
+            if (const auto *files = qobject_cast<SftpSessionPage *>(page))
+                row.insert(QStringLiteral("file_agent_allowed"), files->agentFileAccessAllowed());
+#endif
+            result << compact(row);
+        }
+    }
+    return result;
+}
+
+SessionWindow *SessionWindow::findTab(const QString &id, QWidget **pageOut)
+{
+    if (pageOut) *pageOut = nullptr;
+    if (id.isEmpty()) return nullptr;
+    for (auto *window : allSessionWindows()) {
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            auto *page = window->m_tabs->widget(i);
+            const auto state = window->m_remoteTabs.constFind(page);
+            if (state == window->m_remoteTabs.cend() || state->id != id) continue;
+            if (pageOut) *pageOut = page;
+            return window;
+        }
+    }
+    return nullptr;
+}
+
+bool SessionWindow::attachTab(const QString &id)
+{
+    QWidget *page = nullptr;
+    auto *window = findTab(id, &page);
+    if (!window) return false;
+    window->m_tabs->setCurrentWidget(page);
+    if (window->isMinimized() || !window->isVisible()) window->showNormal();
+    window->raise();
+    window->activateWindow();
+    return true;
+}
+
+bool SessionWindow::closeTabById(const QString &id)
+{
+    QWidget *page = nullptr;
+    auto *window = findTab(id, &page);
+    if (!window) return false;
+    window->closeTab(window->m_tabs->indexOf(page));
+    return true;
+}
+
+QString SessionWindow::agentFileTabOperation(const QString &id, const QString &operation, const QString &argumentsJson)
+{
+    auto error = [](const QString &reason) {
+        return compact({{QStringLiteral("ok"), false}, {QStringLiteral("error"), reason}});
+    };
+#ifdef REMMINA_HAVE_KIO
+    QWidget *page = nullptr;
+    if (!findTab(id, &page)) return error(QStringLiteral("Tab not found; call tab_list again"));
+    auto *files = qobject_cast<SftpSessionPage *>(page);
+    if (!files) return error(QStringLiteral("Tab is not an FTP/SFTP file browser"));
+    if (!files->agentFileAccessAllowed())
+        return error(QStringLiteral("File access is off. Ask the user to enable it locally in this tab."));
+    if (argumentsJson.size() > 262144) return error(QStringLiteral("File operation arguments are too large"));
+    const auto doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
+    if (!doc.isObject()) return error(QStringLiteral("Invalid file operation arguments"));
+    return compact(files->agentFileOperation(operation, doc.object()));
+#else
+    Q_UNUSED(id)
+    Q_UNUSED(operation)
+    Q_UNUSED(argumentsJson)
+    return error(QStringLiteral("Native FTP/SFTP unavailable in this build"));
+#endif
+}
+
+void SessionWindow::registerRemoteTab(QWidget *page, const QString &protocol, QString id)
+{
+    const int index = m_tabs->indexOf(page);
+    if (index < 0) return;
+    if (id.isEmpty()) id = QStringLiteral("tab-") + QUuid::createUuid().toString(QUuid::Id128);
+    m_remoteTabs.insert(page, {std::move(id), protocol, m_tabs->tabText(index), {}, 0});
+}
+
+void SessionWindow::setTabActivity(QWidget *page, const QString &token, bool active)
+{
+    auto state = m_remoteTabs.find(page);
+    if (state == m_remoteTabs.end()) return;
+    if (active) state->active.insert(token);
+    else state->active.remove(token);
+    updateTabBadge(page);
+}
+
+void SessionWindow::pulseTabActivity(QWidget *page)
+{
+    auto state = m_remoteTabs.find(page);
+    if (state == m_remoteTabs.end()) return;
+    const auto serial = ++state->activitySerial;
+    setTabActivity(page, QStringLiteral("ssh-activity"), true);
+    QTimer::singleShot(2400, page, [this, page, serial] {
+        auto state = m_remoteTabs.find(page);
+        if (state != m_remoteTabs.end() && state->activitySerial == serial)
+            setTabActivity(page, QStringLiteral("ssh-activity"), false);
+    });
+}
+
+void SessionWindow::updateTabBadge(QWidget *page)
+{
+    const int index = m_tabs->indexOf(page);
+    const auto state = m_remoteTabs.constFind(page);
+    if (index < 0 || state == m_remoteTabs.cend()) return;
+    const bool active = !state->active.isEmpty();
+    const QString label = active ? tr("[AI] %1").arg(state->title) : state->title;
+    if (m_tabs->tabText(index) != label) m_tabs->setTabText(index, label);
+    m_tabs->tabBar()->setAccessibleTabName(index,
+        active ? tr("%1 · AI 正在操作").arg(state->title) : state->title);
+}
+
 QStringList SessionWindow::agentSshSessions()
 {
     QStringList result;
@@ -189,24 +343,31 @@ QStringList SessionWindow::agentSshSessions()
 QString SessionWindow::agentSshVisibleText(const QString &id)
 {
     const auto entry = SessionManager::instance().find(id);
-    return entry.page ? entry.page->visibleTerminalText() : QString();
+    if (!entry.page) return {};
+    if (entry.window) entry.window->pulseTabActivity(entry.page);
+    return entry.page->visibleTerminalText();
 }
 
 bool SessionWindow::agentSshSendText(const QString &id, const QString &text)
 {
     const auto entry = SessionManager::instance().find(id);
-    return entry.page && entry.page->sendAgentText(text);
+    const bool accepted = entry.page && entry.page->sendAgentText(text);
+    if (accepted && entry.window) entry.window->pulseTabActivity(entry.page);
+    return accepted;
 }
 
 bool SessionWindow::agentSshSendKey(const QString &id, const QString &key)
 {
     const auto entry = SessionManager::instance().find(id);
-    return entry.page && entry.page->sendAgentKey(key);
+    const bool accepted = entry.page && entry.page->sendAgentKey(key);
+    if (accepted && entry.window) entry.window->pulseTabActivity(entry.page);
+    return accepted;
 }
 
 QString SessionWindow::agentSshRead(const QString &id, qint64 offset)
 {
     const auto entry = SessionManager::instance().find(id);
+    if (entry.window && entry.page) entry.window->pulseTabActivity(entry.page);
     const QJsonObject result = entry.page ? entry.page->agentOutputSince(offset)
         : QJsonObject{{QStringLiteral("error"), QStringLiteral("Session not found")}};
     return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
@@ -244,10 +405,13 @@ bool SessionWindow::agentSshControl(const QString &id, const QString &owner)
 }
 
 SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
-    : QMainWindow(parent), m_registryKey(std::move(registryKey))
+    : QMainWindow(parent),
+      m_windowId(QStringLiteral("win-") + QUuid::createUuid().toString(QUuid::Id128)),
+      m_registryKey(std::move(registryKey))
 {
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina")));
+    allSessionWindows().append(this);
+    setWindowIcon(qApp->windowIcon());
     resize(1100, 760);
     m_tabs = new QTabWidget(this);
     m_tabs->setTabsClosable(true);
@@ -265,8 +429,9 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
         if (auto *page = currentSshPage())
             QTimer::singleShot(0, page, &SshSessionPage::focusTerminal);
     });
-    connect(this, &QObject::destroyed, this, [key = m_registryKey] {
-        if (!key.isEmpty())
+    connect(this, &QObject::destroyed, [this, key = m_registryKey] {
+        allSessionWindows().removeAll(this);
+        if (!key.isEmpty() && (sessionWindows().value(key).isNull() || sessionWindows().value(key) == this))
             sessionWindows().remove(key);
     });
     updateWindowTitle();
@@ -313,7 +478,9 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
     SessionManager::instance().add(id, this, page);
     connect(page, &QObject::destroyed, [id] { SessionManager::instance().remove(id); });
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("utilities-terminal")),
-                                     (page->agentOrigin() ? QStringLiteral("[AI] ") : QString()) + page->displayName());
+                                     page->displayName());
+    registerRemoteTab(page, QStringLiteral("SSH"), id);
+    if (page->agentOrigin()) pulseTabActivity(page);
     if (select) m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &SshSessionPage::displayTitleChanged, this,
@@ -355,9 +522,13 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
     auto *page = new SftpSessionPage(profile, m_tabs);
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("folder-remote")),
                                      page->displayName());
+    registerRemoteTab(page, profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
+        ? QStringLiteral("FTP") : QStringLiteral("SFTP"));
     m_tabs->setCurrentIndex(index);
     if (m_fileMenu) m_fileMenu->setEnabled(true);
     m_tabs->setTabToolTip(index, profile.server);
+    connect(page, &SftpSessionPage::agentFileActivityChanged, this,
+            [this, page](const QString &token, bool active) { setTabActivity(page, token, active); });
     connect(page, &SftpSessionPage::statusChanged, this,
             [this, page](const QString &status) {
         if (page == currentSftpPage()) statusBar()->showMessage(status);
@@ -374,6 +545,7 @@ void SessionWindow::addVncSession(const RemminaProfile &profile)
     auto *page = new VncSessionPage(profile, m_tabs);
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("preferences-desktop-display")),
                                      page->displayName());
+    registerRemoteTab(page, QStringLiteral("VNC"));
     m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &VncSessionPage::statusChanged, this, [this, page](const QString &status) {
@@ -391,6 +563,7 @@ void SessionWindow::addRdpSession(const RemminaProfile &profile)
     auto *page = new RdpSessionPage(profile, m_tabs);
     const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("computer")),
                                      page->displayName());
+    registerRemoteTab(page, QStringLiteral("RDP"));
     m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &RdpSessionPage::statusChanged, this, [this, page](const QString &status) {
@@ -437,21 +610,21 @@ RdpSessionPage *SessionWindow::currentRdpPage() const
 void SessionWindow::updateWindowTitle()
 {
     if (auto *page = currentSshPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — FlpyLink"));
 #ifdef REMMINA_HAVE_KIO
     } else if (auto *page = currentSftpPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — FlpyLink"));
 #endif
 #ifdef REMMINA_HAVE_VNC
     } else if (auto *page = currentVncPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — FlpyLink"));
 #endif
 #ifdef REMMINA_HAVE_RDP
     } else if (auto *page = currentRdpPage()) {
-        setWindowTitle(page->displayName() + QStringLiteral(" — RemminaQt"));
+        setWindowTitle(page->displayName() + QStringLiteral(" — FlpyLink"));
 #endif
     } else {
-        setWindowTitle(tr("RemminaQt 会话"));
+        setWindowTitle(tr("FlpyLink 会话"));
     }
 }
 void SessionWindow::setupMenus()
@@ -477,12 +650,37 @@ void SessionWindow::setupMenus()
     m_fileMenu->addSeparator();
     connect(m_fileMenu->addAction(QIcon::fromTheme("view-refresh"), tr("刷新")),
             &QAction::triggered, this, &SessionWindow::reconnectCurrent);
+#ifdef REMMINA_HAVE_KIO
+    m_fileMenu->addSeparator();
+    m_agentFileAccessAction = m_fileMenu->addAction(tr("允许 AI 操作此文件标签页"));
+    m_agentFileAccessAction->setCheckable(true);
+    m_agentFileAccessAction->setToolTip(tr("仅授权当前服务器目录及其子目录；关闭此标签即撤销"));
+    connect(m_fileMenu, &QMenu::aboutToShow, this, [this] {
+        const auto *page = currentSftpPage();
+        m_agentFileAccessAction->setEnabled(page != nullptr);
+        m_agentFileAccessAction->setChecked(page && page->agentFileAccessAllowed());
+    });
+    connect(m_agentFileAccessAction, &QAction::triggered, this, [this](bool enabled) {
+        QPointer<SftpSessionPage> page = currentSftpPage();
+        if (!page) return;
+        if (enabled && QMessageBox::question(this, tr("授权当前文件标签页"),
+                tr("允许本机 MCP 客户端读写当前服务器目录及其子目录？权限只对这个标签页生效，可随时撤销。"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            m_agentFileAccessAction->setChecked(false);
+            return;
+        }
+        if (page && !page->setAgentFileAccess(enabled) && enabled) {
+            QMessageBox::information(this, tr("暂无法授权"), tr("请先等待当前远程目录成功载入。"));
+            m_agentFileAccessAction->setChecked(false);
+        }
+    });
+#endif
     m_fileMenu->setEnabled(false);
     auto *sessionMenu = menuBar()->addMenu(tr("会话(&S)"));
     auto *manager = sessionMenu->addAction(QIcon::fromTheme("network-server"), tr("打开连接管理器…"));
     manager->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
     connect(manager, &QAction::triggered, this, &SessionWindow::showConnectionManager);
-    auto *live = sessionMenu->addAction(QIcon::fromTheme("view-list-details"), tr("活动 SSH 会话…"));
+    auto *live = sessionMenu->addAction(QIcon::fromTheme("view-list-details"), tr("远程标签页与 AI 活动…"));
     connect(live, &QAction::triggered, this, [] {
         for (auto *widget : QApplication::topLevelWidgets())
             if (widget->inherits("MainWindow")) {
@@ -551,6 +749,10 @@ void SessionWindow::closeTab(int index)
         return;
     if (auto *ssh = qobject_cast<SshSessionPage *>(page))
         SessionManager::instance().remove(ssh->agentSessionId());
+#ifdef REMMINA_HAVE_KIO
+    if (auto *files = qobject_cast<SftpSessionPage *>(page)) files->setAgentFileAccess(false);
+#endif
+    m_remoteTabs.remove(page);
     m_tabs->removeTab(index);
     page->deleteLater();
     if (m_tabs->count() == 0)

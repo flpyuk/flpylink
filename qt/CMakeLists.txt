@@ -44,6 +44,11 @@ qt_add_executable(remmina-qt
     src/protocolhelpers.h
 )
 
+qt_add_resources(remmina-qt "flpylink_brand"
+    PREFIX "/flpylink"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/branding"
+    FILES branding/flpylink.png
+)
 target_link_libraries(remmina-qt PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
 )
@@ -492,8 +497,14 @@ endif()
 
 install(TARGETS remmina-qt remmina-qt-mcp
         RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
-install(FILES org.remmina.RemminaQt.desktop
+install(FILES uk.flpy.FlpyLink.desktop org.remmina.RemminaQt.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES branding/flpylink.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+        RENAME uk.flpy.FlpyLink.svg)
+install(FILES branding/flpylink.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
+        RENAME uk.flpy.FlpyLink.png)
 
 if(BUILD_TESTING)
     add_executable(profileconnection-test

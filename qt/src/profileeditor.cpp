@@ -423,7 +423,7 @@ bool ProfileEditor::updateSecret(const QString &path, const QString &key,
 {
     const QString helper = askpassHelperPath();
     if (!QFileInfo::exists(helper)) {
-        if (error) *error = tr("找不到 Remmina Qt 凭据存储 helper：%1").arg(helper);
+        if (error) *error = tr("找不到 FlpyLink 凭据存储 helper：%1").arg(helper);
         return false;
     }
 

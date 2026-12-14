@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=FlpyLink
+GenericName=Remote Session Manager
+Comment=Remote tabs and files for people and AI agents
+TryExec=flpylink
+Exec=flpylink %u
+Icon=uk.flpy.FlpyLink
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupNotify=true
+StartupWMClass=uk.flpy.FlpyLink
+MimeType=application/x-remmina;
+Actions=New;Preferences;Tray;
+
+[Desktop Action New]
+Name=New Connection
+Exec=flpylink --new
+
+[Desktop Action Preferences]
+Name=Preferences
+Exec=flpylink --preferences
+
+[Desktop Action Tray]
+Name=Start in Tray
+Exec=flpylink --tray

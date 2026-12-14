@@ -27,7 +27,7 @@
 PreferencesDialog::PreferencesDialog(QWidget *parent)
     : QDialog(parent)
 {
-    setWindowTitle(tr("RemminaQt 设置"));
+    setWindowTitle(tr("FlpyLink 设置"));
     setModal(true);
     resize(620, 470);
     buildUi();
@@ -58,7 +58,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     m_showSearch = new QCheckBox(tr("显示搜索 / 快速连接栏"), appearance);
     m_showToolbar = new QCheckBox(tr("显示主窗口工具栏"), appearance);
     m_rememberView = new QCheckBox(tr("记住主窗口视图模式"), appearance);
-    m_showQtTray = new QCheckBox(tr("显示 Remmina Qt 托盘图标"), appearance);
+    m_showQtTray = new QCheckBox(tr("显示 FlpyLink 托盘图标"), appearance);
     m_showBackendTray = new QCheckBox(tr("允许旧 Remmina 后端显示自己的托盘图标"), appearance);
     appearanceLayout->addWidget(m_showSearch);
     appearanceLayout->addWidget(m_showToolbar);
@@ -119,7 +119,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
 
     auto *ai = new QWidget(tabs);
     auto *aiLayout = new QVBoxLayout(ai);
-    auto *intro = new QLabel(tr("RemminaQt 通过本地 MCP 服务向 AI Agent 提供连接发现、现有终端控制以及 SSH/SFTP 操作。"
+    auto *intro = new QLabel(tr("FlpyLink 通过本地 MCP 服务向 AI Agent 提供连接发现、现有终端控制以及 SSH/SFTP 操作。"
                                 "服务不会自行开启网络端口，也不会暴露已保存的密码。"), ai);
     intro->setWordWrap(true);
     aiLayout->addWidget(intro);
@@ -149,14 +149,14 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     });
     auto *serverInfo = new QLabel(available
         ? tr("已找到 MCP 服务：%1").arg(mcpPath)
-        : tr("未找到 remmina-qt-mcp，请确认是否安装了完整的 RemminaQt 软件包。"), ai);
+        : tr("未找到 remmina-qt-mcp，请确认是否安装了完整的 FlpyLink 软件包。"), ai);
     serverInfo->setObjectName(QStringLiteral("mcpServerStatus"));
     serverInfo->setWordWrap(true);
     serverInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
     aiLayout->addWidget(serverInfo);
     auto *guide = new QLabel(tr("配置步骤：① 在 AI 客户端中添加 stdio MCP 服务；② 粘贴配置并保存；"
                                 "③ 重新连接或重启 AI 客户端，使其发现工具。"
-                                "访问现有 RemminaQt GUI 终端时，AI 客户端应以相同桌面用户及 D-Bus 会话启动。"
+                                "访问现有 FlpyLink GUI 终端时，AI 客户端应以相同桌面用户及 D-Bus 会话启动。"
                                 "这里提供配置说明，不会擅自注册或启动 AI 客户端。"), ai);
     guide->setWordWrap(true);
     aiLayout->addWidget(guide);

@@ -1,5 +1,7 @@
 # Qt frontend internals
 
+<img src="branding/flpylink.svg" width="76" height="76" alt="FlpyLink logo" />
+
 This directory contains the Qt 6 frontend used by Remmina Qt.
 
 For user-facing documentation, start at the repository [README](../README.md). For migration priorities and design boundaries, see:
