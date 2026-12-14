@@ -22,6 +22,8 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
+#include <QQueue>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -74,6 +76,7 @@
 #include <QVBoxLayout>
 
 #include <functional>
+#include <memory>
 
 namespace {
 constexpr int UrlRole = Qt::UserRole + 1;
@@ -2375,10 +2378,13 @@ void configureAgentFileJob(KIO::Job *job)
 }
 }
 
+#include "agentuploadtreejob.inc"
+
 void SftpSessionPage::stopAgentFileJobs()
 {
     const auto ids = m_agentFileJobs.keys();
     for (const auto &id : ids) {
+        updateAgentTreeProgress(id);
         if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
         finishAgentFileJob(id, QStringLiteral("cancelled"));
     }
@@ -2475,6 +2481,65 @@ QUrl SftpSessionPage::agentTransferCandidate() const
     return clean;
 }
 
+void SftpSessionPage::updateAgentTreeProgress(const QString &id)
+{
+    auto *tree = dynamic_cast<AgentUploadTreeJob *>(m_agentFileJobs.value(id).data());
+    if (!tree) return;
+    auto &result = m_agentFileResults[id];
+    const auto progress = tree->snapshot();
+    for (auto it = progress.constBegin(); it != progress.constEnd(); ++it)
+        result.insert(it.key(), it.value());
+}
+
+QJsonObject SftpSessionPage::startAgentTreeUpload(const QJsonObject &args, const QString &path)
+{
+    const QString source = args.value(QStringLiteral("local_path")).toString();
+    const QString prefix = m_agentLocalRoot + QLatin1Char('/');
+    const QFileInfo dir(source);
+    if (m_agentLocalRoot.isEmpty())
+        return agentFileError(QStringLiteral("Confirm the tab's local and remote directories first."));
+    if (source.size() > 3500 || source.contains(QChar::Null) || !dir.isAbsolute() ||
+        QDir::cleanPath(source) != source || !dir.isDir() || !dir.isReadable() || !dir.isExecutable() ||
+        dir.canonicalFilePath() != source ||
+        QFileInfo(m_agentLocalRoot).canonicalFilePath() != m_agentLocalRoot ||
+        (source != m_agentLocalRoot && !source.startsWith(prefix)))
+        return agentFileError(QStringLiteral("Select a readable, literal directory inside the approved local scope."));
+    const auto parts = path == QStringLiteral(".") ? QStringList{} : path.split(QLatin1Char('/'));
+    for (const auto &part : parts) {
+        if (!AgentUploadTreeJob::validSegment(part))
+            return agentFileError(QStringLiteral("Unsupported target path segment."));
+    }
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if (m_agentFileResults.size() >= 64) m_agentFileResults.erase(m_agentFileResults.begin());
+    m_agentFileResults.insert(id, {{QStringLiteral("ok"), true},
+                                  {QStringLiteral("job_id"), id},
+                                  {QStringLiteral("state"), QStringLiteral("running")},
+                                  {QStringLiteral("remote_path"), path},
+                                  {QStringLiteral("preview"), args.value(QStringLiteral("preview")).toBool()},
+                                  {QStringLiteral("overwrite"), args.value(QStringLiteral("overwrite")).toBool()}});
+    auto *job = new AgentUploadTreeJob(source, m_agentRoot, parts,
+        args.value(QStringLiteral("preview")).toBool(), args.value(QStringLiteral("overwrite")).toBool(),
+        [this](const QString &file) { return validateAgentLocalPath(file, true); },
+        [this](const QUrl &url) { return authenticatedUrl(url); }, this);
+    m_agentFileJobs.insert(id, job);
+    emit agentFileActivityChanged(id, true);
+    connect(job, &KJob::result, this, [this, id, job](KJob *) {
+        if (m_agentFileJobs.value(id) != job) return;
+        updateAgentTreeProgress(id);
+        finishAgentFileJob(id, job->resultState());
+    });
+    job->start();
+    updateAgentTreeProgress(id);
+    // Bulk transfers have a longer envelope than a single file operation.
+    QTimer::singleShot(30 * 60 * 1000, this, [this, id] {
+        if (!m_agentFileJobs.contains(id)) return;
+        updateAgentTreeProgress(id);
+        if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
+        finishAgentFileJob(id, QStringLiteral("timed_out"));
+    });
+    return m_agentFileResults.value(id);
+}
+
 QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const QJsonObject &args)
 {
     if (!agentFileAccessAllowed())
@@ -2484,21 +2549,29 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
     if (operation == QStringLiteral("file_status") || operation == QStringLiteral("file_cancel")) {
         const QString id = args.value(idKey).toString();
         if (!m_agentFileResults.contains(id)) return agentFileError(QStringLiteral("Unknown file job for this tab."));
+        updateAgentTreeProgress(id);
         if (operation == QStringLiteral("file_cancel") && m_agentFileJobs.contains(id)) {
             if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
             finishAgentFileJob(id, QStringLiteral("cancelled"));
         }
         return m_agentFileResults.value(id);
     }
+    const bool tree = operation == QStringLiteral("file_upload_tree");
     const bool upload = operation == QStringLiteral("file_upload");
     const bool download = operation == QStringLiteral("file_download");
     const bool mkdir = operation == QStringLiteral("file_mkdir");
     const bool list = operation == QStringLiteral("file_list");
-    if (!upload && !download && !mkdir && !list && operation != QStringLiteral("file_stat"))
+    if (!tree && !upload && !download && !mkdir && !list && operation != QStringLiteral("file_stat"))
         return agentFileError(QStringLiteral("Unknown file operation."));
+    if (tree && !m_agentFileJobs.isEmpty())
+        return agentFileError(QStringLiteral("Wait for this tab's active jobs before starting a tree upload."));
+    for (const auto &job : std::as_const(m_agentFileJobs)) {
+        if (dynamic_cast<AgentUploadTreeJob *>(job.data()))
+            return agentFileError(QStringLiteral("A tree upload already owns this tab's bounded transfer slots."));
+    }
     if (m_agentFileJobs.size() >= 4)
         return agentFileError(QStringLiteral("This tab already has four active file jobs."));
-    const QString path = args.value(QStringLiteral("remote_path")).toString(list ? QStringLiteral(".") : QString());
+    const QString path = args.value(QStringLiteral("remote_path")).toString((list || tree) ? QStringLiteral(".") : QString());
     if (path.isEmpty() || path.size() > 1024 || path.startsWith(QLatin1Char('/')) ||
         path.contains(QLatin1Char('\\')) || path.contains(QStringLiteral("://")))
         return agentFileError(QStringLiteral("Provide a relative path inside the approved remote directory."));
@@ -2522,6 +2595,7 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
             checkpoints.append(target);
         }
     }
+    if (tree) return startAgentTreeUpload(args, path);
     if (upload || download) {
         const QString local = args.value(QStringLiteral("local_path")).toString();
         const QString invalid = validateAgentLocalPath(local, upload);

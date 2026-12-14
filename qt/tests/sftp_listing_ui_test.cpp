@@ -35,6 +35,113 @@ public:
     }
 };
 
+static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString &localRoot,
+                         const QString &remoteParent, int count)
+{
+    const QString tree = localRoot + QStringLiteral("/assets-source");
+    const auto tool = QStringLiteral("file_upload_tree");
+    const auto status = QStringLiteral("file_status");
+    const auto jobKey = QStringLiteral("job_id");
+    const auto path = QStringLiteral("remote_path");
+    const auto local = QStringLiteral("local_path");
+    const auto state = QStringLiteral("state");
+    const auto ok = QStringLiteral("ok");
+    if (!QDir().mkpath(tree + QStringLiteral("/assets/empty/sub")) ||
+        !QDir().mkpath(tree + QStringLiteral("/.well-known"))) return false;
+    const auto write = [](const QString &file, const QByteArray &contents) {
+        QFile f(file);
+        return f.open(QIODevice::WriteOnly) && f.write(contents) == contents.size();
+    };
+    for (int i = 0; i < count; ++i) {
+        const auto dir = tree + QStringLiteral("/assets/chunk-%1").arg(i % 8);
+        if (!QDir().mkpath(dir) || !write(dir + QStringLiteral("/index-%1.dat").arg(i),
+            QByteArrayLiteral("batch item:") + QByteArray::number(i) + '\n')) return false;
+    }
+    if (!write(tree + QStringLiteral("/.well-known/hello"), "hidden fixture") ||
+        !write(tree + QStringLiteral("/file ü #.html"), QByteArray::fromHex("000126ff"))) return false;
+    int start = 0, finish = 0;
+    bool validToken = true;
+    const auto connection = QObject::connect(&page, &SftpSessionPage::agentFileActivityChanged, &app,
+        [&](const QString &token, bool active) {
+            if (token.isEmpty()) validToken = false;
+            if (active) ++start;
+            else ++finish;
+        });
+    const auto call = [&](const QString &operation, QJsonObject args, bool timed = false) {
+        auto result = page.agentFileOperation(operation, args);
+        const auto id = result.value(jobKey).toString();
+        QElapsedTimer timer;
+        timer.start();
+        while (!id.isEmpty() && result.value(state).toString() == QStringLiteral("running") && timer.elapsed() < 150000) {
+            app.processEvents();
+            QThread::msleep(3);
+            result = page.agentFileOperation(status, {{jobKey, id}});
+        }
+        if (timed || operation == tool) qInfo() << "tree fixture" << timer.elapsed() << "ms" << result;
+        return result;
+    };
+    const QJsonObject args{{path, remoteParent}, {local, tree}};
+    const auto test = [&]() {
+        auto previewArgs = args;
+        previewArgs.insert(QStringLiteral("preview"), true);
+        const auto preview = call(tool, previewArgs);
+        if (!preview.value(ok).toBool() || preview.value(QStringLiteral("files_total")).toInt() != count + 2 ||
+            preview.value(QStringLiteral("files_uploaded")).toInt() || preview.value(QStringLiteral("folders_created")).toInt() ||
+            call(QStringLiteral("file_stat"), {{path, remoteParent}}).value(ok).toBool()) return false;
+        const auto result = call(tool, args, true);
+        if (!result.value(ok).toBool() || result.value(QStringLiteral("files_uploaded")).toInt() != count + 2 ||
+            result.value(QStringLiteral("directory_listings")).toInt() != 1) return false;
+
+        const auto extraLocal = localRoot + QStringLiteral("/extra.txt");
+        if (!write(extraLocal, "leave me on server") ||
+            !call(QStringLiteral("file_upload"), {{path, remoteParent + QStringLiteral("/extra.txt")}, {local, extraLocal}}).value(ok).toBool())
+            return false;
+        if (!write(tree + QStringLiteral("/new.txt"), "only new files upload")) return false;
+        const auto repeated = call(tool, args);
+        if (repeated.value(state).toString() != QStringLiteral("partial") ||
+            repeated.value(QStringLiteral("files_skipped_existing")).toInt() != count + 2 ||
+            repeated.value(QStringLiteral("files_uploaded")).toInt() != 1 ||
+            repeated.value(QStringLiteral("directory_listings")).toInt() < 2) return false;
+
+        const auto patch = localRoot + QStringLiteral("/patch-scope");
+        if (!QDir().mkpath(patch) || !write(patch + QStringLiteral("/new.txt"), "explicit overwrite")) return false;
+        const auto overwritten = call(tool, {{path, remoteParent}, {local, patch}, {QStringLiteral("overwrite"), true}});
+        if (!overwritten.value(ok).toBool() || overwritten.value(QStringLiteral("files_uploaded")).toInt() != 1) return false;
+        if (call(tool, {{path, QStringLiteral("../escape")}, {local, tree}}).value(ok).toBool() ||
+            call(tool, {{path, remoteParent}, {local, QStringLiteral("/tmp")}}).value(ok).toBool()) return false;
+
+        const auto linkPath = tree + QStringLiteral("/unsafe-link");
+        if (!QFile::link(extraLocal, linkPath)) return false;
+        auto linkArgs = args;
+        linkArgs.insert(path, QStringLiteral("should-not-exist"));
+        const auto linked = call(tool, linkArgs);
+        if (linked.value(state).toString() != QStringLiteral("failed") ||
+            call(QStringLiteral("file_stat"), {{path, QStringLiteral("should-not-exist")}}).value(ok).toBool() ||
+            !QFile::remove(linkPath)) return false;
+
+        auto cancelArgs = args;
+        cancelArgs.insert(path, QStringLiteral("cancelled-tree"));
+        const auto pending = page.agentFileOperation(tool, cancelArgs);
+        const auto id = pending.value(jobKey).toString();
+        if (id.isEmpty()) return false;
+        const auto cancelled = page.agentFileOperation(QStringLiteral("file_cancel"), {{jobKey, id}});
+        if (cancelled.value(state).toString() != QStringLiteral("cancelled") ||
+            call(QStringLiteral("file_stat"), {{path, QStringLiteral("cancelled-tree")}}).value(ok).toBool()) return false;
+
+        auto revokedArgs = args;
+        revokedArgs.insert(path, QStringLiteral("revoked-tree"));
+        if (page.agentFileOperation(tool, revokedArgs).value(jobKey).toString().isEmpty()) return false;
+        page.setAgentLocalScope({});
+        // Remote authorization stays, but transfer work and its badge stopped.
+        app.processEvents();
+        if (page.agentFileOperation(tool, revokedArgs).value(ok).toBool() ||
+            call(QStringLiteral("file_stat"), {{path, QStringLiteral("revoked-tree")}}).value(ok).toBool()) return false;
+        return validToken && start == finish;
+    }();
+    QObject::disconnect(connection);
+    return test;
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -45,7 +152,7 @@ int main(int argc, char **argv)
         remote.protocol = QString::fromLocal8Bit(argv[1]);
         remote.server = QString::fromLocal8Bit(argv[2]);
         remote.username = QString::fromLocal8Bit(argv[3]);
-        remote.sshAuth = 1;
+        remote.sshAuth = 2;  // isolated loopback runner provides an ephemeral ssh-agent
         const QString root = QString::fromLocal8Bit(argv[4]);
         SftpSessionPage live(remote);
         if (remote.protocol == QStringLiteral("FTP"))
@@ -94,6 +201,9 @@ int main(int argc, char **argv)
             !call(QStringLiteral("file_download"), {{path, QStringLiteral("test-deploy/index.html")}, {local, dest}})) return 42;
         QFile download(dest);
         if (!download.open(QIODevice::ReadOnly) || download.readAll() != "loopback deployment\n") return 43;
+        download.close();
+        const int bulk = qEnvironmentVariableIntValue("FLPYLINK_TEST_TREE_FILES");
+        if (bulk > 0 && !treeWorkflow(app, live, scratch.path(), QStringLiteral("tree-site"), bulk)) return 56;
         return 0;
     }
     const QString populated = scratch.filePath(QStringLiteral("populated"));
@@ -258,6 +368,28 @@ int main(int argc, char **argv)
     args.insert(QStringLiteral("overwrite"), true);
     if (!run(upload, args).value(ok).toBool()) return 35;
     if (started != finished || started < 7) return 36;
+    if (!treeWorkflow(app, page, localRoot, QStringLiteral("tree-site"), 40)) return 56;
+    if (!QFileInfo(populated + QStringLiteral("/tree-site/assets/empty/sub")).isDir() ||
+        !QFileInfo::exists(populated + QStringLiteral("/tree-site/extra.txt"))) return 57;
+    if (!page.setAgentLocalScope(localRoot)) return 58;
+    const auto patch = localRoot + QStringLiteral("/patch-scope");
+    const auto remoteLink = populated + QStringLiteral("/remote-link");
+    if (!QFile::link(empty, remoteLink)) return 59;
+    const auto blocked = run(QStringLiteral("file_upload_tree"),
+        {{path, QStringLiteral("remote-link")}, {local, patch}, {QStringLiteral("overwrite"), true}});
+    if (blocked.value(state).toString() != QStringLiteral("failed") ||
+        QFileInfo::exists(empty + QStringLiteral("/new.txt"))) return 60;
+    const auto linkLeaf = populated + QStringLiteral("/tree-site/new.txt");
+    const auto outsideLeaf = empty + QStringLiteral("/unchanged.txt");
+    QFile external(outsideLeaf);
+    if (!external.open(QIODevice::WriteOnly) || external.write("outside") != 7) return 61;
+    external.close();
+    if (!QFile::remove(linkLeaf) || !QFile::link(outsideLeaf, linkLeaf)) return 62;
+    const auto leafBlocked = run(QStringLiteral("file_upload_tree"),
+        {{path, QStringLiteral("tree-site")}, {local, patch}, {QStringLiteral("overwrite"), true}});
+    if (leafBlocked.value(state).toString() != QStringLiteral("failed") ||
+        !external.open(QIODevice::ReadOnly) || external.readAll() != "outside") return 63;
+    external.close();
     page.setAgentFileAccess(false);
     if (page.agentFileAccessAllowed() || !page.agentLocalScope().isEmpty() ||
         page.agentFileOperation(QStringLiteral("file_list"), {}).value(ok).toBool()) return 37;

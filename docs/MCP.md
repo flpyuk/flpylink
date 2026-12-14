@@ -107,3 +107,51 @@ pre-existing symbolic-link traversal are accepted by these tools. Server-side
 concurrent changes are not a security sandbox; use a jailed SFTP/FTP account
 when the remote OS must enforce filesystem restrictions independently.
 The old `sftp_*` remain for compatibility, but are not attached to GUI tabs.
+
+### Deploy a directory with one batch job
+
+Select the FTP/SFTP tab with `tab_list`. In its desktop window, use
+**文件 → 允许 AI 文件传输…** to approve the exact local and remote directories.
+This permission is per tab; it does not authorize any other connection.
+
+```json
+{
+  "name": "file_upload_tree",
+  "arguments": {
+    "tab_id": "<tab ID from tab_list>",
+    "local_path": "/home/me/project/dist",
+    "remote_path": "public",
+    "preview": true
+  }
+}
+```
+
+The example maps the **contents** of `dist` into `public` under the approved
+remote directory. Use `remote_path: "."` (the default) to deploy directly in the
+authorized remote directory. After checking the preview, submit the same
+call without `preview`. Both calls return a `job_id`. Poll
+`file_status { "tab_id": "...", "job_id": "..." }` every few seconds for the
+whole batch; use `file_cancel` with the same two IDs to stop it. Do not start
+one MCP operation per file.
+
+- The client scans and validates the local tree, compares each existing
+  target directory at most once, creates missing directories (including
+  empty subdirectories), then transfers up to four files concurrently.
+  Other file operations in that tab can start again after the job ends.
+- The result shows phase, planned/completed files and folders, aggregate
+  bytes, number of directory listings and bounded path/reason samples.
+  Preview performs no writes; a preview followed by a real upload is two
+  independent snapshots, not a reservation or an atomic transaction.
+- Hidden static files are included. Symbolic links are never intentionally
+  followed; local links are rejected during planning, existing remote links
+  or wrong types are not overwritten. Use a jailed server account where
+  the server must enforce scope against concurrent changes.
+- Existing regular files stay unchanged unless `overwrite: true` is
+  explicitly authorized. Remote files absent from the source are not
+  deleted. `partial` means the request was not fully applied (including
+  skipped existing files); `failed`, `cancelled` and `timed_out` are never
+  reported as success. Completed writes are not rolled back; inspect the
+  counts and destination before resuming.
+- One active tree per tab, at most 30,000 source entries, 512 GiB of source
+  data and 30 minutes per job. Closing the tab or revoking the permission
+  stops work and removes the active AI badge.

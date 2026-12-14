@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
                      "sftp_stat", "sftp_cat", "sftp_mkdir", "sftp_rm", "sftp_cp",
                      "sftp_mv", "sftp_get", "sftp_put", "tab_list", "file_list",
                      "file_stat", "file_mkdir", "file_upload", "file_download",
-                     "file_status", "file_cancel"}, names
+                     "file_status", "file_cancel", "file_upload_tree"}, names
     assert "FlpyLink" in by_id[1]["result"]["instructions"]
     assert "MCP Hermetic Test" in str(by_id[4])
     assert "example.invalid" in str(by_id[5])

@@ -115,6 +115,12 @@ QJsonArray tools()
                 {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}, {QStringLiteral("local_path"), localFile},
                  {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
     }
+    result.append(tool(QStringLiteral("file_upload_tree"),
+        QStringLiteral("Recursively upload the contents of an approved local directory to a directory in this authorized FTP/SFTP tab. One job_id; poll file_status or use file_cancel. Preserves empty folders, never deletes extras, skips existing files unless overwrite is true. Set preview=true for read-only preflight. Symlinks are not followed. Latest GUI required."),
+        schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
+            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
+             {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute local directory within the directory approved in this tab. The selected folder's contents are uploaded."))},
+             {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
     for (const auto &name : {QStringLiteral("file_status"), QStringLiteral("file_cancel")}) {
         result.append(tool(name,
             name == QStringLiteral("file_status")
@@ -540,7 +546,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list then file_* for authorized live FTP/SFTP tabs; if permission is off, ask once for File → Allow AI file transfers… in the matching tab. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not live tab operations. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list then file_* for authorized live FTP/SFTP tabs; use file_upload_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… in the matching tab. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not live tab operations. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("FlpyLink")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {
