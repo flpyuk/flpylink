@@ -1,14 +1,29 @@
 // Included after configureAgentFileJob() in sftpsessionpage.cpp. Private to
 // the desktop tab: external clients see only one job ID and progress object.
 namespace {
-class AgentUploadTreeJob final : public KJob {
+class AgentTreeJob : public KJob {
+public:
+    using KJob::KJob;
+    virtual QJsonObject snapshot() const = 0;
+    virtual QString resultState() const = 0;
+    static bool validSegment(const QString &segment)
+    {
+        if (segment.isEmpty() || segment == QStringLiteral(".") || segment == QStringLiteral("..") ||
+            segment.contains(QLatin1Char('\\')) || segment.toUtf8().size() > 255) return false;
+        for (const auto c : segment)
+            if (c.category() == QChar::Other_Control || c == QChar::ReplacementCharacter) return false;
+        return true;
+    }
+};
+
+class AgentUploadTreeJob final : public AgentTreeJob {
 public:
     using VerifyFile = std::function<QString(const QString &)>;
     using Authenticate = std::function<QUrl(const QUrl &)>;
     AgentUploadTreeJob(QString source, QUrl remoteRoot, QStringList destination,
                        bool preview, bool overwrite, VerifyFile verify,
                        Authenticate authenticate, QObject *parent)
-        : KJob(parent), source(std::move(source)), remoteRoot(std::move(remoteRoot)),
+        : AgentTreeJob(parent), source(std::move(source)), remoteRoot(std::move(remoteRoot)),
           destination(std::move(destination)), dryRun(preview), overwrite(overwrite),
           verify(std::move(verify)), authenticate(std::move(authenticate))
     {
@@ -23,7 +38,7 @@ public:
         later(&AgentUploadTreeJob::scan);
     }
 
-    QJsonObject snapshot() const
+    QJsonObject snapshot() const override
     {
         qint64 activeBytes = 0;
         for (auto it = uploading.cbegin(); it != uploading.cend(); ++it) {
@@ -40,21 +55,13 @@ public:
             {QStringLiteral("directory_listings"), listings}, {QStringLiteral("error_samples"), samples}};
     }
 
-    QString resultState() const
+    QString resultState() const override
     {
         if (errors > 0) return uploaded || created ? QStringLiteral("partial") : QStringLiteral("failed");
         if (skipped > 0) return QStringLiteral("partial");
         return QStringLiteral("completed");
     }
 
-    static bool validSegment(const QString &segment)
-    {
-        if (segment.isEmpty() || segment == QStringLiteral(".") || segment == QStringLiteral("..") ||
-            segment.contains(QLatin1Char('\\')) || segment.toUtf8().size() > 255) return false;
-        for (const auto c : segment)
-            if (c.category() == QChar::Other_Control || c == QChar::ReplacementCharacter) return false;
-        return true;
-    }
 
 protected:
     bool doKill() override

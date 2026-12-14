@@ -98,9 +98,10 @@ needed; this is not a promise of reusing the TCP socket.
    unless `overwrite: true` is requested explicitly. Re-check the job result;
    preview is not a lock or a guarantee against concurrent remote writes.
 4. `file_status` / `file_cancel`: Use the same `tab_id` and `job_id`.
-   Every actual start returns quickly; poll until `completed`, `failed`,
-   `timed_out` or `cancelled`. At most four jobs per tab, each bounded
-   to 120 seconds. Jobs light the tab's AI indicator while they are active.
+   Every actual start returns quickly; poll until `completed`, `partial`,
+   `failed`, `timed_out` or `cancelled`. Single-file jobs are bounded by
+   four active jobs per tab and 120 seconds each; a tree job owns those
+   transfer slots for up to 30 minutes. Jobs light the tab's AI indicator while they are active.
 
 No remote absolute paths, parent traversal, redirected tab credentials, or
 pre-existing symbolic-link traversal are accepted by these tools. Server-side
@@ -111,7 +112,7 @@ The old `sftp_*` remain for compatibility, but are not attached to GUI tabs.
 ### Deploy a directory with one batch job
 
 Select the FTP/SFTP tab with `tab_list`. In its desktop window, use
-**文件 → 允许 AI 文件传输…** to approve the exact local and remote directories.
+**文件 → 允许 AI 传输文件…** to approve the exact local and remote directories.
 This permission is per tab; it does not authorize any other connection.
 
 ```json
@@ -155,3 +156,39 @@ one MCP operation per file.
 - One active tree per tab, at most 30,000 source entries, 512 GiB of source
   data and 30 minutes per job. Closing the tab or revoking the permission
   stops work and removes the active AI badge.
+
+
+### Download a directory with one batch job
+
+`file_download_tree` uses the same tab and permission as uploads. It reads
+the contents of a relative remote directory (`.` defaults to the approved
+root) into an absolute directory inside the approved local scope, creating
+missing directories and preserving empty and hidden entries. For example:
+
+```json
+{
+  "name": "file_download_tree",
+  "arguments": {
+    "tab_id": "<tab ID from tab_list>",
+    "remote_path": "public",
+    "local_path": "/home/me/downloads/public-backup",
+    "preview": true
+  }
+}
+```
+
+Check the preview, then submit without `preview`. Use one `file_status`
+call every few seconds with the returned `job_id`, or `file_cancel` to stop.
+The job scans directory entries directly, including directories with more
+than 250 entries; there is no need to paginate through `file_list`.
+
+Local files are published only after their transfer completes; the
+application creates private temporary files beside the targets and removes
+them on completion, failure or cancellation. Existing files are left alone
+unless `overwrite: true` is set, and extras are never removed. Non-regular
+files, symbolic links and targets outside the authorized roots are rejected.
+A preview does not lock a changing server; use a jailed FTP/SFTP account
+when the server itself must enforce boundaries. Completed files may remain
+after a partial failure or cancellation. Review the counts and per-path error
+samples rather than treating `partial` as a full copy. The same 30,000-entry,
+512 GiB, four-transfer and 30-minute bounds apply.

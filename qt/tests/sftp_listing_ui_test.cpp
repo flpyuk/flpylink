@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -53,7 +54,8 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
         return f.open(QIODevice::WriteOnly) && f.write(contents) == contents.size();
     };
     for (int i = 0; i < count; ++i) {
-        const auto dir = tree + QStringLiteral("/assets/chunk-%1").arg(i % 8);
+        const int group = qEnvironmentVariableIntValue("FLPYLINK_TEST_TREE_FLAT") ? 0 : i % 8;
+        const auto dir = tree + QStringLiteral("/assets/chunk-%1").arg(group);
         if (!QDir().mkpath(dir) || !write(dir + QStringLiteral("/index-%1.dat").arg(i),
             QByteArrayLiteral("batch item:") + QByteArray::number(i) + '\n')) return false;
     }
@@ -142,6 +144,115 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
     return test;
 }
 
+static bool downloadWorkflow(QApplication &app, SftpSessionPage &page, const QString &localRoot,
+                             const QString &remoteParent, int count)
+{
+    const auto path = QStringLiteral("remote_path"), local = QStringLiteral("local_path");
+    const auto ok = QStringLiteral("ok"), state = QStringLiteral("state"), token = QStringLiteral("job_id");
+    const auto tool = QStringLiteral("file_download_tree"), status = QStringLiteral("file_status");
+    const auto target = localRoot + QStringLiteral("/downloaded/site");
+    if (!page.setAgentLocalScope(localRoot)) return false;
+    const auto call = [&](QJsonObject params) {
+        auto result = page.agentFileOperation(tool, params);
+        const auto id = result.value(token).toString();
+        QElapsedTimer clock;
+        clock.start();
+        while (!id.isEmpty() && result.value(state).toString() == QStringLiteral("running") && clock.elapsed() < 150000) {
+            app.processEvents();
+            QThread::msleep(3);
+            result = page.agentFileOperation(status, {{token, id}});
+        }
+        qInfo() << "download tree" << clock.elapsed() << "ms" << result;
+        return result;
+    };
+    const auto read = [](const QString &file) {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto preview = call({{path, remoteParent}, {local, target}, {QStringLiteral("preview"), true}});
+    if (!preview.value(ok).toBool() || preview.value(QStringLiteral("files_total")).toInt() != count + 4 ||
+        QFileInfo::exists(target)) return false;
+    const auto first = call({{path, remoteParent}, {local, target}});
+    if (!first.value(ok).toBool() || first.value(QStringLiteral("files_downloaded")).toInt() != count + 4 ||
+        !QFileInfo(target + QStringLiteral("/assets/empty/sub")).isDir() ||
+        read(target + QStringLiteral("/.well-known/hello")) != "hidden fixture" ||
+        read(target + QStringLiteral("/file ü #.html")) != QByteArray::fromHex("000126ff") ||
+        read(target + QStringLiteral("/extra.txt")) != "leave me on server" ||
+        read(target + QStringLiteral("/new.txt")) != "explicit overwrite") return false;
+    for (int i = 0; i < count; ++i) {
+        const int group = qEnvironmentVariableIntValue("FLPYLINK_TEST_TREE_FLAT") ? 0 : i % 8;
+        const auto rel = QStringLiteral("/assets/chunk-%1/index-%2.dat").arg(group).arg(i);
+        if (read(target + rel) != QByteArrayLiteral("batch item:") + QByteArray::number(i) + '\n') return false;
+    }
+    const auto extra = target + QStringLiteral("/local-extra.txt");
+    QFile output(extra);
+    if (!output.open(QIODevice::WriteOnly) || output.write("stay local") != 10) return false;
+    output.close();
+    if (!QFile::remove(target + QStringLiteral("/extra.txt")) ||
+        !QFile::link(extra, target + QStringLiteral("/extra.txt"))) return false;
+    const auto missing = target + QStringLiteral("/assets/chunk-0/index-0.dat");
+    if (!QFile::remove(missing)) return false;
+    const auto safePartial = call({{path, remoteParent}, {local, target}});
+    if (safePartial.value(state).toString() != QStringLiteral("partial") ||
+        safePartial.value(QStringLiteral("files_skipped_existing")).toInt() != count + 2 ||
+        safePartial.value(QStringLiteral("files_downloaded")).toInt() != 1 ||
+        read(missing) != "batch item:0\n" ||
+        !QFileInfo(target + QStringLiteral("/extra.txt")).isSymLink() || read(extra) != "stay local") return false;
+    if (!QFile::remove(target + QStringLiteral("/extra.txt")) || !QFile::remove(target + QStringLiteral("/new.txt")) ||
+        !QFile::copy(extra, target + QStringLiteral("/new.txt"))) return false;
+    const auto overwritten = call({{path, remoteParent}, {local, target}, {QStringLiteral("overwrite"), true}});
+    if (!overwritten.value(ok).toBool() || read(extra) != "stay local" ||
+        read(target + QStringLiteral("/new.txt")) != "explicit overwrite") return false;
+
+    const auto badPath = call({{path, QStringLiteral("../escape")}, {local, target}});
+    const auto badLocal = call({{path, remoteParent}, {local, QStringLiteral("/tmp")}});
+    if (badPath.value(ok).toBool() || badLocal.value(ok).toBool()) return false;
+    const auto cancelledTarget = localRoot + QStringLiteral("/cancelled-download");
+    const auto start = page.agentFileOperation(tool, {{path, remoteParent}, {local, cancelledTarget}});
+    const auto cancelled = page.agentFileOperation(QStringLiteral("file_cancel"), {{token, start.value(token)}});
+    if (cancelled.value(state).toString() != QStringLiteral("cancelled") || QFileInfo::exists(cancelledTarget)) return false;
+    const auto awaitActive = [&](const QJsonObject &pending) {
+        const auto id = pending.value(token).toString();
+        QElapsedTimer clock;
+        clock.start();
+        while (!id.isEmpty() && clock.elapsed() < 15000) {
+            app.processEvents();
+            const auto update = page.agentFileOperation(status, {{token, id}});
+            if (update.value(QStringLiteral("files_in_flight")).toInt() > 0) return true;
+            if (update.value(state).toString() != QStringLiteral("running")) return false;
+            QThread::msleep(2);
+        }
+        return false;
+    };
+    const auto noStaging = [](const QString &target) {
+        QDirIterator iter(target, {QStringLiteral(".flpylink-*.part")}, QDir::Hidden | QDir::Files,
+                          QDirIterator::Subdirectories);
+        return !iter.hasNext();
+    };
+    const auto inFlight = page.agentFileOperation(tool, {{path, remoteParent}, {local, cancelledTarget}});
+    if (!awaitActive(inFlight)) return false;
+    const auto halt = page.agentFileOperation(QStringLiteral("file_cancel"), {{token, inFlight.value(token)}});
+    if (halt.value(state).toString() != QStringLiteral("cancelled") || !noStaging(cancelledTarget)) return false;
+    if (qEnvironmentVariableIntValue("FLPYLINK_TEST_DOWNLOAD_BAD")) {
+        const auto safe = localRoot + QStringLiteral("/refused-remote-link");
+        const auto badRemote = call({{path, QStringLiteral("tree-bad")}, {local, safe}});
+        if (badRemote.value(state).toString() != QStringLiteral("partial") ||
+            badRemote.value(QStringLiteral("files_downloaded")).toInt() != 1 ||
+            read(safe + QStringLiteral("/ordinary.txt")) != "known good" ||
+            QFileInfo::exists(safe + QStringLiteral("/escape")) ||
+            QFileInfo::exists(safe + QStringLiteral("/escape-dir"))) return false;
+        const auto nestedLink = call({{path, QStringLiteral("tree-bad/escape-dir")}, {local, safe}});
+        if (nestedLink.value(state).toString() != QStringLiteral("failed")) return false;
+    }
+    const auto revoked = localRoot + QStringLiteral("/revoked-download");
+    const auto pending = page.agentFileOperation(tool, {{path, remoteParent}, {local, revoked}});
+    if (!awaitActive(pending)) return false;
+    page.setAgentLocalScope({});
+    app.processEvents();
+    return page.agentFileOperation(status, {{token, pending.value(token)}}).value(state).toString() ==
+               QStringLiteral("cancelled") && noStaging(revoked);
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
@@ -204,6 +315,7 @@ int main(int argc, char **argv)
         download.close();
         const int bulk = qEnvironmentVariableIntValue("FLPYLINK_TEST_TREE_FILES");
         if (bulk > 0 && !treeWorkflow(app, live, scratch.path(), QStringLiteral("tree-site"), bulk)) return 56;
+        if (bulk > 0 && !downloadWorkflow(app, live, scratch.path(), QStringLiteral("tree-site"), bulk)) return 57;
         return 0;
     }
     const QString populated = scratch.filePath(QStringLiteral("populated"));
@@ -369,6 +481,7 @@ int main(int argc, char **argv)
     if (!run(upload, args).value(ok).toBool()) return 35;
     if (started != finished || started < 7) return 36;
     if (!treeWorkflow(app, page, localRoot, QStringLiteral("tree-site"), 40)) return 56;
+    if (!downloadWorkflow(app, page, localRoot, QStringLiteral("tree-site"), 40)) return 65;
     if (!QFileInfo(populated + QStringLiteral("/tree-site/assets/empty/sub")).isDir() ||
         !QFileInfo::exists(populated + QStringLiteral("/tree-site/extra.txt"))) return 57;
     if (!page.setAgentLocalScope(localRoot)) return 58;
