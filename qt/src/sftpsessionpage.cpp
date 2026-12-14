@@ -2042,15 +2042,63 @@ void configureAgentFileJob(KIO::Job *job)
 }
 }
 
+void SftpSessionPage::stopAgentFileJobs()
+{
+    const auto ids = m_agentFileJobs.keys();
+    for (const auto &id : ids) {
+        if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
+        finishAgentFileJob(id, QStringLiteral("cancelled"));
+    }
+}
+
+bool SftpSessionPage::setAgentLocalScope(const QString &directory)
+{
+    if (directory.isEmpty()) {
+        m_agentLocalRoot.clear();
+        stopAgentFileJobs();
+        return true;
+    }
+    const QFileInfo dir(directory);
+    const QString canonical = dir.canonicalFilePath();
+    if (!agentFileAccessAllowed() || directory.contains(QChar::Null) || !dir.isAbsolute() ||
+        !dir.isDir() || canonical.isEmpty() || canonical != QDir::cleanPath(directory) ||
+        QDir(canonical).isRoot() || canonical == QFileInfo(QDir::homePath()).canonicalFilePath()) return false;
+    if (canonical != m_agentLocalRoot) {
+        m_agentLocalRoot = canonical;
+        stopAgentFileJobs();
+    }
+    return true;
+}
+
+QString SftpSessionPage::validateAgentLocalPath(const QString &path, bool upload) const
+{
+    if (m_agentLocalRoot.isEmpty()) return QStringLiteral("Select a local directory for this tab in the FlpyLink GUI first.");
+    // Reject a symlink introduced after the user chose the scope as well as a
+    // replaced/substituted directory path. Snapshot checks are not a kernel sandbox.
+    if (QFileInfo(m_agentLocalRoot).canonicalFilePath() != m_agentLocalRoot)
+        return QStringLiteral("The approved local directory changed. Select it again.");
+    const QFileInfo file(path);
+    const QString clean = QDir::cleanPath(path);
+    const auto prefix = m_agentLocalRoot + QLatin1Char('/');
+    if (path.isEmpty() || path.size() > 4096 || path.contains(QChar::Null) || !file.isAbsolute() ||
+        clean != path || !clean.startsWith(prefix) || file.isSymLink())
+        return QStringLiteral("Local path is outside the approved directory or is not a literal file path.");
+    const QFileInfo parent(file.absolutePath());
+    if (!parent.isDir() || parent.canonicalFilePath() != file.absolutePath())
+        return QStringLiteral("Local parent must exist and must not traverse symlinks.");
+    if (file.exists() && (file.canonicalFilePath() != clean || !file.isFile()))
+        return QStringLiteral("Local destination is not a regular file.");
+    if (upload && (!file.isFile() || !file.isReadable()))
+        return QStringLiteral("Local source must be a readable regular file.");
+    return {};
+}
+
 bool SftpSessionPage::setAgentFileAccess(bool enabled)
 {
     if (!enabled) {
         m_agentRoot.clear();
-        const auto ids = m_agentFileJobs.keys();
-        for (const auto &id : ids) {
-            if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
-            finishAgentFileJob(id, QStringLiteral("cancelled"));
-        }
+        m_agentLocalRoot.clear();
+        stopAgentFileJobs();
         m_agentFileResults.clear();
         return true;
     }
@@ -2113,11 +2161,9 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
     }
     if (upload || download) {
         const QString local = args.value(QStringLiteral("local_path")).toString();
+        const QString invalid = validateAgentLocalPath(local, upload);
+        if (!invalid.isEmpty()) return agentFileError(invalid);
         const QFileInfo f(local);
-        if (local.isEmpty() || local.size() > 4096 || local.contains(QChar::Null) || !f.isAbsolute() ||
-            f.isSymLink() || (upload && (!f.isFile() || !f.isReadable())) ||
-            (download && (!QFileInfo(f.absolutePath()).isDir() || (f.exists() && !f.isFile()))))
-            return agentFileError(QStringLiteral("Provide a safe absolute local file path."));
         if (download && f.exists() && !args.value(QStringLiteral("preview")).toBool() &&
             !args.value(QStringLiteral("overwrite")).toBool())
             return agentFileError(QStringLiteral("Destination exists. Inspect it and explicitly request overwrite if authorized."));
@@ -2207,6 +2253,15 @@ void SftpSessionPage::startAgentFileJob(const QString &id, const QString &operat
                                         const QJsonObject &args, const QUrl &target)
 {
     if (!agentFileAccessAllowed() || !m_agentFileJobs.contains(id)) return;
+    if (operation == QStringLiteral("file_upload") || operation == QStringLiteral("file_download")) {
+        const auto invalid = validateAgentLocalPath(args.value(QStringLiteral("local_path")).toString(),
+                                                    operation == QStringLiteral("file_upload"));
+        if (!invalid.isEmpty()) {
+            m_agentFileResults[id].insert(QStringLiteral("error"), invalid);
+            finishAgentFileJob(id, QStringLiteral("failed"));
+            return;
+        }
+    }
     if (args.value(QStringLiteral("preview")).toBool()) {
         m_agentFileResults[id].insert(QStringLiteral("destination_exists"),
             operation == QStringLiteral("file_download") &&

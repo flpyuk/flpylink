@@ -48,6 +48,8 @@ public:
     bool setAgentFileAccess(bool enabled);
     bool agentFileAccessAllowed() const { return m_agentRoot.isValid(); }
     QString agentFileScope() const { return m_agentRoot.path(); }
+    bool setAgentLocalScope(const QString &directory);
+    QString agentLocalScope() const { return m_agentLocalRoot; }
     QJsonObject agentFileOperation(const QString &operation, const QJsonObject &args);
 
 signals:
@@ -138,6 +140,9 @@ private:
                             const QJsonObject &args, QList<QUrl> remaining,
                             const QUrl &target);
     void finishAgentFileJob(const QString &id, const QString &state, int errorCode = 0);
+    QString validateAgentLocalPath(const QString &path, bool upload) const;
+    void stopAgentFileJobs();
+    QString m_agentLocalRoot;
     QUrl m_agentRoot;
     QUrl m_verifiedListing;
     QHash<QString, QJsonObject> m_agentFileResults;

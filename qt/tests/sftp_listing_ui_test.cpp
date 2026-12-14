@@ -58,7 +58,7 @@ int main(int argc, char **argv)
             app.processEvents();
             QThread::msleep(10);
         }
-        if (!live.agentFileAccessAllowed()) return 40;
+        if (!live.agentFileAccessAllowed() || !live.setAgentLocalScope(scratch.path())) return 40;
         const auto call = [&](const QString &operation, QJsonObject args) {
             const QString state = QStringLiteral("state"), job = QStringLiteral("job_id");
             auto result = live.agentFileOperation(operation, args);
@@ -220,7 +220,17 @@ int main(int argc, char **argv)
     if (run(QStringLiteral("file_list"), {{path, QStringLiteral("../empty")}}).value(ok).toBool()) return 26;
     if (!QFile::link(scratch.filePath(QStringLiteral("empty")), populated + QStringLiteral("/outside"))) return 27;
     if (run(QStringLiteral("file_list"), {{path, QStringLiteral("outside")}}).value(ok).toBool()) return 28;
-    const auto out = scratch.filePath(QStringLiteral("received file.txt"));
+    const auto localRoot = scratch.filePath(QStringLiteral("local-scope"));
+    if (!QDir().mkpath(localRoot)) return 45;
+    const auto out = localRoot + QStringLiteral("/received file.txt");
+    const auto get = QStringLiteral("file_download");
+    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, out}}).value(ok).toBool()) return 46;
+    if (page.setAgentLocalScope(QStringLiteral("/")) || !page.setAgentLocalScope(localRoot)) return 47;
+    const auto outside = scratch.filePath(QStringLiteral("outside-local.txt"));
+    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, outside}}).value(ok).toBool()) return 48;
+    const auto linkedParent = localRoot + QStringLiteral("/escape");
+    if (!QFile::link(scratch.path(), linkedParent)) return 49;
+    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, linkedParent + QStringLiteral("/bad")}}).value(ok).toBool()) return 50;
     if (!run(QStringLiteral("file_download"), {{path, QStringLiteral("fixture.txt")}, {local, out}}).value(ok).toBool()) return 29;
     QFile bytes(out);
     if (!bytes.open(QIODevice::ReadOnly) || bytes.readAll() != "data") return 30;
@@ -240,7 +250,7 @@ int main(int argc, char **argv)
     if (!run(upload, args).value(ok).toBool()) return 35;
     if (started != finished || started < 7) return 36;
     page.setAgentFileAccess(false);
-    if (page.agentFileAccessAllowed() ||
+    if (page.agentFileAccessAllowed() || !page.agentLocalScope().isEmpty() ||
         page.agentFileOperation(QStringLiteral("file_list"), {}).value(ok).toBool()) return 37;
     return 0;
 }

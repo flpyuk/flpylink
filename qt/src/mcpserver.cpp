@@ -90,7 +90,7 @@ QJsonArray tools()
     };
     const auto tab = stringProperty(QStringLiteral("ID of the file tab from tab_list; AI file access must be enabled in that exact GUI tab."));
     const auto path = stringProperty(QStringLiteral("Remote path relative to the directory authorized in this tab, never an absolute path or URL."));
-    const auto localFile = stringProperty(QStringLiteral("Absolute path to a file on the same local computer as FlpyLink."));
+    const auto localFile = stringProperty(QStringLiteral("Absolute file path inside the local directory explicitly approved by the desktop user for this tab."));
     const auto flag = QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}, {QStringLiteral("default"), false}};
     result.append(tool(QStringLiteral("tab_list"),
         QStringLiteral("List the actual visible remote tab model, including GUI order, protocol, active and AI activity; discovery does not grant file access."),
