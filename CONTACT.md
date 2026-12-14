@@ -1,3 +1,7 @@
+# FlpyLink support
+
+Report issues in [flpyuk/flpylink](https://github.com/flpyuk/flpylink/issues). The contact details below are for upstream GTK Remmina, not FlpyLink.
+
 Welcome to the Remmina community
 
 Accept and offer criticism constructively.

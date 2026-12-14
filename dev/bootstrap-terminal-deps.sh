@@ -14,7 +14,7 @@ for deb in *.deb; do
   dpkg-deb -x "$deb" "$deps"
 done
 
-# Debian's QTermWidget only looks in /usr/share for keytabs on Linux. Remmina Qt
+# Debian's QTermWidget only looks in /usr/share for keytabs on Linux. FlpyLink
 # keeps its runtime private, so rebuild the same QTermWidget release with a tiny
 # fallback to applicationDirPath()/kb-layouts. No system package is modified.
 cd "$srcroot"

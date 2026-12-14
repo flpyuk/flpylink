@@ -1,6 +1,6 @@
 # Roadmap
 
-Remmina Qt is being migrated incrementally. Compatibility with existing Remmina profiles and credentials is treated as a hard boundary while UI/session implementations are replaced protocol by protocol.
+FlpyLink is being migrated incrementally. Compatibility with existing Remmina profiles and credentials is treated as a hard boundary while UI/session implementations are replaced protocol by protocol.
 
 This roadmap describes direction, not a promise of release dates.
 

@@ -1,4 +1,4 @@
-name: Linux CI/CD
+name: FlpyLink Linux CI/CD
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
       - name: Upload Debian package artifact
         uses: actions/upload-artifact@v7
         with:
-          name: remmina-qt-debian13-amd64
+          name: flpylink-debian13-amd64
           path: |
             dist/*.deb
             dist/*.deb.sha256
@@ -41,7 +41,7 @@ jobs:
       - name: Download Debian artifact
         uses: actions/download-artifact@v7
         with:
-          name: remmina-qt-debian13-amd64
+          name: flpylink-debian13-amd64
           path: dist
 
       - name: Install package in fresh Debian 13
@@ -54,10 +54,14 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get -o Acquire::Retries=5 update >/dev/null
               apt-get -o Acquire::Retries=5 install -y /dist/*.deb >/dev/null
-              dpkg-query -W -f="\${Package} \${Version} \${Status}\n" remmina-qt
+              dpkg-query -W -f="\${Package} \${Version} \${Status}\n" flpylink
               QT_QPA_PLATFORM=offscreen /usr/bin/flpylink --version
               test -x /usr/bin/remmina-qt-mcp
               test ! -e /usr/bin/flpylink-mcp
+              test ! -L /usr/bin/flpylink-mcp
+              printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}" |
+                env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM /usr/bin/flpylink mcp |
+                grep -F "\"name\":\"FlpyLink\""
               ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
               ! ldd /usr/libexec/remmina-qt/remmina-qt-mcp | grep "not found"
             '
@@ -136,6 +140,10 @@ jobs:
               QT_QPA_PLATFORM=offscreen /usr/bin/flpylink --version
               test -x /usr/bin/remmina-qt-mcp
               test ! -e /usr/bin/flpylink-mcp
+              test ! -L /usr/bin/flpylink-mcp
+              printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}" |
+                env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM /usr/bin/flpylink mcp |
+                grep -F "\"name\":\"FlpyLink\""
               ! ldd /usr/libexec/remmina-qt/remmina-qt | grep "not found"
               ! ldd /usr/libexec/remmina-qt/remmina-qt-mcp | grep "not found"
             '
@@ -150,7 +158,7 @@ jobs:
       - name: Download Debian artifact
         uses: actions/download-artifact@v7
         with:
-          name: remmina-qt-debian13-amd64
+          name: flpylink-debian13-amd64
           path: dist
 
       - name: Download Arch Linux artifact
@@ -165,7 +173,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          assets=(dist/*.deb dist/*.deb.sha256 dist/*.pkg.tar.zst dist/*.pkg.tar.zst.sha256)
+          assets=(dist/flpylink_*.deb dist/flpylink_*.deb.sha256 dist/flpylink-*.pkg.tar.zst dist/flpylink-*.pkg.tar.zst.sha256)
+          {
+            printf "### FlpyLink %s\n\n" "$TAG"
+            printf "Verified packages and SHA-256 files:\n\n"
+            printf -- '- `%s`\n' "${assets[@]#dist/}"
+          } >> "$GITHUB_STEP_SUMMARY"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" \
               --clobber --repo "$GITHUB_REPOSITORY"

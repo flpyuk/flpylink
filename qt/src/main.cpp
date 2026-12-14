@@ -69,7 +69,7 @@ int main(int argc, char **argv)
         QStringLiteral("Displays version information."));
     parser.addOption(versionOption);
     QCommandLineOption backendOption({QStringLiteral("b"), QStringLiteral("backend")},
-                                     QStringLiteral("Remmina backend executable"),
+                                     QStringLiteral("Upstream GTK Remmina backend executable"),
                                      QStringLiteral("path"));
     QCommandLineOption newOption(QStringLiteral("new"), QStringLiteral("Open the Qt profile editor"));
     QCommandLineOption sftpOption(QStringLiteral("sftp"),

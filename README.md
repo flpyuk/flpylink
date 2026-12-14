@@ -5,17 +5,17 @@
 **FlpyLink** is an experimental Qt 6 / KDE frontend derived from [Remmina](https://gitlab.com/Remmina/Remmina).
 Its goal is to keep Remmina's mature profile format and credential storage while gradually replacing the GTK desktop/session UI with native Qt components.
 
-> This is an independent fork and is **not an official Remmina release**.
+> FlpyLink (formerly RemminaQt) is an independent project, **not an official Remmina release**.
 
 [![Release](https://img.shields.io/github/v/release/flpyuk/flpylink?display_name=tag)](https://github.com/flpyuk/flpylink/releases)
-[![Debian 13 CI/CD](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml/badge.svg)](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml)
+[![FlpyLink Linux CI/CD](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml/badge.svg)](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml)
 [![License](https://img.shields.io/badge/license-GPL--2.0%2B-blue)](COPYING)
 
-**Version: 0.20.0** (Arch package revision 4) · [Releases](https://github.com/flpyuk/flpylink/releases)
+**Current downloads:** [Releases](https://github.com/flpyuk/flpylink/releases)
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
 - The GUI and MCP see the same ordered remote tab list. [AI] marks activity on the affected tab, not simply a tab created by AI.
-- New launches: `flpylink` and `flpylink mcp`. Previous command names, Remmina profiles and desktop login credentials remain compatible.
+- Run `flpylink` for the desktop app and `flpylink mcp` for agents. Existing Remmina profiles and desktop keyring entries are reused.
 - MCP-only AI integration (`flpylink mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
 - Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.
@@ -58,16 +58,18 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 
 ## AI integration (MCP only)
 
-RemminaQt exposes one local **stdio MCP server**: `flpylink mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
+FlpyLink exposes one local **stdio MCP server**: `flpylink mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
 
 In your trusted MCP client, register a **stdio server** with command `/usr/bin/flpylink` and args `["mcp"]`. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
 
 ## Install
 
-Binary CI/CD targets **Debian 13 amd64** and **Arch Linux x86_64** using system development/runtime packages. KDE Plasma / Wayland remains the primary desktop test environment.
+Binary CI/CD targets **Debian 13 amd64** and **Arch Linux x86_64** using system development/runtime packages. KDE Plasma / Wayland remains the primary desktop test environment. Replace the filename placeholders with the actual downloaded assets.
 
 ```bash
-sudo apt install ./remmina-qt_0.20.0_amd64.deb
+sudo apt install ./flpylink_VERSION_amd64.deb
+# Arch Linux / CachyOS
+sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
 ```
 
 The package conflicts with and replaces the APT `remmina` / `remmina-common` packages. User profiles and Secret Service credentials are stored outside the package and are not removed by the package transaction.
@@ -75,7 +77,7 @@ The package conflicts with and replaces the APT `remmina` / `remmina-common` pac
 Before replacing an existing Remmina installation, read [docs/INSTALL.md](docs/INSTALL.md).
 ## Data compatibility
 
-Remmina Qt deliberately reuses the existing Remmina data model:
+FlpyLink deliberately reuses the existing Remmina data model:
 
 - profiles: `~/.local/share/remmina/*.remmina`
 - preferences: `~/.config/remmina/remmina.pref`
@@ -122,4 +124,4 @@ Bug reports, design discussion and pull requests are welcome. Please read [CONTR
 
 This repository is derived from the Remmina project and retains its history, copyright notices and GPL licensing. The original Remmina project lives at <https://gitlab.com/Remmina/Remmina>.
 
-Remmina Qt is distributed under **GNU GPL v2 or later**, subject to the notices and exceptions in [COPYING](COPYING), [LICENSE](LICENSE) and [LICENSE.OpenSSL](LICENSE.OpenSSL). Existing upstream authors remain credited in [AUTHORS](AUTHORS).
+FlpyLink is distributed under **GNU GPL v2 or later**, subject to the notices and exceptions in [COPYING](COPYING), [LICENSE](LICENSE) and [LICENSE.OpenSSL](LICENSE.OpenSSL). Existing upstream authors remain credited in [AUTHORS](AUTHORS).

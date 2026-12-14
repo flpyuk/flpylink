@@ -7,13 +7,13 @@ This file tracks concrete usability work that should survive individual chat ses
 - [x] Fix busy toolbar widget visibility by controlling its QWidgetAction as well as the QProgressBar; automated listing/empty/cache regression passes.
 - [x] Add Settings → AI / MCP with per-install executable detection and copyable stdio JSON.
 - [x] In-GUI SSH askpass bridge with optional secret-store persistence for private-key passphrases (SSH terminal only).
-- [x] Rename main and session window titles to RemminaQt in source (needs next package/deployment).
+- [x] Rename main and session window titles to FlpyLink.
 - [x] Normalize packaged hicolor icon directory permissions to 0755 (needs next package/deployment).
-- [x] **Share the unlocked key after GUI SSH login:** launch a per-RemminaQt temporary SSH Agent and add the selected private key with `AddKeysToAgent=yes`; inherit this agent in KIO SFTP worker. Does not modify global ssh config/agent or write plaintext secrets. Local agent lifecycle and GUI askpass tests pass.
-- [x] **Real encrypted-key SFTP verification (2026-10-17):** on installed RemminaQt 0.18.0-5, reconnected BeroHost SSH, unlocked its encrypted private key once, verified it entered the GUI-only agent, then opened KIO SFTP. The KIO worker inherited the agent socket, no second password dialog appeared, and `kioclient --noninteractive cat sftp://…/etc/hostname` read a small remote file successfully (exit 0).
+- [x] **Share the unlocked key after GUI SSH login:** launch a per-FlpyLink temporary SSH Agent and add the selected private key with `AddKeysToAgent=yes`; inherit this agent in KIO SFTP worker. Does not modify global ssh config/agent or write plaintext secrets. Local agent lifecycle and GUI askpass tests pass.
+- [x] **Real encrypted-key SFTP verification (2026-10-17):** on 0.18.0-5, released under the former RemminaQt name, reconnected BeroHost SSH, unlocked its encrypted private key once, verified it entered the GUI-only agent, then opened KIO SFTP. The KIO worker inherited the agent socket, no second password dialog appeared, and `kioclient --noninteractive cat sftp://…/etc/hostname` read a small remote file successfully (exit 0).
 - [x] **Native SFTP private-key first open:** FlpyLink can prompt in the file tab, remember after local decryption, and reconnect with the saved credential after an application restart. The isolated loopback KIO test is `qt/tests/run-sftp-passphrase-loopback.sh <Qt build dir>`.
 - [ ] **Further SFTP key UX:** concurrent password-only SFTP and key-based SFTP still share process-wide `SSH_AUTH_SOCK`; improve per-profile worker isolation.
-- [ ] Confirm the user has fully stopped every old RemminaQt GUI process after upgrading: a pre-upgrade executable can remain active with `/proc/$pid/exe` marked `(deleted)`; all new GUI changes are invisible until complete restart.
+- [ ] Confirm the user has fully stopped the old FlpyLink GUI process after upgrading: a pre-upgrade executable can remain active with `/proc/$pid/exe` marked `(deleted)`; all new GUI changes are invisible until complete restart.
 
 ## 2026-08-17 automation and session batch
 

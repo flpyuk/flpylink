@@ -1,4 +1,4 @@
-// Local stdio MCP adapter for the existing Remmina Qt profile and GUI-session APIs.
+// Local stdio MCP adapter for the FlpyLink profile and GUI-session APIs.
 // No listening socket and no credential-lookup tool: the invoking agent inherits
 // only the privileges of the desktop user who explicitly launches this process.
 #include "profileconnection.h"
@@ -54,7 +54,7 @@ QJsonObject tool(const QString &name, const QString &description,
 QJsonArray tools()
 {
     const auto id = stringProperty(QStringLiteral("Managed SSH session ID from session_list or ssh_pty_start; rediscover after restarting the desktop host."));
-    const auto profile = stringProperty(QStringLiteral("Name or path from profile_list. Uses RemminaQt saved profile and wallet; NEVER pass a password."));
+    const auto profile = stringProperty(QStringLiteral("Name or path from profile_list. Uses FlpyLink saved profile and wallet; NEVER pass a password."));
     const auto remotePath = stringProperty(QStringLiteral("Remote Linux path. Spaces and shell metacharacters are quoted, not executed."));
     const auto timeout = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                       {QStringLiteral("minimum"), 1000},
@@ -127,7 +127,7 @@ QJsonArray tools()
     const QJsonObject ptyId{{QStringLiteral("session_id"),
                               stringProperty(QStringLiteral("ID from ssh_pty_start or session_list. Desktop-managed IDs are shared across clients; headless fallback IDs are process-local."))}};
     result.append(tool(QStringLiteral("ssh_exec"),
-        QStringLiteral("Execute ONE remote shell command in a new SSH connection using a saved RemminaQt profile; noninteractive, not a GUI tab. Exit code, capped output and timeout returned. Remote commands may modify systems. Never transmit a password."),
+        QStringLiteral("Execute ONE remote shell command in a new SSH connection using a saved FlpyLink profile; noninteractive, not a GUI tab. Exit code, capped output and timeout returned. Remote commands may modify systems. Never transmit a password."),
         schema({QStringLiteral("profile"), QStringLiteral("command")},
                {{QStringLiteral("profile"), profile}, {QStringLiteral("command"), stringProperty(QStringLiteral("Remote shell command text, e.g. uname -a; run ONLY with user authorization when needed."))},
                 {QStringLiteral("timeout_ms"), timeout}}), false));
@@ -159,7 +159,7 @@ QJsonArray tools()
             : action == QStringLiteral("mkdir") ? QStringLiteral("Create remote directory and parents")
             : QStringLiteral("Delete a remote file (not recursive); confirm before destructive use");
         result.append(tool(QStringLiteral("sftp_") + action,
-            QStringLiteral("RemminaQt remote SSH filesystem operation: ") + detail +
+            QStringLiteral("FlpyLink remote SSH filesystem operation: ") + detail +
             QStringLiteral(". Uses remote shell tools via SSH, not SSHFS/FUSE. Noninteractive wallet authentication."),
             schema(action == QStringLiteral("ls") ? QStringList{QStringLiteral("profile")}
                                                   : QStringList{QStringLiteral("profile"), QStringLiteral("path")},
@@ -173,7 +173,7 @@ QJsonArray tools()
             : action == QStringLiteral("get") ? QStringLiteral("Explicit remote-to-local SCP download; destination is LOCAL path")
             : QStringLiteral("Explicit local-to-remote SCP upload; source is LOCAL path");
         result.append(tool(QStringLiteral("sftp_") + action,
-            QStringLiteral("RemminaQt: ") + summary +
+            QStringLiteral("FlpyLink: ") + summary +
             QStringLiteral(". SCP transfers are synchronous and bounded to 120 seconds; for large files use another supported transfer method."),
             schema({QStringLiteral("profile"), QStringLiteral("source"), QStringLiteral("destination")},
                 {{QStringLiteral("profile"), profile},
@@ -281,7 +281,7 @@ QJsonObject runTool(const QString &name, const QJsonObject &args)
                        QStringLiteral("/RemminaQt"), QStringLiteral("org.remmina.RemminaQt"),
                        QDBusConnection::sessionBus());
     if (!gui.isValid())
-        return resultText(QStringLiteral("Remmina Qt GUI is not running on this user's session bus"), true);
+        return resultText(QStringLiteral("FlpyLink GUI is not running on this user's session bus"), true);
 
     if (name == QStringLiteral("ssh_pty_start")) {
         const QString profile = args.value(QStringLiteral("profile")).toString().trimmed();
@@ -435,7 +435,7 @@ private:
             }
             if (qEnvironmentVariableIntValue("REMMINA_QT_HEADLESS_PTY") == 1)
                 return remoteOperations.call(name, args);
-            return resultText(QStringLiteral("No desktop Session Manager available. Start RemminaQt in the desktop session; for intentional headless-only work set REMMINA_QT_HEADLESS_PTY=1 or use ssh_exec."), true);
+            return resultText(QStringLiteral("No desktop Session Manager available. Start FlpyLink in the desktop session; for intentional headless-only work set REMMINA_QT_HEADLESS_PTY=1 or use ssh_exec."), true);
         }
         if (name == QStringLiteral("ssh_pty_read") || name == QStringLiteral("ssh_pty_write") ||
             name == QStringLiteral("ssh_pty_close")) {
@@ -540,7 +540,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink (formerly RemminaQt), NOT upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list then file_* for authorized live FTP/SFTP tabs; if permission is off, ask once for File → Allow AI file transfers… in the matching tab. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not live tab operations. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list then file_* for authorized live FTP/SFTP tabs; if permission is off, ask once for File → Allow AI file transfers… in the matching tab. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not live tab operations. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("FlpyLink")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {

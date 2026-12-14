@@ -498,7 +498,7 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
         }
     }
 
-    // When SSH is owned by RemminaQt, show authentication *in the main GUI*
+    // When SSH is owned by FlpyLink, show authentication *in the main GUI*
     // instead of relying on Wayland activation of a detached askpass window.
     // The short-lived AF_UNIX socket is user-only; no secret goes via argv/env.
     const QString guiSocket = qEnvironmentVariable("REMMINA_QT_ASKPASS_SOCKET");
@@ -520,7 +520,7 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
                         !useScoped && result.object().value(QStringLiteral("remember")).toBool() &&
                         !storeSecret(profilePath, promptKey, secret)) {
                         // Failed store does not block the current connection.
-                        std::fprintf(stderr, "RemminaQt: unable to save SSH key passphrase\n");
+                        std::fprintf(stderr, "FlpyLink: unable to save SSH key passphrase\n");
                     }
                     answer(secret);
                     return 0;

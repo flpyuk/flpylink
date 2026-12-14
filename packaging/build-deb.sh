@@ -33,13 +33,13 @@ cp "$repo/packaging/copyright" "$stage/usr/share/doc/remmina-qt/copyright"
 
 mkdir -p "$work/debian" "$stage/DEBIAN"
 cat > "$work/debian/control" <<CONTROL
-Source: remmina-qt
+Source: flpylink
 Section: net
 Priority: optional
 Maintainer: ifloppy <ifloppy@users.noreply.github.com>
 Standards-Version: 4.7.0
 
-Package: remmina-qt
+Package: flpylink
 Architecture: any
 Description: FlpyLink, a remote workspace for people and agents
 CONTROL
@@ -58,15 +58,16 @@ depends="$(printf '%s\n' "$depends" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:
 installed_size="$(du -sk "$stage/usr" | awk '{print $1}')"
 
 cat > "$stage/DEBIAN/control" <<CONTROL
-Package: remmina-qt
+Package: flpylink
 Version: $version
 Section: net
 Priority: optional
 Architecture: $arch
 Maintainer: ifloppy <ifloppy@users.noreply.github.com>
 Depends: $depends
-Conflicts: remmina, remmina-common
-Replaces: remmina, remmina-common
+Provides: remmina-qt (= $version)
+Conflicts: remmina-qt, remmina, remmina-common
+Replaces: remmina-qt, remmina, remmina-common
 Homepage: https://github.com/flpyuk/flpylink
 Installed-Size: $installed_size
 Description: FlpyLink, a remote workspace for people and agents
@@ -92,7 +93,7 @@ exit 0
 EOF_POST
 chmod 0755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/postrm"
 
-package="$out/remmina-qt_${version}_${arch}.deb"
+package="$out/flpylink_${version}_${arch}.deb"
 dpkg-deb --build --root-owner-group "$stage" "$package" >/dev/null
 (cd "$out" && sha256sum "$(basename "$package")" > "$(basename "$package").sha256")
 echo "$package"

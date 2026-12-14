@@ -104,7 +104,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     credentialsLayout->addLayout(credentialsForm);
 
     auto *credentialHint = new QLabel(
-        tr("自动模式会优先使用当前桌面的原生钱包。强制选择某个后端后，Remmina 不会静默写入另一个后端。"),
+        tr("自动模式会优先使用当前桌面的原生钱包。强制选择某个后端后，FlpyLink 不会静默写入另一个后端。"),
         credentials);
     credentialHint->setWordWrap(true);
     credentialsLayout->addWidget(credentialHint);

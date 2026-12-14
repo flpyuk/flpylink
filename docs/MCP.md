@@ -1,6 +1,6 @@
 # FlpyLink — MCP integration
 
-RemminaQt is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not the GTK upstream application**. Its sole supported AI integration is the local `flpylink mcp` subcommand; `remmina-qtctl` has been removed.
+FlpyLink is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not the GTK upstream application**. Its sole supported AI integration is the local `flpylink mcp` subcommand.
 
 ## Approving live FTP/SFTP transfers
 
@@ -8,7 +8,7 @@ Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI fi
 
 ## Connecting an AI client
 
-RemminaQt's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP/HTTP/SSE endpoint. For a compatible MCP client, register a stdio server with the **actual installed executable path**. An Arch-style package installs:
+FlpyLink's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP/HTTP/SSE endpoint. For a compatible MCP client, register a stdio server with the **actual installed executable path**. An Arch-style package installs:
 
 ```json
 {
@@ -25,9 +25,9 @@ The same configuration is available in **FlpyLink → 设置 → AI / MCP**, inc
 
 The subcommand starts the existing headless MCP helper without launching the GUI. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
 
-The MCP subprocess must run as the **same local desktop user** as RemminaQt. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, an MCP client with a graphical session starts a hidden host; no foreground window is opened. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Merely installing RemminaQt does not register it with AI clients; registration is always explicit.
+The MCP subprocess must run as the **same local desktop user** as FlpyLink. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, an MCP client with a graphical session starts a hidden host; no foreground window is opened. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Merely installing FlpyLink does not register it with AI clients; registration is always explicit.
 
-On connection, `initialize.instructions` identifies RemminaQt and describes workflow and security requirements; `tools/list` publishes every tool with argument schema, guidance and read/write annotations. Agents do not need to find local documentation or invoke any other helper CLI.
+On connection, `initialize.instructions` identifies FlpyLink and describes workflow and security requirements; `tools/list` publishes every tool with argument schema, guidance and read/write annotations. Agents do not need to find local documentation or invoke any other helper CLI.
 
 ## Available tools
 

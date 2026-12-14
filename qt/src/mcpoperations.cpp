@@ -67,7 +67,7 @@ bool configureAuthentication(const RemminaProfile &profile, QProcessEnvironment 
     const bool password = profile.sshAuth == 0 || profile.sshAuth == 5;
     if (password && (!QFileInfo::exists(askpassHelperPath()) ||
                      !profileSecretStored(profile, QByteArrayLiteral("password")))) {
-        *error = QStringLiteral("saved password unavailable; configure it in RemminaQt first");
+        *error = QStringLiteral("saved password unavailable; configure it in FlpyLink first");
         return false;
     }
     *env = sshEnvironmentForProfile(profile);

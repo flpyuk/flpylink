@@ -95,7 +95,7 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
         return;
     }
 
-    // Use a user-only local socket to present SSH prompts *inside* RemminaQt.
+    // Use a user-only local socket to present SSH prompts *inside* FlpyLink.
     // Standalone askpass windows may be denied activation under KDE Wayland.
     // The secret is never placed on argv, disk, or in the child's environment.
     m_askpassServer = new QLocalServer(this);
