@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QByteArray>
+#include <QSet>
 #include <QtGlobal>
 
 namespace RemminaQtSshAgent {
 inline QByteArray g_privateSocket;
+inline QSet<QByteArray> g_sftpLoadedKeys;
 inline QByteArray g_priorExternalSocket;
 inline bool g_externalSocketCaptured = false;
 
@@ -25,6 +27,7 @@ inline void uninstallPrivateAgent()
     else
         qunsetenv("SSH_AUTH_SOCK");
     g_privateSocket.clear();
+    g_sftpLoadedKeys.clear();
     g_priorExternalSocket.clear();
     g_externalSocketCaptured = false;
 }

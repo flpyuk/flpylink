@@ -52,6 +52,8 @@ Duplicating a profile copies secrets **inside Secret Service** from the source p
 
 ## SFTP
 
+An explicit private-key SFTP profile verifies the key locally through the app-owned SSH agent before the first KIO request. The in-app prompt does not persist the phrase until decryption succeeds. Native SFTP passphrases are additionally scoped to the canonical key path and key-envelope digest in the OS wallet; no credential bytes enter the profile, MCP or logs. A legacy SSH-only saved phrase has no key identity binding, so the first native SFTP use may need the phrase once. Changing the key or duplicating a connection does not reuse the original native SFTP credential. Server identity is still verified by KIO; local key decryption is not remote authorization.
+
 KIO receives authenticated internal URLs only inside the process/job boundary. Displayed URLs, item-model URLs and external drag MIME must never include passwords.
 
 SFTP no longer starts SSHFS or offers remote drag-out. Real local files are created only after explicit downloads or cached-open actions using KIO, while local-to-remote drops remain supported. External applications never receive authenticated remote URLs.

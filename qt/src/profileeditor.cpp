@@ -355,7 +355,12 @@ void ProfileEditor::loadAdvancedFields()
             QProcess check;
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
             env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), m_originalPath);
-            env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QStringLiteral("ssh_passphrase"));
+            QByteArray key = QByteArrayLiteral("ssh_passphrase");
+            if (m_protocol->currentData().toString() == QStringLiteral("SFTP")) {
+                const auto scoped = sftpPassphraseStorageKey(m_privateKey->text());
+                if (!scoped.isEmpty()) key = scoped;
+            }
+            env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QString::fromLatin1(key));
             check.setProcessEnvironment(env);
             check.start(helper, {QStringLiteral("--check")});
             savedKeyPassphrase = check.waitForStarted(2000) &&
@@ -459,6 +464,10 @@ void ProfileEditor::saveProfile()
     const QString username = m_username->text().trimmed();
     const QString newPassword = m_password->text();
     const QString newKeyPassphrase = m_keyPassphrase->text();
+    const QString previousKeyPath = m_document.value(QStringLiteral("ssh_privatekey"));
+    const bool nativeSftpKey = protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0 &&
+                              m_sshAuth->currentData().toInt() == 1;
+    const QByteArray sftpKey = nativeSftpKey ? sftpPassphraseStorageKey(m_privateKey->text()) : QByteArray{};
     bool forgetPassword = false;
 
     if (name.isEmpty() || server.isEmpty() || protocol.isEmpty()) {
@@ -553,8 +562,29 @@ void ProfileEditor::saveProfile()
         if ((!newKeyPassphrase.isEmpty() && remember) ||
             (!remember && !m_originalPath.isEmpty())) {
             QString secretError;
-            if (!updateSecret(target, QStringLiteral("ssh_passphrase"), newKeyPassphrase,
-                              !remember, &secretError)) {
+            bool updated = true;
+            if (remember) {
+                if (nativeSftpKey && sftpKey.isEmpty()) {
+                    secretError = tr("无法读取此 SFTP 配置的私钥，未保存口令。");
+                    updated = false;
+                } else {
+                    updated = updateSecret(target, sftpKey.isEmpty() ? QStringLiteral("ssh_passphrase")
+                                                                      : QString::fromLatin1(sftpKey),
+                                           newKeyPassphrase, false, &secretError);
+                }
+            } else {
+                updated = updateSecret(target, QStringLiteral("ssh_passphrase"), {}, true, &secretError);
+                {
+                    // SSH profiles can also open a native SFTP tab, so Forget
+                    // clears both legacy SSH and native SFTP passphrases.
+                    const QByteArray oldScope = sftpPassphraseStorageKey(previousKeyPath);
+                    if (!oldScope.isEmpty()) updated = updateSecret(
+                        target, QString::fromLatin1(oldScope), {}, true, &secretError) && updated;
+                    if (!sftpKey.isEmpty() && sftpKey != oldScope) updated = updateSecret(
+                        target, QString::fromLatin1(sftpKey), {}, true, &secretError) && updated;
+                }
+            }
+            if (!updated) {
                 QMessageBox::warning(this, tr("配置已保存，但私钥口令更新失败"), secretError);
                 return;
             }

@@ -234,9 +234,20 @@ static QByteArray lookupSecret(const QByteArray &path, const QByteArray &key)
     return {};
 }
 
+static bool isScopedPassphraseKey(const QByteArray &key)
+{
+    const QByteArray prefix = QByteArrayLiteral("ssh_passphrase:");
+    if (!key.startsWith(prefix) || key.size() != prefix.size() + 64) return false;
+    for (qsizetype i = prefix.size(); i < key.size(); ++i)
+        if (!((key.at(i) >= '0' && key.at(i) <= '9') ||
+              (key.at(i) >= 'a' && key.at(i) <= 'f')))
+            return false;
+    return true;
+}
+
 static bool allowedSecretKey(const QByteArray &key)
 {
-    return key == QByteArrayLiteral("password") ||
+    return isScopedPassphraseKey(key) || key == QByteArrayLiteral("password") ||
            key == QByteArrayLiteral("ssh_passphrase") ||
            key == QByteArrayLiteral("gateway_password");
 }
@@ -461,9 +472,8 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
         const QByteArray legacy = lookupLibsecret(profilePath, requestedKey);
         return !legacy.isEmpty() && storeKWallet(profilePath, requestedKey, legacy) ? 0 : 1;
     }
-    if (argc > 1 && std::strcmp(argv[1], "--check") == 0) {
+    if (argc > 1 && std::strcmp(argv[1], "--check") == 0)
         return lookupSecret(profilePath, requestedKey).isEmpty() ? 1 : 0;
-    }
     if (argc > 1 && std::strcmp(argv[1], "--lookup") == 0) {
         const QByteArray secret = lookupSecret(profilePath, requestedKey);
         if (secret.isEmpty())
@@ -476,8 +486,12 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
     // Fast path for saved credentials: do not initialize a GUI platform at all.
     // This lets OpenSSH/SSHFS use the helper from detached or headless child processes.
     const QByteArray promptKey = secretKeyForPrompt(prompt);
-    if (!promptKey.isEmpty()) {
-        const QByteArray saved = lookupSecret(profilePath, promptKey);
+    const bool keyPrompt = promptKey == QByteArrayLiteral("ssh_passphrase");
+    const QByteArray scope = qgetenv("REMMINA_QT_SFTP_PASSPHRASE_KEY");
+    const bool useScoped = keyPrompt && isScopedPassphraseKey(scope);
+    const bool retry = prompt.contains(QStringLiteral("bad passphrase"), Qt::CaseInsensitive);
+    if (!promptKey.isEmpty() && !isHostConfirmation(prompt) && !(keyPrompt && retry)) {
+        const QByteArray saved = lookupSecret(profilePath, useScoped ? scope : promptKey);
         if (!saved.isEmpty()) {
             answer(saved);
             return 0;
@@ -503,7 +517,7 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
                     const QByteArray secret = QByteArray::fromBase64(
                         result.object().value(QStringLiteral("value")).toString().toLatin1());
                     if (promptKey == QByteArrayLiteral("ssh_passphrase") &&
-                        result.object().value(QStringLiteral("remember")).toBool() &&
+                        !useScoped && result.object().value(QStringLiteral("remember")).toBool() &&
                         !storeSecret(profilePath, promptKey, secret)) {
                         // Failed store does not block the current connection.
                         std::fprintf(stderr, "RemminaQt: unable to save SSH key passphrase\n");
@@ -519,7 +533,7 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
 
     // CLI automation must never fall back to a password dialog. It either uses
     // an already stored secret or fails cleanly without exposing credentials.
-    if (qEnvironmentVariableIsSet("REMMINA_ASKPASS_NO_PROMPT"))
+    if (useScoped || qEnvironmentVariableIsSet("REMMINA_ASKPASS_NO_PROMPT"))
         return 1;
 
     return std::nullopt;
