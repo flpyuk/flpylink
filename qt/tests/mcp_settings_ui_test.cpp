@@ -22,7 +22,7 @@ int main(int argc, char **argv)
     const QJsonDocument settings = QJsonDocument::fromJson(config->toPlainText().toUtf8());
     if (!settings.isObject() ||
         settings.object().value(QStringLiteral("mcpServers")).toObject()
-            .value(QStringLiteral("remmina-qt")).toObject()
+            .value(QStringLiteral("flpylink")).toObject()
             .value(QStringLiteral("command")).toString().isEmpty()) return 3;
     copy->click();
     if (app.clipboard()->text() != config->toPlainText()) return 4;
