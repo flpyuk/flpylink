@@ -25,4 +25,3 @@ python3 "$tests/mcp_stdio_test.py" "$bin/flpylink" mcp
 python3 "$tests/mcp_stdio_test.py" "$bin/remmina-qt-mcp"
 QT_QPA_PLATFORM=offscreen "$bin/flpylink" --version | grep -Eq '^FlpyLink [0-9]'
 echo 'Verified Arch launchers: removed alias absent, both MCP launch modes and GUI version work'
-
