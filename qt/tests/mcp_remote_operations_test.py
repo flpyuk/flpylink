@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-ops-") as folder:
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + '\n')
         proc.stdin.flush()
         initialized = get_answer(proc.stdout)
-        assert 'RemminaQt' in initialized['result']['instructions']
+        assert "FlpyLink" in initialized['result']['instructions']
         listed = get_answer(proc.stdout)['result']['tools']
         names = {t['name'] for t in listed}
         expected = {'ssh_exec', 'ssh_pty_start', 'ssh_pty_read', 'ssh_pty_write', 'ssh_pty_close',
