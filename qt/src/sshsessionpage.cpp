@@ -27,7 +27,9 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QProcessEnvironment>
+#include <QShowEvent>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
@@ -90,6 +92,12 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
             if (m_agentOutput.size() > cap)
                 m_agentOutput.remove(0, m_agentOutput.size() - cap);
         });
+        // Seed the terminal's layout before starting SSH. A background tab
+        // does not receive resize events until shown; the default 100x30px
+        // widget otherwise creates a PTY of just a few columns and rows.
+        m_terminal->setMinimumSize(900, 480);
+        QPixmap layoutProbe(1, 1);
+        render(&layoutProbe, QPoint(), QRegion(QRect(0, 0, 1, 1)));
         setInputOwner(QStringLiteral("mcp"));
         startSession();
         return;
@@ -439,6 +447,12 @@ QStringList SshSessionPage::sshEnvironment() const
                 << (QStringLiteral("REMMINA_QT_ASKPASS_TOKEN=") + m_askpassToken);
     }
     return env;
+}
+
+void SshSessionPage::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (agentOrigin()) m_terminal->setMinimumSize(0, 0);
 }
 
 void SshSessionPage::startSession()

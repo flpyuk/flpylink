@@ -46,6 +46,17 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
     env = dict(os.environ, HOME=directory, XDG_CONFIG_HOME=str(base / "config"),
                XDG_DATA_HOME=str(base / "data"), REMMINA_QT_SSH=str(fake_ssh),
                QT_QPA_PLATFORM="offscreen", LANG="C.UTF-8")
+    # Also exercise a minimal runner without installed terminal fonts. Qt's
+    # fallback metrics vary, making tiny, unshown terminal viewports fail.
+    if "--fontless" in sys.argv[3:]:
+        fonts = base / "no-fonts"
+        fonts.mkdir()
+        fontconfig = base / "fonts.conf"
+        fontconfig.write_text(f'<fontconfig><dir>{fonts}</dir></fontconfig>', encoding="utf-8")
+        env["FONTCONFIG_FILE"] = str(fontconfig)
+    runtime = base / "runtime"
+    runtime.mkdir(mode=0o700)
+    env["XDG_RUNTIME_DIR"] = str(runtime)
     with open(base / "gui.log", "w", encoding="utf-8") as log:
         gui = subprocess.Popen([app_path, str(profile)], stdout=log, stderr=log, env=env)
         try:
@@ -122,7 +133,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
                 assert not r["isError"], r
                 if "MCP_ECHO:unified-pty" in r["content"][0]["text"]: break
                 time.sleep(0.06)
-            assert "MCP_ECHO:unified-pty" in r["content"][0]["text"], r
+            assert "MCP_ECHO:unified-pty" in r["content"][0]["text"], (
+                r, managed_call("ssh_pty_read"), gui.poll(), (base / "gui.log").read_text())
             # A second operation uses the same terminal, not a second connection.
             assert not managed_call("session_send", text="unified-key")["isError"]
             assert not managed_call("session_key", key="Enter")["isError"]
@@ -134,10 +146,12 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
             # GUI-created sessions retain the previous visible-screen-only policy.
             assert rpc("tools/call", {"name": "ssh_pty_read",
                        "arguments": {"session_id": session_id}})["isError"]
-            assert not managed_call("ssh_pty_close")["isError"]
+            closed = managed_call("ssh_pty_close")
+            assert not closed["isError"], (closed, gui.poll(), (base / "gui.log").read_text())
             listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
-            assert mid not in {e["id"] for e in json.loads(listing["content"][0]["text"])}
-            assert session_id in {e["id"] for e in json.loads(listing["content"][0]["text"])}
+            assert not listing["isError"], (listing, gui.poll(), (base / "gui.log").read_text())
+            closed_ids = {e["id"] for e in json.loads(listing["content"][0]["text"])}
+            assert mid not in closed_ids and session_id in closed_ids, listing
         finally:
             gui.terminate()
             try:

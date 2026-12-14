@@ -50,6 +50,9 @@ signals:
 private slots:
     void onFinished();
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     void startSession();
     void acceptAskpassConnections();
