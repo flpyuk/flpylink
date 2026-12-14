@@ -7,21 +7,49 @@
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QFileInfo>
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QMetaObject>
 #include <QTimer>
 #include <QTextStream>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
+#include <unistd.h>
 
 namespace {
 constexpr auto kService = "org.remmina.RemminaQt";
 constexpr auto kObjectPath = "/RemminaQt";
 constexpr auto kInterface = "org.remmina.RemminaQt";
+
+int runMcp(char **argv)
+{
+    // Resolve the installed symlink without starting Qt or searching PATH for
+    // an unrelated helper. The GUI and its headless helper are siblings.
+    const QString executable = QFileInfo(QStringLiteral("/proc/self/exe")).canonicalFilePath();
+    if (executable.isEmpty()) {
+        std::fputs("flpylink mcp: could not locate the running executable\n", stderr);
+        return 126;
+    }
+    QByteArray helper = QFile::encodeName(QFileInfo(executable).absolutePath()
+                                         + QStringLiteral("/remmina-qt-mcp"));
+    // Drop the subcommand token and replace this process. File descriptors,
+    // extra arguments, exit codes and signals go directly to the MCP server.
+    argv[1] = helper.data();
+    ::execv(helper.constData(), argv + 1);
+    const int error = errno;
+    std::fprintf(stderr, "flpylink mcp: could not start %s: %s\n",
+                 helper.constData(), std::strerror(error));
+    return error == ENOENT ? 127 : 126;
+}
 }
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && std::strcmp(argv[1], "mcp") == 0)
+        return runMcp(argv);
+
     QApplication app(argc, argv);
     // Keep the Qt settings identity: existing session, UI and wallet prefs migrate in place.
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
@@ -35,7 +63,7 @@ int main(int argc, char **argv)
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("uk.flpy.FlpyLink"), bundledIcon));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("FlpyLink — remote sessions for people and agents"));
+    parser.setApplicationDescription(QStringLiteral("FlpyLink — remote sessions for people and agents. Start the headless MCP server with flpylink mcp."));
     parser.addHelpOption();
     const QCommandLineOption versionOption({QStringLiteral("v"), QStringLiteral("version")},
         QStringLiteral("Displays version information."));

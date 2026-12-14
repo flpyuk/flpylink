@@ -7,12 +7,12 @@
 
 > 这是独立 fork，**不是 Remmina 官方发布版本**。
 
-兼容基线：**RemminaQt v0.20.0**。新版本的软件包可用 flpylink 和 flpylink-mcp 启动，旧命令继续兼容。
+兼容基线：**RemminaQt v0.20.0**。新版本的软件包可用 `flpylink` 和 `flpylink mcp` 启动，旧命令继续兼容。
 
 目前已经原生完成：
 
 - Qt 连接管理器、配置编辑器、设置、托盘和统一会话窗口；
-- `remmina-qt-mcp`：通过 MCP 自描述接口执行独立 SSH 命令、操作当前 GUI 终端和远端文件，密码不会出现在工具参数中；
+- `flpylink mcp`：通过 MCP 自描述接口执行独立 SSH 命令、操作当前 GUI 终端和远端文件，密码不会出现在工具参数中；
 - SSH：QTermWidget + 系统 OpenSSH，并可让 AI/自动化工具读取和操作用户正在看的同一个 PTY；
 - SFTP：KIO 文件管理、传输队列、无 SSHFS 挂载的文件管理，同一服务器内复制/移动优先在服务器端完成；
 - Remmina `group=` 分组与 `labels=` 标签；
@@ -32,11 +32,11 @@ Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 R
 
 ## AI 自动化（仅 MCP）
 
-RemminaQt 统一使用本地 **stdio MCP 服务** `remmina-qt-mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
+RemminaQt 统一使用本地 **stdio MCP 服务** `flpylink mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
 
 GUI「设置 → AI / MCP」提供 MCP 配置 JSON 和一键复制说明。
 
-在可信任的 MCP 客户端中注册 `/usr/bin/remmina-qt-mcp`（stdio）；访问现有 GUI 终端须与 RemminaQt 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
+在可信任的 MCP 客户端中注册 stdio 服务：命令 `/usr/bin/flpylink`，参数 `["mcp"]`。旧配置的 `flpylink-mcp` 和 `remmina-qt-mcp` 仍可用；访问现有 GUI 终端须与 RemminaQt 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
 
 ## 安装
 

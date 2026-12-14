@@ -71,6 +71,9 @@ if(BUILD_TESTING)
         add_test(NAME remmina-mcp-stdio
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_test.py
                     $<TARGET_FILE:remmina-qt-mcp>)
+        add_test(NAME flpylink-mcp-subcommand
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_test.py
+                    $<TARGET_FILE:remmina-qt> mcp)
         add_test(NAME remmina-mcp-remote-operations
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_remote_operations_test.py
                     $<TARGET_FILE:remmina-qt-mcp>)

@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QComboBox>
 #include <QDBusConnection>
@@ -129,16 +130,26 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     config->setReadOnly(true);
     config->setLineWrapMode(QPlainTextEdit::NoWrap);
     config->setMaximumHeight(145);
-    QString mcpPath = QStandardPaths::findExecutable(QStringLiteral("flpylink-mcp"));
-    if (mcpPath.isEmpty()) mcpPath = QStandardPaths::findExecutable(QStringLiteral("remmina-qt-mcp"));
-    if (mcpPath.isEmpty()) {
-        const QString sourceBinary = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
-        const QString candidate = QFileInfo(sourceBinary).dir().filePath(QStringLiteral("remmina-qt-mcp"));
-        if (QFileInfo(candidate).isExecutable()) mcpPath = candidate;
+    const QFileInfo sourceBinary(QCoreApplication::applicationFilePath());
+    const QDir installDir = QFileInfo(sourceBinary.canonicalFilePath()).dir();
+    const QString siblingHelper = installDir.filePath(QStringLiteral("remmina-qt-mcp"));
+    const QString siblingGui = installDir.filePath(QStringLiteral("remmina-qt"));
+    QString mcpPath;
+    bool useSubcommand = QFileInfo(siblingGui).isExecutable() && QFileInfo(siblingHelper).isExecutable();
+    if (useSubcommand) {
+        const QString branded = QStandardPaths::findExecutable(QStringLiteral("flpylink"));
+        mcpPath = !branded.isEmpty() && QFileInfo(branded).canonicalFilePath() == QFileInfo(siblingGui).canonicalFilePath()
+            ? branded : siblingGui;
+    } else {
+        mcpPath = QStandardPaths::findExecutable(QStringLiteral("flpylink-mcp"));
+        if (mcpPath.isEmpty()) mcpPath = QStandardPaths::findExecutable(QStringLiteral("remmina-qt-mcp"));
+        if (mcpPath.isEmpty() && QFileInfo(siblingHelper).isExecutable()) mcpPath = siblingHelper;
     }
     const bool available = !mcpPath.isEmpty();
-    const QJsonObject settings{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("flpylink"),
-        QJsonObject{{QStringLiteral("command"), available ? mcpPath : QStringLiteral("/usr/bin/flpylink-mcp")}}}}}};
+    QJsonObject entry{{QStringLiteral("command"), available ? mcpPath : QStringLiteral("/usr/bin/flpylink")}};
+    if (useSubcommand || !available)
+        entry.insert(QStringLiteral("args"), QJsonArray{QStringLiteral("mcp")});
+    const QJsonObject settings{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("flpylink"), entry}}}};
     config->setPlainText(QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Indented)));
     aiLayout->addWidget(config);
     auto *copyMcp = new QPushButton(tr("复制 MCP 配置 JSON"), ai);
@@ -149,8 +160,8 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
         QApplication::clipboard()->setText(config->toPlainText());
     });
     auto *serverInfo = new QLabel(available
-        ? tr("已找到 MCP 服务：%1").arg(mcpPath)
-        : tr("未找到 flpylink-mcp，请确认是否安装了完整的 FlpyLink 软件包。"), ai);
+        ? tr("已找到 MCP 服务：%1").arg(useSubcommand ? mcpPath + QStringLiteral(" mcp") : mcpPath)
+        : tr("未找到 FlpyLink MCP 服务，请确认是否安装了完整的 FlpyLink 软件包。"), ai);
     serverInfo->setObjectName(QStringLiteral("mcpServerStatus"));
     serverInfo->setWordWrap(true);
     serverInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);

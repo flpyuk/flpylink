@@ -2,6 +2,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -20,10 +21,10 @@ int main(int argc, char **argv)
         if (tabs->tabText(i).contains(QStringLiteral("MCP"))) found = true;
     if (!found) return 2;
     const QJsonDocument settings = QJsonDocument::fromJson(config->toPlainText().toUtf8());
-    if (!settings.isObject() ||
-        settings.object().value(QStringLiteral("mcpServers")).toObject()
-            .value(QStringLiteral("flpylink")).toObject()
-            .value(QStringLiteral("command")).toString().isEmpty()) return 3;
+    const QJsonObject entry = settings.object().value(QStringLiteral("mcpServers")).toObject()
+        .value(QStringLiteral("flpylink")).toObject();
+    if (entry.value(QStringLiteral("command")).toString().isEmpty() ||
+        entry.value(QStringLiteral("args")).toArray() != QJsonArray{QStringLiteral("mcp")}) return 3;
     copy->click();
     if (app.clipboard()->text() != config->toPlainText()) return 4;
     return 0;
