@@ -141,8 +141,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
         mcpPath = !branded.isEmpty() && QFileInfo(branded).canonicalFilePath() == QFileInfo(siblingGui).canonicalFilePath()
             ? branded : siblingGui;
     } else {
-        mcpPath = QStandardPaths::findExecutable(QStringLiteral("flpylink-mcp"));
-        if (mcpPath.isEmpty()) mcpPath = QStandardPaths::findExecutable(QStringLiteral("remmina-qt-mcp"));
+        mcpPath = QStandardPaths::findExecutable(QStringLiteral("remmina-qt-mcp"));
         if (mcpPath.isEmpty() && QFileInfo(siblingHelper).isExecutable()) mcpPath = siblingHelper;
     }
     const bool available = !mcpPath.isEmpty();

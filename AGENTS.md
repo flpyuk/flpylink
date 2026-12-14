@@ -44,7 +44,7 @@ Before finishing a code change, run at least the directly affected build/tests a
 
 ## MCP-only AI automation contract
 
-RemminaQt (`ifloppy/remmina-qt`) is **not** upstream GTK Remmina. `remmina-qt-mcp` is the **only AI automation interface**; do not reintroduce `remmina-qtctl`, a parallel credential store, agent-specific CLI, or an HTTP network bridge. An AI client explicitly launches the local **stdio** MCP server. The `initialize.instructions` and `tools/list` descriptions are the complete runtime discovery surface; an agent does **not** need to locate repository Markdown files.
+RemminaQt (`ifloppy/remmina-qt`) is **not** upstream GTK Remmina. `flpylink mcp` is the **only supported AI automation entry point**; do not reintroduce `remmina-qtctl`, a parallel credential store, agent-specific CLI, or an HTTP network bridge. An AI client explicitly launches the local **stdio** MCP server. The `initialize.instructions` and `tools/list` descriptions are the complete runtime discovery surface; an agent does **not** need to locate repository Markdown files.
 
 Prefer existing, already-authenticated managed SSH sessions: `session_list` discovers ephemeral tab IDs, `session_view` reads only the current visible screen, `session_send` types literal text, and `session_key` presses keys (separate `Enter` required). These tools share the desktop user's D-Bus session and never initiate another SSH connection.
 

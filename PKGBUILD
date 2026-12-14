@@ -1,6 +1,6 @@
 pkgname=flpylink
 pkgver=0.20.0
-pkgrel=3
+pkgrel=4
 pkgdesc='FlpyLink, a remote workspace for people and agents'
 arch=('x86_64')
 url='https://github.com/ifloppy/remmina-qt'
@@ -57,7 +57,6 @@ package() {
   install -d "$pkgdir/usr/bin"
   ln -s ../libexec/remmina-qt/remmina-qt "$pkgdir/usr/bin/remmina-qt"
   ln -s ../libexec/remmina-qt/remmina-qt "$pkgdir/usr/bin/flpylink"
-  ln -s ../libexec/remmina-qt/remmina-qt-mcp "$pkgdir/usr/bin/flpylink-mcp"
   ln -s ../libexec/remmina-qt/remmina-qt-mcp "$pkgdir/usr/bin/remmina-qt-mcp"
 
   install -d "$pkgdir/usr/share/icons/hicolor"

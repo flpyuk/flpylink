@@ -36,7 +36,7 @@ RemminaQt 统一使用本地 **stdio MCP 服务** `flpylink mcp`，不再提供�
 
 GUI「设置 → AI / MCP」提供 MCP 配置 JSON 和一键复制说明。
 
-在可信任的 MCP 客户端中注册 stdio 服务：命令 `/usr/bin/flpylink`，参数 `["mcp"]`。旧配置的 `flpylink-mcp` 和 `remmina-qt-mcp` 仍可用；访问现有 GUI 终端须与 RemminaQt 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
+在可信任的 MCP 客户端中注册 stdio 服务：命令 `/usr/bin/flpylink`，参数 `["mcp"]`。访问现有 GUI 终端须与 RemminaQt 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
 
 ## 安装
 

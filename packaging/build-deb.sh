@@ -20,7 +20,6 @@ DESTDIR="$stage" cmake --install "$build" --prefix /usr
 mkdir -p "$stage/usr/bin"
 ln -s ../libexec/remmina-qt/remmina-qt "$stage/usr/bin/remmina-qt"
 ln -s ../libexec/remmina-qt/remmina-qt "$stage/usr/bin/flpylink"
-ln -s ../libexec/remmina-qt/remmina-qt-mcp "$stage/usr/bin/flpylink-mcp"
 ln -s ../libexec/remmina-qt/remmina-qt-mcp "$stage/usr/bin/remmina-qt-mcp"
 
 mkdir -p "$stage/usr/share/icons/hicolor"
