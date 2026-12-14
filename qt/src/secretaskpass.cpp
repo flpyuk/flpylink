@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
@@ -26,6 +27,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <optional>
 
 static const SecretSchema remminaSecretSchema = {
     "org.remmina.Password", SECRET_SCHEMA_NONE,
@@ -185,7 +187,7 @@ static bool deleteKWallet(const QByteArray &path, const QByteArray &key)
     QDBusReply<bool> exists = wallet.call(QStringLiteral("hasEntry"), handle,
         QString::fromLatin1(kwalletFolder), kwalletEntry(path, key),
         QString::fromLatin1(kwalletAppId));
-    bool ok = true;
+    bool ok = exists.isValid();
     if (exists.isValid() && exists.value()) {
         QDBusReply<int> removed = wallet.call(QStringLiteral("removeEntry"), handle,
             QString::fromLatin1(kwalletFolder), kwalletEntry(path, key),
@@ -270,12 +272,21 @@ static bool storeSecret(const QByteArray &path, const QByteArray &key, const QBy
 
 static bool deleteLibsecret(const QByteArray &path, const QByteArray &key)
 {
+    auto *bus = QDBusConnection::sessionBus().interface();
+    if (!bus) return false;
+    const auto serviceName = QStringLiteral("org.freedesktop.secrets");
+    const auto registered = bus->isServiceRegistered(serviceName);
+    const auto activatable = bus->activatableServiceNames();
+    if (registered.isValid() && !registered.value() && activatable.isValid() &&
+        !activatable.value().contains(serviceName))
+        return true; // An absent backend cannot contain a stale copy.
+
     GError *error = nullptr;
-    const gboolean ok = secret_password_clear_sync(
-        &remminaSecretSchema, nullptr, &error,
+    secret_password_clear_sync(&remminaSecretSchema, nullptr, &error,
         "filename", path.constData(), "key", key.constData(), nullptr);
-    if (error) g_error_free(error);
-    return ok;
+    if (!error) return true; // No matching item is already forgotten.
+    g_error_free(error);
+    return false;
 }
 
 static bool deleteSecret(const QByteArray &path, const QByteArray &key)
@@ -420,9 +431,9 @@ static void answer(const QByteArray &value)
     std::fputc('\n', stdout);
     std::fflush(stdout);
 }
-int main(int argc, char **argv)
+static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray &profilePath,
+                                        const QString &prompt)
 {
-    const QByteArray profilePath = qgetenv("REMMINA_PROFILE_PATH");
     const QByteArray requestedKey = qgetenv("REMMINA_SECRET_KEY").isEmpty()
         ? QByteArrayLiteral("password") : qgetenv("REMMINA_SECRET_KEY");
 
@@ -461,9 +472,6 @@ int main(int argc, char **argv)
         std::fflush(stdout);
         return 0;
     }
-
-    const QString prompt = argc > 1 ? QString::fromLocal8Bit(argv[1])
-                                    : QStringLiteral("SSH authentication");
 
     // Fast path for saved credentials: do not initialize a GUI platform at all.
     // This lets OpenSSH/SSHFS use the helper from detached or headless child processes.
@@ -514,8 +522,25 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsSet("REMMINA_ASKPASS_NO_PROMPT"))
         return 1;
 
+    return std::nullopt;
+}
+
+int main(int argc, char **argv)
+{
+    const QByteArray profilePath = qgetenv("REMMINA_PROFILE_PATH");
+    const QString prompt = argc > 1 ? QString::fromLocal8Bit(argv[1])
+                                    : QStringLiteral("SSH authentication");
+    {
+        // QtDBus requires a QCoreApplication even for its synchronous methods.
+        // Do not load a window-system plugin for wallet commands or cached answers.
+        QCoreApplication core(argc, argv);
+        if (const auto status = runWithoutGui(argc, argv, profilePath, prompt))
+            return *status;
+    }
+
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Remmina Qt Askpass"));
+    const QByteArray promptKey = secretKeyForPrompt(prompt);
 
     if (isHostConfirmation(prompt)) {
         const auto result = QMessageBox::question(nullptr, QObject::tr("确认 SSH 主机"), prompt,

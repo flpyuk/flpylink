@@ -434,6 +434,21 @@ else()
     message(WARNING "libsecret development files missing; saved credential integration disabled")
 endif()
 
+if(BUILD_TESTING AND REMMINA_SECRET_ENABLED)
+    find_program(REMMINA_TEST_DBUS_RUN_SESSION dbus-run-session)
+    if(REMMINA_TEST_DBUS_RUN_SESSION)
+        add_executable(ssh-askpass-wallet-test tests/ssh_askpass_wallet_test.cpp)
+        target_link_libraries(ssh-askpass-wallet-test PRIVATE Qt6::Core Qt6::DBus Qt6::Network)
+        add_dependencies(ssh-askpass-wallet-test remmina-qt-askpass)
+        add_test(NAME ssh-askpass-wallet-persistence
+            COMMAND ${REMMINA_TEST_DBUS_RUN_SESSION}
+                --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                -- $<TARGET_FILE:ssh-askpass-wallet-test>
+                $<TARGET_FILE:remmina-qt-askpass>)
+        set_tests_properties(ssh-askpass-wallet-persistence PROPERTIES TIMEOUT 20)
+    endif()
+endif()
+
 if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
             add_executable(ssh-askpass-gui-test tests/ssh_askpass_gui_test.cpp
                 src/privateagent.cpp src/privateagent.h
