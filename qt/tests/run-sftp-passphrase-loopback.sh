@@ -20,7 +20,8 @@ mkdir -m 700 -p "$data/home/.ssh" "$data/home/remote/sftp-regression-folder" "$d
 ssh-keygen -q -t ed25519 -N '' -f "$data/server"
 ssh-keygen -q -t ed25519 -N 'fixture-only-not-a-real-secret' -f "$data/home/.ssh/id_ed25519"
 ssh-keygen -q -t ed25519 -N 'fixture-other-key' -f "$data/home/.ssh/other"
-cp -- "$data/home/.ssh/id_ed25519.pub" "$data/authorized_keys"
+ssh-keygen -q -t ed25519 -N 'fixture-only-not-a-real-secret' -f "$data/home/.ssh/native-deploy"
+cat "$data/home/.ssh/id_ed25519.pub" "$data/home/.ssh/native-deploy.pub" > "$data/authorized_keys"
 port="$(python3 - <<'PY'
 import socket
 with socket.socket() as s:
@@ -55,6 +56,7 @@ ssh_auth=1
 ssh_privatekey=$home/.ssh/id_ed25519
 EOF
 cp -- "$data/profile.remmina" "$data/another.remmina"
+sed 's/^ssh_privatekey=.*/ssh_privatekey=/' "$data/profile.remmina" > "$data/unspecified.remmina"
 
 # Mount the fixture home over the real path returned by getpwuid(3), not
 # just $HOME. The true wallet, known_hosts, GUI socket and agent are hidden.
@@ -71,11 +73,14 @@ if bwrap --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
         sleep 0.3
         kill -0 "$daemon"
         timeout 55 /tmp/flpy-build/sftp-passphrase-loopback-test \
-            /tmp/flpy-fixture/profile.remmina /tmp/flpy-fixture/another.remmina
+            /tmp/flpy-fixture/profile.remmina /tmp/flpy-fixture/another.remmina /tmp/flpy-fixture/unspecified.remmina
     ' fixture "$sshd"; then
     count="$(grep -c 'Accepted publickey for' "$data/sshd.log" || true)"
-    test "$count" -eq 3 || { cat "$data/sshd.log" >&2; exit 1; }
-    printf 'Real loopback SFTP listed directories across three GUI processes and fresh agents.\n'
+    test "$count" -eq 5 || { cat "$data/sshd.log" >&2; exit 1; }
+    selected="$(ssh-keygen -lf "$data/home/.ssh/native-deploy.pub" | cut -d' ' -f2)"
+    selected_count="$(grep 'Accepted publickey for' "$data/sshd.log" | grep -Fc -- "$selected" || true)"
+    test "$selected_count" -eq 2 || { cat "$data/sshd.log" >&2; exit 1; }
+    printf 'Real loopback SFTP listed directories across five GUI processes and fresh agents.\n'
 else
     cat "$data/sshd.log" >&2
     exit 1

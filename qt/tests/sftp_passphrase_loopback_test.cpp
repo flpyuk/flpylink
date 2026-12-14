@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QLineEdit>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QProcess>
 #include <QTableView>
 #include <QTimer>
@@ -44,7 +46,8 @@ static int guiRun(int argc, char **argv)
     QApplication app(argc, argv);
     const QString file = QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath();
     const QString mode = QString::fromLocal8Bit(argv[3]);
-    const int expected = mode == QStringLiteral("reuse") || mode == QStringLiteral("wrong-host") ? 0 :
+    const int expected = mode == QStringLiteral("reuse") || mode == QStringLiteral("wrong-host") ||
+                         mode == QStringLiteral("pick-cancel") ? 0 :
                          mode == QStringLiteral("wrong-then-remember") ? 2 : 1;
     ProfileDocument doc;
     if (!doc.load(file)) return 3;
@@ -61,6 +64,8 @@ static int guiRun(int argc, char **argv)
     SftpSessionPage page(p);
     page.show();
     int prompts = 0;
+    int picks = 0;
+    const bool expectPick = mode.startsWith(QStringLiteral("pick-"));
     bool listed = false;
     bool refused = false;
     QTimer driver;
@@ -68,14 +73,32 @@ static int guiRun(int argc, char **argv)
     QObject::connect(&driver, &QTimer::timeout, &app, [&] {
         for (auto *w : QApplication::topLevelWidgets()) {
             auto *dialog = qobject_cast<QDialog *>(w);
-            if (!dialog || dialog->objectName() != QStringLiteral("flpylinkSftpKeyUnlock") ||
-                dialog->property("fixtureHandled").toBool()) continue;
+            if (!dialog || dialog->property("fixtureHandled").toBool()) continue;
+            if (dialog->objectName() == QStringLiteral("flpylinkSftpKeyChoice")) {
+                dialog->setProperty("fixtureHandled", true);
+                ++picks;
+                if (mode == QStringLiteral("pick-cancel") || !expectPick) {
+                    dialog->reject();
+                    continue;
+                }
+                auto *path = dialog->findChild<QLineEdit *>(QStringLiteral("sftpPrivateKeyPath"));
+                auto *save = dialog->findChild<QCheckBox *>(QStringLiteral("saveSftpPrivateKeyPath"));
+                auto *buttons = dialog->findChild<QDialogButtonBox *>();
+                if (!path || !save || !save->isEnabled() || !save->isChecked() || !buttons) {
+                    app.exit(5);
+                    return;
+                }
+                path->setText(qEnvironmentVariable("HOME") + QStringLiteral("/.ssh/native-deploy"));
+                buttons->button(QDialogButtonBox::Ok)->click();
+                continue;
+            }
+            if (dialog->objectName() != QStringLiteral("flpylinkSftpKeyUnlock")) continue;
             dialog->setProperty("fixtureHandled", true);
             auto *secret = dialog->findChild<QLineEdit *>(QStringLiteral("sshSecretInput"));
             auto *remember = dialog->findChild<QCheckBox *>(QStringLiteral("rememberKeyPassphrase"));
             if (!secret || !remember || !remember->isEnabled()) { app.exit(5); return; }
             ++prompts;
-            if (mode == QStringLiteral("cancel") || prompts > expected) {
+            if (mode == QStringLiteral("cancel") || mode == QStringLiteral("pick-unlock-cancel") || prompts > expected) {
                 dialog->reject();
                 continue;
             }
@@ -92,17 +115,18 @@ static int guiRun(int argc, char **argv)
                 if (table->model()->index(i, 0).data().toString() == QStringLiteral("sftp-regression-folder"))
                     listed = true;
         }
-        refused = refused || status.contains(QStringLiteral("私钥未解锁"));
+        refused = refused || status.contains(QStringLiteral("私钥未解锁")) ||
+                  status.contains(QStringLiteral("尚未选择 SFTP 私钥"));
         if (listed || refused) QTimer::singleShot(300, &app, &QCoreApplication::quit);
     });
     driver.start();
     QTimer::singleShot(mode == QStringLiteral("wrong-host") ? 4500 : 12000, &app, &QCoreApplication::quit);
     const int appStatus = app.exec();
-    const bool success = mode == QStringLiteral("cancel") ? refused && !listed :
+    const bool success = mode.endsWith(QStringLiteral("cancel")) ? refused && !listed :
                          mode == QStringLiteral("wrong-host") ? !listed : listed;
-    if (appStatus || !success || prompts != expected) {
-        std::fprintf(stderr, "SFTP GUI fixture check failed: status=%d listed=%d refused=%d prompts=%d expected=%d\n",
-                     appStatus, int(listed), int(refused), prompts, expected);
+    if (appStatus || !success || prompts != expected || picks != int(expectPick)) {
+        std::fprintf(stderr, "SFTP GUI fixture check failed: status=%d listed=%d refused=%d prompts=%d expected=%d picks=%d\n",
+                     appStatus, int(listed), int(refused), prompts, expected, picks);
         return 6;
     }
     return 0;
@@ -118,6 +142,7 @@ static int controller(int argc, char **argv)
         return 7;
     const QString profile = QString::fromLocal8Bit(argv[1]);
     const QString otherProfile = QString::fromLocal8Bit(argv[2]);
+    const QString unspecified = QString::fromLocal8Bit(argv[3]);
     auto run = [&](const QString &path, const QString &mode) {
         QProcess child;
         auto env = QProcessEnvironment::systemEnvironment();
@@ -151,6 +176,20 @@ static int controller(int argc, char **argv)
         !wallet.entries.constBegin().key().startsWith(QStringLiteral("ssh_passphrase:"))) return 10;
     if (!run(profile, QStringLiteral("reuse")) || wallet.entries.size() != 1) return 11;
     if (!run(otherProfile, QStringLiteral("cancel")) || wallet.entries.size() != 1) return 12;
+    auto readProfileBytes = [&] {
+        QFile file(unspecified);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    const auto original = readProfileBytes();
+    if (original.isEmpty() || !run(unspecified, QStringLiteral("pick-cancel")) ||
+        readProfileBytes() != original || wallet.entries.size() != 1) return 18;
+    if (!run(unspecified, QStringLiteral("pick-unlock-cancel")) ||
+        readProfileBytes() != original || wallet.entries.size() != 1) return 19;
+    if (!run(unspecified, QStringLiteral("pick-remember")) || wallet.entries.size() != 2) return 20;
+    const auto expectedPath = qEnvironmentVariable("HOME").toUtf8() + QByteArrayLiteral("/.ssh/native-deploy");
+    if (!readProfileBytes().contains("ssh_privatekey=" + expectedPath + '\n') ||
+        readProfileBytes().contains(fixtureSecret.toUtf8())) return 21;
+    if (!run(unspecified, QStringLiteral("reuse")) || wallet.entries.size() != 2) return 22;
 
     // Changing only known_hosts must never lead to a successful listing,
     // even though the saved fixture passphrase can unlock the same key.
@@ -168,14 +207,14 @@ static int controller(int argc, char **argv)
         !QFile::copy(sshDir + QStringLiteral("other"), sshDir + QStringLiteral("id_ed25519"))) return 16;
     // The same profile but new key bytes must have no cached phrase, so
     // we see a fresh local dialog and cancel before initiating SSH.
-    if (!run(profile, QStringLiteral("cancel")) || wallet.entries.size() != 1) return 17;
+    if (!run(profile, QStringLiteral("cancel")) || wallet.entries.size() != 2) return 17;
     return 0;
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 4 && QByteArray(argv[1]) == QByteArrayLiteral("--gui")) return guiRun(argc, argv);
-    if (argc == 3) return controller(argc, argv);
+    if (argc == 4) return controller(argc, argv);
     return 1;
 }
 #include "sftp_passphrase_loopback_test.moc"
