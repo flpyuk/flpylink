@@ -98,7 +98,6 @@ private:
         quint64 activitySerial = 0;
     };
     QHash<QWidget *, TabState> m_remoteTabs;
-    QAction *m_agentFileAccessAction = nullptr;
     QString m_windowId;
     QString m_registryKey;
     QTabWidget *m_tabs = nullptr;

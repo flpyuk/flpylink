@@ -2384,6 +2384,32 @@ void SftpSessionPage::stopAgentFileJobs()
     }
 }
 
+namespace {
+QString approvedLocalRoot(const QString &directory)
+{
+    const QFileInfo dir(directory);
+    const QString canonical = dir.canonicalFilePath();
+    if (directory.contains(QChar::Null) || !dir.isAbsolute() || !dir.isDir() ||
+        canonical.isEmpty() || canonical != QDir::cleanPath(directory) ||
+        QDir(canonical).isRoot() || canonical == QFileInfo(QDir::homePath()).canonicalFilePath()) return {};
+    return canonical;
+}
+}
+
+bool SftpSessionPage::setAgentTransferScope(const QUrl &expectedRemote, const QString &localDirectory)
+{
+    const QUrl remote = agentTransferCandidate();
+    const QString local = approvedLocalRoot(localDirectory);
+    if (!remote.isValid() || remote != expectedRemote || local.isEmpty()) return false;
+    if (m_agentRoot != remote || m_agentLocalRoot != local) {
+        stopAgentFileJobs();
+        m_agentFileResults.clear();
+        m_agentRoot = remote;
+        m_agentLocalRoot = local;
+    }
+    return true;
+}
+
 bool SftpSessionPage::setAgentLocalScope(const QString &directory)
 {
     if (directory.isEmpty()) {
@@ -2391,11 +2417,8 @@ bool SftpSessionPage::setAgentLocalScope(const QString &directory)
         stopAgentFileJobs();
         return true;
     }
-    const QFileInfo dir(directory);
-    const QString canonical = dir.canonicalFilePath();
-    if (!agentFileAccessAllowed() || directory.contains(QChar::Null) || !dir.isAbsolute() ||
-        !dir.isDir() || canonical.isEmpty() || canonical != QDir::cleanPath(directory) ||
-        QDir(canonical).isRoot() || canonical == QFileInfo(QDir::homePath()).canonicalFilePath()) return false;
+    const QString canonical = approvedLocalRoot(directory);
+    if (!agentFileAccessAllowed() || canonical.isEmpty()) return false;
     if (canonical != m_agentLocalRoot) {
         m_agentLocalRoot = canonical;
         stopAgentFileJobs();
@@ -2405,11 +2428,11 @@ bool SftpSessionPage::setAgentLocalScope(const QString &directory)
 
 QString SftpSessionPage::validateAgentLocalPath(const QString &path, bool upload) const
 {
-    if (m_agentLocalRoot.isEmpty()) return QStringLiteral("Select a local directory for this tab in the FlpyLink GUI first.");
+    if (m_agentLocalRoot.isEmpty()) return QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once.");
     // Reject a symlink introduced after the user chose the scope as well as a
     // replaced/substituted directory path. Snapshot checks are not a kernel sandbox.
     if (QFileInfo(m_agentLocalRoot).canonicalFilePath() != m_agentLocalRoot)
-        return QStringLiteral("The approved local directory changed. Select it again.");
+        return QStringLiteral("The approved local directory changed. In this tab, reopen File → Allow AI file transfers… and verify both directories.");
     const QFileInfo file(path);
     const QString clean = QDir::cleanPath(path);
     const auto prefix = m_agentLocalRoot + QLatin1Char('/');
@@ -2435,20 +2458,27 @@ bool SftpSessionPage::setAgentFileAccess(bool enabled)
         m_agentFileResults.clear();
         return true;
     }
-    const QUrl clean = m_currentUrl.adjusted(QUrl::RemovePassword | QUrl::NormalizePathSegments);
+    const QUrl remote = agentTransferCandidate();
+    if (!remote.isValid()) return false;
+    m_agentRoot = remote;
+    return true;
+}
+
+QUrl SftpSessionPage::agentTransferCandidate() const
+{
+    auto clean = m_currentUrl.adjusted(QUrl::RemovePassword | QUrl::NormalizePathSegments);
     const QUrl verified = m_verifiedListing.adjusted(QUrl::RemovePassword | QUrl::NormalizePathSegments);
     if (!clean.isValid() || clean != verified || m_listingJob ||
         (clean.scheme() != QStringLiteral("ftp") && clean.scheme() != QStringLiteral("sftp")))
-        return false;
-    m_agentRoot = clean;
-    if (m_agentRoot.path().isEmpty()) m_agentRoot.setPath(QStringLiteral("/"));
-    return true;
+        return {};
+    if (clean.path().isEmpty()) clean.setPath(QStringLiteral("/"));
+    return clean;
 }
 
 QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const QJsonObject &args)
 {
     if (!agentFileAccessAllowed())
-        return agentFileError(QStringLiteral("Enable AI file operations in this exact tab first."));
+        return agentFileError(QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once."));
     const auto idKey = QStringLiteral("job_id");
     const auto okKey = QStringLiteral("ok");
     if (operation == QStringLiteral("file_status") || operation == QStringLiteral("file_cancel")) {

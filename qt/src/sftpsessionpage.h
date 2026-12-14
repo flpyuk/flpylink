@@ -48,6 +48,8 @@ public:
     void createFolder();
     void renameSelected();
     void deleteSelected();
+    QUrl agentTransferCandidate() const;
+    bool setAgentTransferScope(const QUrl &expectedRemote, const QString &localDirectory);
     bool setAgentFileAccess(bool enabled);
     bool agentFileAccessAllowed() const { return m_agentRoot.isValid(); }
     QString agentFileScope() const { return m_agentRoot.path(); }

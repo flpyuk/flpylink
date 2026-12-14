@@ -20,6 +20,14 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QFileDialog>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QHash>
 #include <QIcon>
 #include <QKeySequence>
@@ -260,7 +268,7 @@ QString SessionWindow::agentFileTabOperation(const QString &id, const QString &o
     auto *files = qobject_cast<SftpSessionPage *>(page);
     if (!files) return error(QStringLiteral("Tab is not an FTP/SFTP file browser"));
     if (!files->agentFileAccessAllowed())
-        return error(QStringLiteral("File access is off. Ask the user to enable it locally in this tab."));
+        return error(QStringLiteral("File access is off. Ask the user to open File → Allow AI file transfers… in this tab and confirm both directories once."));
     if (argumentsJson.size() > 262144) return error(QStringLiteral("File operation arguments are too large"));
     const auto doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
     if (!doc.isObject()) return error(QStringLiteral("Invalid file operation arguments"));
@@ -655,49 +663,91 @@ void SessionWindow::setupMenus()
             &QAction::triggered, this, &SessionWindow::reconnectCurrent);
 #ifdef REMMINA_HAVE_KIO
     m_fileMenu->addSeparator();
-    m_agentFileAccessAction = m_fileMenu->addAction(tr("允许 AI 操作此文件标签页"));
-    m_agentFileAccessAction->setCheckable(true);
-    m_agentFileAccessAction->setToolTip(tr("仅授权当前服务器目录及其子目录；关闭此标签即撤销"));
-    auto *chooseLocalScope = m_fileMenu->addAction(tr("为 AI 选择本地传输目录…"));
-    auto *clearLocalScope = m_fileMenu->addAction(tr("撤销 AI 的本地目录授权"));
-    chooseLocalScope->setToolTip(tr("上传来源和下载目标仅限所选目录。"));
-    connect(m_fileMenu, &QMenu::aboutToShow, this, [this, chooseLocalScope, clearLocalScope] {
+    auto *transfer = m_fileMenu->addAction(tr("允许 AI 传输文件…"));
+    transfer->setObjectName(QStringLiteral("allowAgentFileTransfer"));
+    auto *revoke = m_fileMenu->addAction(tr("撤销 AI 文件传输权限"));
+    revoke->setObjectName(QStringLiteral("revokeAgentFileTransfer"));
+    connect(m_fileMenu, &QMenu::aboutToShow, this, [this, transfer, revoke] {
         const auto *page = currentSftpPage();
-        const bool remoteAllowed = page && page->agentFileAccessAllowed();
-        const QString local = remoteAllowed ? page->agentLocalScope() : QString();
-        m_agentFileAccessAction->setEnabled(page != nullptr);
-        m_agentFileAccessAction->setChecked(remoteAllowed);
-        chooseLocalScope->setEnabled(remoteAllowed);
-        clearLocalScope->setEnabled(!local.isEmpty());
-        chooseLocalScope->setToolTip(local.isEmpty()
-            ? tr("上传来源和下载目标仅限所选目录。")
-            : tr("当前授权目录：%1").arg(local));
+        const bool allowed = page && page->agentFileAccessAllowed();
+        transfer->setEnabled(page != nullptr);
+        transfer->setText(allowed ? tr("AI 传输已授权 · 查看或更改…") : tr("允许 AI 传输文件…"));
+        revoke->setEnabled(allowed);
     });
-    connect(chooseLocalScope, &QAction::triggered, this, [this] {
-        QPointer<SftpSessionPage> page = currentSftpPage();
-        if (!page || !page->agentFileAccessAllowed()) return;
-        const QString directory = QFileDialog::getExistingDirectory(this,
-            tr("选择 AI 可读写的本地目录（仅此标签页）"), page->agentLocalScope());
-        if (!page || directory.isEmpty() || !page->agentFileAccessAllowed()) return;
-        if (!page->setAgentLocalScope(directory))
-            QMessageBox::information(this, tr("本地目录未授权"), tr("没有授予该本地目录的访问权限。请选择普通的可访问目录。"));
+    connect(revoke, &QAction::triggered, this, [this] {
+        if (auto *page = currentSftpPage()) page->setAgentFileAccess(false);
     });
-    connect(clearLocalScope, &QAction::triggered, this, [this] {
-        if (auto *page = currentSftpPage()) page->setAgentLocalScope(QString());
-    });
-    connect(m_agentFileAccessAction, &QAction::triggered, this, [this](bool enabled) {
+    connect(transfer, &QAction::triggered, this, [this] {
         QPointer<SftpSessionPage> page = currentSftpPage();
         if (!page) return;
-        if (enabled && QMessageBox::question(this, tr("授权当前文件标签页"),
-                tr("允许本机 MCP 客户端读写当前服务器目录及其子目录？权限只对这个标签页生效，可随时撤销。上传或下载还需单独选择一个本地目录。"),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
-            m_agentFileAccessAction->setChecked(false);
-            return;
+        const QUrl expected = page->agentTransferCandidate();
+        QDialog dialog(this);
+        dialog.setObjectName(QStringLiteral("agentFileTransferConsent"));
+        dialog.setWindowTitle(tr("允许 AI 传输文件"));
+        dialog.setMinimumWidth(505);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *form = new QFormLayout;
+        layout->addLayout(form);
+        auto *remote = new QLabel(expected.isValid()
+            ? expected.toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
+            : tr("尚未载入；请先打开要授权的服务器目录。"), &dialog);
+        remote->setObjectName(QStringLiteral("agentFileTransferRemote"));
+        remote->setTextFormat(Qt::PlainText);
+        remote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        remote->setWordWrap(true);
+        form->addRow(tr("当前远端目录"), remote);
+
+        auto *localField = new QLineEdit(&dialog);
+        localField->setObjectName(QStringLiteral("agentFileTransferLocal"));
+        localField->setPlaceholderText(tr("输入本地目录的完整路径"));
+        if (!page->agentLocalScope().isEmpty()) localField->setText(page->agentLocalScope());
+        auto *pick = new QPushButton(tr("浏览…"), &dialog);
+        auto *localRow = new QHBoxLayout;
+        localRow->addWidget(localField, 1);
+        localRow->addWidget(pick);
+        form->addRow(tr("本地目录"), localRow);
+
+        if (page->agentFileAccessAllowed()) {
+            auto *status = new QLabel(tr("已授权\n远端：%1\n本地：%2")
+                .arg(page->agentFileScope(), page->agentLocalScope()), &dialog);
+            status->setTextFormat(Qt::PlainText);
+            status->setWordWrap(true);
+            status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            layout->addWidget(status);
         }
-        if (page && !page->setAgentFileAccess(enabled) && enabled) {
-            QMessageBox::information(this, tr("暂无法授权"), tr("请先等待当前远程目录成功载入。"));
-            m_agentFileAccessAction->setChecked(false);
-        }
+        auto *note = new QLabel(tr("一次确认即可在这两个目录及其子目录中反复上传或下载。"
+                                  "默认不覆盖文件。权限仅用于此标签页，可随时撤销，关闭标签页后失效。"), &dialog);
+        note->setWordWrap(true);
+        layout->addWidget(note);
+        auto *error = new QLabel(&dialog);
+        error->setObjectName(QStringLiteral("agentFileTransferError"));
+        error->setWordWrap(true);
+        layout->addWidget(error);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        buttons->button(QDialogButtonBox::Ok)->setText(tr("允许传输"));
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(expected.isValid() && !localField->text().isEmpty());
+        layout->addWidget(buttons);
+        connect(localField, &QLineEdit::textChanged, &dialog, [=](const QString &path) {
+            error->clear();
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(expected.isValid() && !path.isEmpty());
+        });
+        connect(pick, &QPushButton::clicked, &dialog, [=, &dialog] {
+            const QString directory = QFileDialog::getExistingDirectory(&dialog, tr("选择本地传输目录"), localField->text());
+            if (!directory.isEmpty()) localField->setText(directory);
+        });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, [=, this, &dialog] {
+            if (!page || currentSftpPage() != page || page->agentTransferCandidate() != expected) {
+                error->setText(tr("远端目录已变更或正在载入。请关闭此窗口，在目标目录重新打开。"));
+                return;
+            }
+            if (!page->setAgentTransferScope(expected, localField->text())) {
+                error->setText(tr("请选择具体的本地目录，不能授权整个主目录、根目录或符号链接。"));
+                return;
+            }
+            dialog.accept();
+        });
+        dialog.exec();
     });
 #endif
     m_fileMenu->setEnabled(false);
