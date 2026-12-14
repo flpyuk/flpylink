@@ -1,7 +1,7 @@
 pkgbase = flpylink
 	pkgdesc = FlpyLink, a remote workspace for people and agents
 	pkgver = 0.20.0
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/ifloppy/remmina-qt
 	arch = x86_64
 	license = GPL-2.0-or-later
