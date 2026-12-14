@@ -60,7 +60,7 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 
 RemminaQt exposes one local **stdio MCP server**: `flpylink mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
 
-In your trusted MCP client, register a **stdio server** with command `/usr/bin/flpylink` and args `["mcp"]`. Existing `flpylink-mcp` and `remmina-qt-mcp` configs remain supported. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
+In your trusted MCP client, register a **stdio server** with command `/usr/bin/flpylink` and args `["mcp"]`. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
 
 ## Install
 

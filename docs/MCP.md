@@ -19,7 +19,7 @@ RemminaQt's MCP server runs over **local stdio JSON-RPC**. It does not open a TC
 
 The same configuration is available in **FlpyLink → 设置 → AI / MCP**, including a copy-to-clipboard button. This screen is for *human setup*, not an additional Agent API; MCP itself remains the only AI bridge.
 
-The subcommand starts the existing headless MCP helper without launching the GUI. Existing configs that use `flpylink-mcp` or `remmina-qt-mcp` remain valid. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
+The subcommand starts the existing headless MCP helper without launching the GUI. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
 
 The MCP subprocess must run as the **same local desktop user** as RemminaQt. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, an MCP client with a graphical session starts a hidden host; no foreground window is opened. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Merely installing RemminaQt does not register it with AI clients; registration is always explicit.
 
