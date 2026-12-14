@@ -345,8 +345,8 @@ void MainWindow::setupActions()
 }
 void MainWindow::setupUi()
 {
-    setWindowTitle(tr("RemminaQt"));
-    setWindowIcon(QIcon::fromTheme("org.remmina.Remmina"));
+    setWindowTitle(tr("FlpyLink"));
+    setWindowIcon(qApp->windowIcon());
     resize(1080, 720);
 
     m_model = new ProfileModel(this);
@@ -518,7 +518,7 @@ void MainWindow::updateTray(bool enabled)
 
     if (!m_tray) {
         m_tray = new QSystemTrayIcon(windowIcon(), this);
-        m_tray->setToolTip(tr("Remmina"));
+        m_tray->setToolTip(tr("FlpyLink"));
         auto *menu = new QMenu(this);
         menu->addAction(QIcon::fromTheme(QStringLiteral("window")), tr("显示主窗口"), this, [this] {
             showNormal();
@@ -645,7 +645,7 @@ void MainWindow::launchBackend(const QStringList &arguments) const
     }
     if (QFileInfo(program).canonicalFilePath() == QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath()) {
         QMessageBox::warning(const_cast<MainWindow *>(this), tr("后端配置错误"),
-                             tr("Remmina 后端不能指向 remmina-qt 自身。"));
+                             tr("Remmina 后端不能指向 FlpyLink 自身。"));
         return;
     }
 
@@ -885,12 +885,11 @@ void MainWindow::openProfileFolder()
 
 void MainWindow::showAbout()
 {
-    QMessageBox::about(this, tr("关于 Remmina Qt"),
-        tr("Remmina Qt Shell\n\n"
-           "实验性的 Qt 6 / KDE 主界面。\n"
-           "已提供 Qt 原生配置管理和 KIO SFTP / FTP 文件浏览器。\n"
-           "远程桌面/SSH 会话仍使用成熟的 Remmina 协议后端。\n\n"
-           "目标是逐步迁移 UI，同时保留成熟的协议实现。"));
+    QMessageBox::about(this, tr("关于 FlpyLink"),
+        tr("FlpyLink\n\n"
+           "为用户和 AI 设计的 Qt 远程工作台。原生远程标签页与本机 MCP 客户端共用会话列表；"
+           "AI 正在操作时，标签上会显示 [AI]。\n\n"
+           "兼容既有 Remmina 配置与系统凭据。FlpyLink 不是上游 Remmina 的官方发行版。"));
 }
 void MainWindow::closeEvent(QCloseEvent *event)
 {
@@ -953,6 +952,27 @@ void MainWindow::connectProfilePath(const QString &input)
     launchBackend({QStringLiteral("-c"), path});
 }
 
+QStringList MainWindow::agentTabList()
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentTabs();
+#else
+    return {};
+#endif
+}
+
+QString MainWindow::agentFileTabOperation(const QString &id, const QString &operation, const QString &argumentsJson)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    return SessionWindow::agentFileTabOperation(id, operation, argumentsJson);
+#else
+    Q_UNUSED(id)
+    Q_UNUSED(operation)
+    Q_UNUSED(argumentsJson)
+    return QStringLiteral("{\"ok\":false,\"error\":\"Native remote tabs unavailable\"}");
+#endif
+}
+
 QStringList MainWindow::agentSessionList()
 {
 #ifdef REMMINA_HAVE_QTERMWIDGET
@@ -1010,7 +1030,7 @@ QString MainWindow::agentSessionStart(const QString &selector)
         return result({{QStringLiteral("error"), error.isEmpty() ? QStringLiteral("Profile is not SSH/SFTP") : error}});
     if ((profile.sshAuth == 0 || profile.sshAuth == 5) &&
         (!QFileInfo::exists(askpassHelperPath()) || !profileSecretStored(profile, QByteArrayLiteral("password"))))
-        return result({{QStringLiteral("error"), QStringLiteral("saved password unavailable; configure it in RemminaQt first")}});
+        return result({{QStringLiteral("error"), QStringLiteral("saved password unavailable; configure it in FlpyLink first")}});
     QStringList args = sshArgumentsForProfile(profile, true, &error);
     if (!error.isEmpty()) return result({{QStringLiteral("error"), error}});
     QString ssh = qEnvironmentVariable("REMMINA_QT_SSH").trimmed();
@@ -1084,20 +1104,20 @@ void MainWindow::showSessionManager()
 {
 #ifdef REMMINA_HAVE_QTERMWIDGET
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("活动会话 · Session Manager"));
+    dialog.setWindowTitle(tr("远程标签页 · FlpyLink"));
     dialog.resize(780, 430);
     auto *layout = new QVBoxLayout(&dialog);
-    auto *description = new QLabel(tr("所有原生 SSH 终端（包括 AI 后台会话）共享同一列表。接管输入后 AI 无法继续输入或断开该会话。"), &dialog);
+    auto *description = new QLabel(tr("这里与 AI 看到的是同一份原生标签页列表。[AI] 表示工具正在操作或刚刚访问该标签。可在 SSH 标签接管输入，在文件标签的「文件」菜单管理 AI 权限。"), &dialog);
     description->setWordWrap(true);
     layout->addWidget(description);
     auto *tree = new QTreeWidget(&dialog);
-    tree->setHeaderLabels({tr("连接"), tr("来源"), tr("状态"), tr("输入控制")});
+    tree->setHeaderLabels({tr("标签页"), tr("协议"), tr("状态"), tr("AI 活动 / 权限")});
     tree->setRootIsDecorated(false);
     tree->setSelectionMode(QAbstractItemView::SingleSelection);
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     layout->addWidget(tree);
     auto *buttons = new QHBoxLayout;
-    auto *attach = new QPushButton(tr("打开终端"), &dialog);
+    auto *attach = new QPushButton(tr("打开标签页"), &dialog);
     auto *take = new QPushButton(tr("接管输入"), &dialog);
     auto *give = new QPushButton(tr("交还 AI"), &dialog);
     auto *share = new QPushButton(tr("共享输入"), &dialog);
@@ -1110,26 +1130,49 @@ void MainWindow::showSessionManager()
         return item ? item->data(0, Qt::UserRole).toString() : QString();
     };
     auto updateButtons = [&] {
-        const bool session = selected().startsWith(QStringLiteral("ssh-"));
-        for (auto *button : {attach, take, give, share, close}) button->setEnabled(session);
+        const auto id = selected();
+        const auto *item = tree->currentItem();
+        const bool remoteTab = item && item->data(0, Qt::UserRole + 1).toBool();
+        const bool ssh = remoteTab && item->text(1) == QStringLiteral("SSH");
+        attach->setEnabled(remoteTab && !id.isEmpty());
+        close->setEnabled(remoteTab && !id.isEmpty());
+        for (auto *button : {take, give, share}) button->setEnabled(ssh);
     };
+    QStringList lastTabs, lastTasks;
     auto refresh = [&] {
+        const auto actualTabs = agentTabList();
+        const auto tasks = agentTaskList();
+        if (actualTabs == lastTabs && tasks == lastTasks) { updateButtons(); return; }
+        lastTabs = actualTabs;
+        lastTasks = tasks;
         const QString before = selected();
         tree->clear();
-        for (const QString &line : agentSessionList()) {
-            const QStringList f = line.split(QLatin1Char('\t'));
-            if (f.size() < 7) continue;
-            const QString state = f.at(3) == QStringLiteral("ended") ? tr("已结束")
-                : f.at(6) == QStringLiteral("hidden") ? tr("后台 · 未打开") : tr("运行中");
-            auto *item = new QTreeWidgetItem(tree, {f.at(1), f.at(4) == QStringLiteral("mcp") ? tr("AI / MCP") : tr("用户"), state,
-                f.at(5) == QStringLiteral("user") ? tr("用户") : f.at(5) == QStringLiteral("mcp") ? tr("AI") : tr("共享")});
-            item->setData(0, Qt::UserRole, f.at(0));
-            item->setToolTip(0, f.at(0));
-            if (f.at(0) == before) tree->setCurrentItem(item);
+        for (const QString &line : actualTabs) {
+            const auto row = QJsonDocument::fromJson(line.toUtf8()).object();
+            const auto id = row.value(QStringLiteral("tab_id")).toString();
+            if (id.isEmpty()) continue;
+            const auto protocol = row.value(QStringLiteral("protocol")).toString();
+            const QString state = row.contains(QStringLiteral("running")) && !row.value(QStringLiteral("running")).toBool()
+                ? tr("已结束") : !row.value(QStringLiteral("visible")).toBool()
+                ? tr("后台 · 未打开") : row.value(QStringLiteral("selected")).toBool()
+                ? tr("已选中") : tr("已打开");
+            const auto owner = row.value(QStringLiteral("input_owner")).toString();
+            QString activity = row.value(QStringLiteral("agent_active")).toBool() ? tr("[AI] 活动中")
+                : row.value(QStringLiteral("file_agent_allowed")).toBool() ? tr("文件访问已授权")
+                : owner == QStringLiteral("user") ? tr("用户输入") : owner == QStringLiteral("mcp")
+                ? tr("AI 输入") : owner == QStringLiteral("shared") ? tr("共享输入") : QStringLiteral("—");
+            const auto title = row.value(QStringLiteral("title")).toString();
+            auto *item = new QTreeWidgetItem(tree, {title, protocol, state, activity});
+            item->setData(0, Qt::UserRole, id);
+            item->setData(0, Qt::UserRole + 1, true);
+            item->setToolTip(0, tr("窗口 %1 · 标签 %2")
+                .arg(row.value(QStringLiteral("window_index")).toInt() + 1)
+                .arg(row.value(QStringLiteral("tab_index")).toInt() + 1));
+            if (id == before) tree->setCurrentItem(item);
         }
-        for (const QString &line : agentTaskList()) {
+        for (const QString &line : tasks) {
             const auto f = line.split(QLatin1Char('\t'));
-            auto *item = new QTreeWidgetItem(tree, {f.value(1) + QStringLiteral(" · ") + f.value(2), tr("AI / MCP"), tr("临时任务"), QStringLiteral("—")});
+            auto *item = new QTreeWidgetItem(tree, {f.value(1) + QStringLiteral(" · ") + f.value(2), tr("独立任务"), tr("未占用标签"), tr("AI / MCP")});
             item->setData(0, Qt::UserRole, f.value(0));
             if (f.value(0) == before) tree->setCurrentItem(item);
         }
@@ -1139,10 +1182,10 @@ void MainWindow::showSessionManager()
     connect(attach, &QPushButton::clicked, &dialog, [&] {
         const auto id = selected();
         dialog.accept();
-        SessionWindow::agentSshAttach(id);
+        SessionWindow::attachTab(id);
     });
     connect(tree, &QTreeWidget::itemDoubleClicked, &dialog, [&](QTreeWidgetItem *, int) {
-        if (selected().startsWith(QStringLiteral("ssh-"))) attach->click();
+        if (attach->isEnabled()) attach->click();
     });
     connect(take, &QPushButton::clicked, &dialog, [&] {
         SessionWindow::agentSshControl(selected(), QStringLiteral("user")); refresh();
@@ -1155,8 +1198,8 @@ void MainWindow::showSessionManager()
     });
     connect(close, &QPushButton::clicked, &dialog, [&] {
         const QString id = selected();
-        if (QMessageBox::question(&dialog, tr("断开 SSH"), tr("断开此会话？正在运行的远程前台任务可能中断。")) == QMessageBox::Yes)
-            SessionWindow::agentSshClose(id, true);
+        if (QMessageBox::question(&dialog, tr("关闭远程标签页"), tr("关闭此标签？正在运行的任务可能中断。")) == QMessageBox::Yes)
+            SessionWindow::closeTabById(id);
         refresh();
     });
     QTimer timer;

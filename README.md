@@ -1,6 +1,8 @@
-# Remmina Qt
+# FlpyLink
 
-**Remmina Qt** is an experimental Qt 6 / KDE frontend derived from [Remmina](https://gitlab.com/Remmina/Remmina).
+<img src="qt/branding/flpylink.svg" width="76" height="76" alt="FlpyLink logo" />
+
+**FlpyLink** is an experimental Qt 6 / KDE frontend derived from [Remmina](https://gitlab.com/Remmina/Remmina).
 Its goal is to keep Remmina's mature profile format and credential storage while gradually replacing the GTK desktop/session UI with native Qt components.
 
 > This is an independent fork and is **not an official Remmina release**.
@@ -12,6 +14,8 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 **Version: 0.20.0** · [Releases](https://github.com/ifloppy/remmina-qt/releases)
 
 - Native Qt connection manager, profile editor, preferences, tray and session window.
+- The GUI and MCP see the same ordered remote tab list. [AI] marks activity on the affected tab, not simply a tab created by AI.
+- New launches: flpylink and flpylink-mcp. Previous command names, Remmina profiles and desktop login credentials remain compatible.
 - MCP-only AI integration (`remmina-qt-mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
 - Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.

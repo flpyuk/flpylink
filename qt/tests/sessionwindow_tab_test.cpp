@@ -4,6 +4,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QKeySequence>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -112,6 +114,9 @@ int main(int argc, char **argv)
     bool focusFollowedSelectedTab = false;
     bool cloneStartedNewSsh = false;
     bool reconnectStartedNewSsh = false;
+    bool orderedTabSnapshot = false;
+    bool activityBadgeFollowedTab = false;
+    bool closedTabRemoved = false;
 
     QList<QPointer<SessionWindow>> windows;
     for (QWidget *widget : QApplication::topLevelWidgets()) {
@@ -155,6 +160,26 @@ int main(int argc, char **argv)
             }
 
             if (tabs && tabs->count() >= 2) {
+                auto row = [](const QString &line) { return QJsonDocument::fromJson(line.toUtf8()).object(); };
+                const auto before = SessionWindow::agentTabs();
+                if (before.size() == 2) {
+                    const auto firstId = row(before.at(0)).value(QStringLiteral("tab_id")).toString();
+                    const auto secondId = row(before.at(1)).value(QStringLiteral("tab_id")).toString();
+                    tabs->tabBar()->moveTab(0, 1);
+                    const auto afterMove = SessionWindow::agentTabs();
+                    orderedTabSnapshot = !firstId.isEmpty() && firstId != secondId && afterMove.size() == 2 &&
+                        row(afterMove.at(0)).value(QStringLiteral("tab_id")).toString() == secondId &&
+                        row(afterMove.at(1)).value(QStringLiteral("tab_id")).toString() == firstId &&
+                        row(afterMove.at(1)).value(QStringLiteral("tab_index")).toInt(-1) == 1;
+                    SessionWindow::agentSshVisibleText(firstId);
+                    const auto withActivity = SessionWindow::agentTabs();
+                    activityBadgeFollowedTab = withActivity.size() == 2 &&
+                        !row(withActivity.at(0)).value(QStringLiteral("agent_active")).toBool() &&
+                        row(withActivity.at(1)).value(QStringLiteral("agent_active")).toBool() &&
+                        !tabs->tabText(0).startsWith(QStringLiteral("[AI]")) &&
+                        tabs->tabText(1).startsWith(QStringLiteral("[AI]"));
+                    tabs->tabBar()->moveTab(1, 0);
+                }
                 window->show();
                 window->activateWindow();
                 tabs->setCurrentIndex(0);
@@ -184,6 +209,7 @@ int main(int argc, char **argv)
                     QApplication::sendEvent(tabBar, &middleRelease);
                     QCoreApplication::processEvents();
                     middleClosedTabCount = tabs->count();
+                    closedTabRemoved = SessionWindow::agentTabs().size() == 2;
                 }
             }
             window->close();
@@ -196,6 +222,7 @@ int main(int argc, char **argv)
                     terminalDisplayFound && terminalDropDisabled && terminalContextMenu &&
                     noPlainCtrlWindowShortcuts && closeShortcutIsShifted && findShortcutIsShifted &&
                     managerActionFound && cloneActionFound && focusFollowedSelectedTab &&
-                    initialSshRuns && cloneStartedNewSsh && reconnectStartedNewSsh;
+                    initialSshRuns && cloneStartedNewSsh && reconnectStartedNewSsh &&
+                    orderedTabSnapshot && activityBadgeFollowedTab && closedTabRemoved;
     return ok ? 0 : 2;
 }

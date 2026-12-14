@@ -11,6 +11,8 @@
 #include <QIcon>
 #include <QMetaObject>
 #include <QTimer>
+#include <QTextStream>
+#include <cstdio>
 
 namespace {
 constexpr auto kService = "org.remmina.RemminaQt";
@@ -21,19 +23,23 @@ constexpr auto kInterface = "org.remmina.RemminaQt";
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    // Keep the Qt settings identity: existing session, UI and wallet prefs migrate in place.
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("FlpyLink"));
     QCoreApplication::setApplicationVersion(QStringLiteral(REMMINA_QT_VERSION));
     QCoreApplication::setOrganizationName(QStringLiteral("Remmina"));
-    QGuiApplication::setDesktopFileName(QStringLiteral("org.remmina.RemminaQt"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("uk.flpy.FlpyLink"));
     if (QIcon::themeName().isEmpty())
         QIcon::setThemeName(QStringLiteral("breeze"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("org.remmina.Remmina"),
-                                       QIcon::fromTheme(QStringLiteral("computer"))));
+    const QIcon bundledIcon(QStringLiteral(":/flpylink/flpylink.png"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("uk.flpy.FlpyLink"), bundledIcon));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Qt frontend for Remmina"));
+    parser.setApplicationDescription(QStringLiteral("FlpyLink — remote sessions for people and agents"));
     parser.addHelpOption();
-    parser.addVersionOption();
+    const QCommandLineOption versionOption({QStringLiteral("v"), QStringLiteral("version")},
+        QStringLiteral("Displays version information."));
+    parser.addOption(versionOption);
     QCommandLineOption backendOption({QStringLiteral("b"), QStringLiteral("backend")},
                                      QStringLiteral("Remmina backend executable"),
                                      QStringLiteral("path"));
@@ -55,6 +61,10 @@ int main(int argc, char **argv)
                                  QStringLiteral("Connect to a .remmina profile"),
                                  QStringLiteral("[profile]"));
     parser.process(app);
+    if (parser.isSet(versionOption)) {
+        QTextStream(stdout) << QStringLiteral("FlpyLink ") << app.applicationVersion() << Qt::endl;
+        return 0;
+    }
 
     QString backend = parser.value(backendOption);
     if (backend.isEmpty())

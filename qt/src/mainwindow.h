@@ -31,6 +31,9 @@ public slots:
     Q_SCRIPTABLE void openSftpProfilePath(const QString &path);
     Q_SCRIPTABLE void createProfile();
     Q_SCRIPTABLE void showPreferences();
+    Q_SCRIPTABLE QStringList agentTabList();
+    Q_SCRIPTABLE QString agentFileTabOperation(const QString &tabId, const QString &operation,
+                                               const QString &argumentsJson);
     Q_SCRIPTABLE QStringList agentSessionList();
     Q_SCRIPTABLE QString agentSessionStart(const QString &profile);
     Q_SCRIPTABLE QString agentSessionRead(const QString &sessionId, qlonglong offset);

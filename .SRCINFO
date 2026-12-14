@@ -1,5 +1,5 @@
 pkgbase = remmina-qt
-	pkgdesc = Qt/KDE remote desktop client derived from Remmina
+	pkgdesc = FlpyLink, a remote workspace for people and agents
 	pkgver = 0.18.0
 	pkgrel = 2
 	url = https://github.com/ifloppy/remmina-qt
