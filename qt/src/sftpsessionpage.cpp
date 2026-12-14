@@ -52,6 +52,8 @@
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QUuid>
 #include <QSet>
 #include <QSettings>
 #include <QSplitter>
@@ -301,6 +303,7 @@ SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
 
 SftpSessionPage::~SftpSessionPage()
 {
+    setAgentFileAccess(false);
     if (m_suppressesSshAgent)
         RemminaQtSshAgent::releasePasswordSftpSuppression();
 }
@@ -660,6 +663,7 @@ void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entr
 
 void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
 {
+    m_verifiedListing = QUrl{}; 
     if (!url.isValid() || (url.host().isEmpty() && !url.isLocalFile())) return;
     QUrl clean = url.adjusted(QUrl::NormalizePathSegments);
     clean.setPassword({});
@@ -829,6 +833,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
             m_model->removeRows(0, m_model->rowCount());
             m_showingCachedDirectory = false;
         }
+        m_verifiedListing = m_currentUrl;
         CachedDirectory saved{m_receivedDirectoryEntries, QDateTime::currentMSecsSinceEpoch()};
         const QString resolvedKey = m_currentUrl.toString(QUrl::RemovePassword);
         if (m_directoryCache.size() >= 12 && !m_directoryCache.contains(resolvedKey))
@@ -2011,4 +2016,246 @@ void SftpSessionPage::updateActions()
     if (m_copyAction) m_copyAction->setEnabled(hasSelection);
     if (m_cutAction) m_cutAction->setEnabled(hasSelection);
     if (m_pasteAction) m_pasteAction->setEnabled(m_currentUrl.isValid() && !m_remoteClipboard.isEmpty());
+}
+
+namespace {
+QJsonObject agentFileError(const QString &message)
+{
+    return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), message}};
+}
+
+QJsonObject agentFileEntry(const KIO::UDSEntry &entry)
+{
+    return {{QStringLiteral("name"), entry.stringValue(KIO::UDSEntry::UDS_NAME)},
+            {QStringLiteral("type"), entry.isLink() ? QStringLiteral("symlink") :
+                entry.isDir() ? QStringLiteral("directory") : QStringLiteral("file")},
+            {QStringLiteral("size_bytes"), entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1)},
+            {QStringLiteral("modified_unix"), entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, -1)}};
+}
+
+// Never attach a UI delegate or let an agent operation supply credentials.
+// Worker diagnostics can include URL userinfo, so do not return their text.
+void configureAgentFileJob(KIO::Job *job)
+{
+    job->setUiDelegate(nullptr);
+    job->addMetaData(QStringLiteral("no-auth-prompt"), QStringLiteral("true"));
+}
+}
+
+bool SftpSessionPage::setAgentFileAccess(bool enabled)
+{
+    if (!enabled) {
+        m_agentRoot.clear();
+        const auto ids = m_agentFileJobs.keys();
+        for (const auto &id : ids) {
+            if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
+            finishAgentFileJob(id, QStringLiteral("cancelled"));
+        }
+        m_agentFileResults.clear();
+        return true;
+    }
+    const QUrl clean = m_currentUrl.adjusted(QUrl::RemovePassword | QUrl::NormalizePathSegments);
+    const QUrl verified = m_verifiedListing.adjusted(QUrl::RemovePassword | QUrl::NormalizePathSegments);
+    if (!clean.isValid() || clean != verified || m_listingJob ||
+        (clean.scheme() != QStringLiteral("ftp") && clean.scheme() != QStringLiteral("sftp")))
+        return false;
+    m_agentRoot = clean;
+    if (m_agentRoot.path().isEmpty()) m_agentRoot.setPath(QStringLiteral("/"));
+    return true;
+}
+
+QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const QJsonObject &args)
+{
+    if (!agentFileAccessAllowed())
+        return agentFileError(QStringLiteral("Enable AI file operations in this exact tab first."));
+    const auto idKey = QStringLiteral("job_id");
+    const auto okKey = QStringLiteral("ok");
+    if (operation == QStringLiteral("file_status") || operation == QStringLiteral("file_cancel")) {
+        const QString id = args.value(idKey).toString();
+        if (!m_agentFileResults.contains(id)) return agentFileError(QStringLiteral("Unknown file job for this tab."));
+        if (operation == QStringLiteral("file_cancel") && m_agentFileJobs.contains(id)) {
+            if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
+            finishAgentFileJob(id, QStringLiteral("cancelled"));
+        }
+        return m_agentFileResults.value(id);
+    }
+    const bool upload = operation == QStringLiteral("file_upload");
+    const bool download = operation == QStringLiteral("file_download");
+    const bool mkdir = operation == QStringLiteral("file_mkdir");
+    const bool list = operation == QStringLiteral("file_list");
+    if (!upload && !download && !mkdir && !list && operation != QStringLiteral("file_stat"))
+        return agentFileError(QStringLiteral("Unknown file operation."));
+    if (m_agentFileJobs.size() >= 4)
+        return agentFileError(QStringLiteral("This tab already has four active file jobs."));
+    const QString path = args.value(QStringLiteral("remote_path")).toString(list ? QStringLiteral(".") : QString());
+    if (path.isEmpty() || path.size() > 1024 || path.startsWith(QLatin1Char('/')) ||
+        path.contains(QLatin1Char('\\')) || path.contains(QStringLiteral("://")))
+        return agentFileError(QStringLiteral("Provide a relative path inside the approved remote directory."));
+    for (const QChar ch : path)
+        if (ch.category() == QChar::Other_Control)
+            return agentFileError(QStringLiteral("Control characters are not valid in remote paths."));
+    if ((upload || download || mkdir) && path == QStringLiteral("."))
+        return agentFileError(QStringLiteral("A specific file or directory name is required."));
+    QUrl target = m_agentRoot;
+    QList<QUrl> checkpoints;
+    if (path != QStringLiteral(".")) {
+        const auto parts = path.split(QLatin1Char('/'));
+        if (parts.size() > 32) return agentFileError(QStringLiteral("Remote path is too deep."));
+        QString targetPath = m_agentRoot.path();
+        for (const auto &part : parts) {
+            if (part.isEmpty() || part == QStringLiteral(".") || part == QStringLiteral("..") || part.size() > 255)
+                return agentFileError(QStringLiteral("Empty, dot and parent path segments are not allowed."));
+            if (!targetPath.endsWith(QLatin1Char('/'))) targetPath += QLatin1Char('/');
+            targetPath += part;
+            target.setPath(targetPath, QUrl::DecodedMode);
+            checkpoints.append(target);
+        }
+    }
+    if (upload || download) {
+        const QString local = args.value(QStringLiteral("local_path")).toString();
+        const QFileInfo f(local);
+        if (local.isEmpty() || local.size() > 4096 || local.contains(QChar::Null) || !f.isAbsolute() ||
+            f.isSymLink() || (upload && (!f.isFile() || !f.isReadable())) ||
+            (download && (!QFileInfo(f.absolutePath()).isDir() || (f.exists() && !f.isFile()))))
+            return agentFileError(QStringLiteral("Provide a safe absolute local file path."));
+        if (download && f.exists() && !args.value(QStringLiteral("preview")).toBool() &&
+            !args.value(QStringLiteral("overwrite")).toBool())
+            return agentFileError(QStringLiteral("Destination exists. Inspect it and explicitly request overwrite if authorized."));
+    }
+    if (m_agentFileResults.size() >= 64) {
+        for (auto it = m_agentFileResults.begin(); it != m_agentFileResults.end(); ++it) {
+            if (!m_agentFileJobs.contains(it.key())) { m_agentFileResults.erase(it); break; }
+        }
+    }
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_agentFileResults.insert(id, {{okKey, true}, {idKey, id},
+                                  {QStringLiteral("state"), QStringLiteral("running")},
+                                  {QStringLiteral("remote_path"), target.path()}});
+    if (args.value(QStringLiteral("preview")).toBool()) {
+        auto &result = m_agentFileResults[id];
+        result.insert(QStringLiteral("preview"), true);
+        result.insert(QStringLiteral("overwrite"), args.value(QStringLiteral("overwrite")).toBool());
+        if (upload || download) result.insert(QStringLiteral("local_path"), args.value(QStringLiteral("local_path")));
+    }
+    m_agentFileJobs.insert(id, nullptr);
+    emit agentFileActivityChanged(id, true);
+    checkAgentFilePath(id, operation, args, checkpoints, target);
+    QTimer::singleShot(120000, this, [this, id] {
+        if (!m_agentFileJobs.contains(id)) return;
+        if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
+        finishAgentFileJob(id, QStringLiteral("timed_out"));
+    });
+    return m_agentFileResults.value(id);
+}
+
+void SftpSessionPage::finishAgentFileJob(const QString &id, const QString &state, int errorCode)
+{
+    if (!m_agentFileJobs.contains(id)) return;
+    m_agentFileJobs.remove(id);
+    auto &result = m_agentFileResults[id];
+    result.insert(QStringLiteral("state"), state);
+    result.insert(QStringLiteral("ok"), state == QStringLiteral("completed"));
+    if (errorCode) result.insert(QStringLiteral("worker_error_code"), errorCode);
+    emit agentFileActivityChanged(id, false);
+}
+
+void SftpSessionPage::checkAgentFilePath(const QString &id, const QString &operation,
+                                        const QJsonObject &args, QList<QUrl> remaining,
+                                        const QUrl &target)
+{
+    if (!agentFileAccessAllowed() || !m_agentFileJobs.contains(id)) return;
+    if (remaining.isEmpty()) { startAgentFileJob(id, operation, args, target); return; }
+    const QUrl check = remaining.takeFirst();
+    auto *job = KIO::stat(authenticatedUrl(check), KIO::StatJob::SourceSide,
+                          KIO::StatBasic, KIO::HideProgressInfo);
+    configureAgentFileJob(job);
+    m_agentFileJobs[id] = job;
+    connect(job, &KJob::result, this, [this, job, id, operation, args, remaining, target](KJob *) {
+        if (m_agentFileJobs.value(id) != job) return;
+        const bool last = remaining.isEmpty();
+        const bool creating = operation == QStringLiteral("file_upload") || operation == QStringLiteral("file_mkdir");
+        if (job->error()) {
+            if (last && creating && job->error() == KIO::ERR_DOES_NOT_EXIST)
+                startAgentFileJob(id, operation, args, target);
+            else finishAgentFileJob(id, QStringLiteral("failed"), job->error());
+            return;
+        }
+        const auto entry = job->statResult();
+        if (entry.isLink() || (!last && !entry.isDir())) {
+            m_agentFileResults[id].insert(QStringLiteral("error"), QStringLiteral("Symbolic links and non-directory parents are not allowed."));
+            finishAgentFileJob(id, QStringLiteral("failed"));
+            return;
+        }
+        if (last && creating && args.value(QStringLiteral("preview")).toBool()) {
+            auto &result = m_agentFileResults[id];
+            result.insert(QStringLiteral("destination_exists"), true);
+            result.insert(QStringLiteral("destination_type"), entry.isDir() ? QStringLiteral("directory") : QStringLiteral("file"));
+            finishAgentFileJob(id, QStringLiteral("completed"));
+            return;
+        }
+        if (last && creating && (!args.value(QStringLiteral("overwrite")).toBool() ||
+            operation == QStringLiteral("file_mkdir") || entry.isDir())) {
+            m_agentFileResults[id].insert(QStringLiteral("error"), QStringLiteral("Remote destination already exists."));
+            finishAgentFileJob(id, QStringLiteral("failed"));
+            return;
+        }
+        checkAgentFilePath(id, operation, args, remaining, target);
+    });
+}
+
+void SftpSessionPage::startAgentFileJob(const QString &id, const QString &operation,
+                                        const QJsonObject &args, const QUrl &target)
+{
+    if (!agentFileAccessAllowed() || !m_agentFileJobs.contains(id)) return;
+    if (args.value(QStringLiteral("preview")).toBool()) {
+        m_agentFileResults[id].insert(QStringLiteral("destination_exists"),
+            operation == QStringLiteral("file_download") &&
+            QFileInfo::exists(args.value(QStringLiteral("local_path")).toString()));
+        finishAgentFileJob(id, QStringLiteral("completed"));
+        return;
+    }
+    const auto remote = authenticatedUrl(target);
+    KIO::Job *job = nullptr;
+    if (operation == QStringLiteral("file_list")) {
+        auto *listing = KIO::listDir(remote, KIO::HideProgressInfo);
+        connect(listing, &KIO::ListJob::entries, this, [this, id](KIO::Job *, const KIO::UDSEntryList &entries) {
+            if (!m_agentFileJobs.contains(id)) return;
+            auto &result = m_agentFileResults[id];
+            auto items = result.value(QStringLiteral("entries")).toArray();
+            for (const auto &entry : entries) {
+                const auto name = entry.stringValue(KIO::UDSEntry::UDS_NAME);
+                if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral("..")) continue;
+                if (items.size() >= 250 || name.size() > 400) {
+                    result.insert(QStringLiteral("truncated"), true);
+                    break;
+                }
+                items.append(agentFileEntry(entry));
+            }
+            result.insert(QStringLiteral("entries"), items);
+        });
+        m_agentFileResults[id].insert(QStringLiteral("entries"), QJsonArray{});
+        job = listing;
+    } else if (operation == QStringLiteral("file_stat")) {
+        auto *stat = KIO::stat(remote, KIO::StatJob::SourceSide, KIO::StatBasic | KIO::StatTime,
+                              KIO::HideProgressInfo);
+        connect(stat, &KJob::result, this, [this, stat, id](KJob *) {
+            if (m_agentFileJobs.value(id) == stat && !stat->error())
+                m_agentFileResults[id].insert(QStringLiteral("entry"), agentFileEntry(stat->statResult()));
+        });
+        job = stat;
+    } else if (operation == QStringLiteral("file_mkdir")) {
+        job = KIO::mkdir(remote);
+    } else {
+        const auto local = QUrl::fromLocalFile(args.value(QStringLiteral("local_path")).toString());
+        const bool upload = operation == QStringLiteral("file_upload");
+        auto flags = KIO::JobFlags(KIO::HideProgressInfo);
+        if (args.value(QStringLiteral("overwrite")).toBool()) flags |= KIO::Overwrite;
+        job = KIO::file_copy(upload ? local : remote, upload ? remote : local, -1, flags);
+    }
+    configureAgentFileJob(job);
+    m_agentFileJobs[id] = job;
+    connect(job, &KJob::result, this, [this, id, job](KJob *) {
+        if (m_agentFileJobs.value(id) != job) return;
+        finishAgentFileJob(id, job->error() ? QStringLiteral("failed") : QStringLiteral("completed"), job->error());
+    });
 }

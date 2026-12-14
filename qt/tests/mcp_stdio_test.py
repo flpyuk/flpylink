@@ -54,7 +54,9 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
                      "session_send", "session_key", "session_close", "activity_list", "ssh_exec", "ssh_pty_start",
                      "ssh_pty_read", "ssh_pty_write", "ssh_pty_close", "sftp_ls",
                      "sftp_stat", "sftp_cat", "sftp_mkdir", "sftp_rm", "sftp_cp",
-                     "sftp_mv", "sftp_get", "sftp_put"}, names
+                     "sftp_mv", "sftp_get", "sftp_put", "tab_list", "file_list",
+                     "file_stat", "file_mkdir", "file_upload", "file_download",
+                     "file_status", "file_cancel"}, names
     assert "RemminaQt" in by_id[1]["result"]["instructions"]
     assert "MCP Hermetic Test" in str(by_id[4])
     assert "example.invalid" in str(by_id[5])

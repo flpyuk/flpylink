@@ -2,6 +2,7 @@
 
 #include <QUrl>
 #include <QHash>
+#include <QJsonObject>
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
@@ -44,9 +45,14 @@ public:
     void createFolder();
     void renameSelected();
     void deleteSelected();
+    bool setAgentFileAccess(bool enabled);
+    bool agentFileAccessAllowed() const { return m_agentRoot.isValid(); }
+    QString agentFileScope() const { return m_agentRoot.path(); }
+    QJsonObject agentFileOperation(const QString &operation, const QJsonObject &args);
 
 signals:
     void statusChanged(const QString &status);
+    void agentFileActivityChanged(const QString &token, bool active);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -126,6 +132,16 @@ private:
         bool uploading = false;
     };
 
+    void startAgentFileJob(const QString &id, const QString &operation,
+                           const QJsonObject &args, const QUrl &target);
+    void checkAgentFilePath(const QString &id, const QString &operation,
+                            const QJsonObject &args, QList<QUrl> remaining,
+                            const QUrl &target);
+    void finishAgentFileJob(const QString &id, const QString &state, int errorCode = 0);
+    QUrl m_agentRoot;
+    QUrl m_verifiedListing;
+    QHash<QString, QJsonObject> m_agentFileResults;
+    QHash<QString, QPointer<KJob>> m_agentFileJobs;
     RemminaProfile m_profile;
     QUrl m_currentUrl;
     QVector<QUrl> m_history;

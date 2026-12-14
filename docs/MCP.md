@@ -63,3 +63,38 @@ ctest --test-dir <build-directory> --output-on-failure -R 'remmina-mcp'
 ```
 
 Hermetic tests use fake SSH/SCP executables, exercise authentication failure, timeouts, output limits, remote quoting and PTY lifecycle. The shared-session integration test uses an isolated D-Bus and offscreen Qt environment and verifies that independent MCP processes see, read, operate and close the same GUI-owned terminal. Actual external SSH servers require additional integration tests.
+
+## FlpyLink file tabs
+
+Prefer these tools to the legacy profile-based shell/SCP tools when someone
+already has a GUI FTP/SFTP tab open. In the exact tab, navigate to the desired
+remote directory and enable **允许 AI 在此文件标签操作** once. This authorizes
+that tab and directory only; the user can revoke it or close the tab. A new
+tab, profile discovery or an existing login does not itself grant AI access.
+File jobs use the same Qt/KIO file transport and tab authentication as the
+GUI, without shell access, mouse control, credentials in arguments, or
+an externally listening API. KIO can reuse or open a worker connection as
+needed; this is not a promise of reusing the TCP socket.
+
+1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
+   Use `tab_id` for file operations and check `file_agent_allowed`.
+2. `file_list` / `file_stat`: Read structured directory entries and metadata.
+   Specify `remote_path` relative to the approved directory (`.` for the
+   directory itself). Lists return up to 250 entries with a truncation flag.
+3. `file_mkdir`: Create a directory (parent must exist).
+   `file_upload` / `file_download`: Transfer one file, with an explicit
+   absolute local path and a remote path relative to the approved directory.
+   Run with `preview: true` and inspect the resolved path and destination
+   existence before applying changes. Existing files are never replaced
+   unless `overwrite: true` is requested explicitly. Re-check the job result;
+   preview is not a lock or a guarantee against concurrent remote writes.
+4. `file_status` / `file_cancel`: Use the same `tab_id` and `job_id`.
+   Every actual start returns quickly; poll until `completed`, `failed`,
+   `timed_out` or `cancelled`. At most four jobs per tab, each bounded
+   to 120 seconds. Jobs light the tab's AI indicator while they are active.
+
+No remote absolute paths, parent traversal, redirected tab credentials, or
+pre-existing symbolic-link traversal are accepted by these tools. Server-side
+concurrent changes are not a security sandbox; use a jailed SFTP/FTP account
+when the remote OS must enforce filesystem restrictions independently.
+The old `sftp_*` remain for compatibility, but are not attached to GUI tabs.

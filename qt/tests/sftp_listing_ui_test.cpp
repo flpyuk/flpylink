@@ -4,6 +4,10 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
+#include <QElapsedTimer>
+#include <QThread>
+#include <QJsonArray>
 #include <QProgressBar>
 #include <QStandardItemModel>
 #include <QTableView>
@@ -16,6 +20,12 @@ public:
     static void navigate(SftpSessionPage &page, const QUrl &url)
     {
         page.loadUrl(url, false);
+    }
+
+    // Only the fixture can inject file://; production authorization forbids it.
+    static void enableFixture(SftpSessionPage &page, const QUrl &url)
+    {
+        page.m_agentRoot = url;
     }
 };
 
@@ -129,5 +139,55 @@ int main(int argc, char **argv)
                 return 22;
     }
     if (!foundFolder) return 23;
+
+    const auto ok = QStringLiteral("ok"), path = QStringLiteral("remote_path"),
+        local = QStringLiteral("local_path"), job = QStringLiteral("job_id"),
+        state = QStringLiteral("state");
+    if (page.setAgentFileAccess(true) ||
+        page.agentFileOperation(QStringLiteral("file_list"), {}).value(ok).toBool()) return 24;
+    SftpPageListingTest::enableFixture(page, populatedUrl);
+    int started = 0, finished = 0;
+    QObject::connect(&page, &SftpSessionPage::agentFileActivityChanged, &app,
+        [&](const QString &, bool active) { if (active) ++started; else ++finished; });
+    const auto run = [&](const QString &operation, QJsonObject args) {
+        auto result = page.agentFileOperation(operation, args);
+        const auto id = result.value(job).toString();
+        QElapsedTimer timer;
+        timer.start();
+        while (!id.isEmpty() && result.value(state).toString() == QStringLiteral("running") && timer.elapsed() < 5000) {
+            app.processEvents();
+            QThread::msleep(5);
+            result = page.agentFileOperation(QStringLiteral("file_status"), {{job, id}});
+        }
+        if (!result.value(ok).toBool())
+            qInfo() << "agent file fixture" << operation << result;
+        return result;
+    };
+    if (run(QStringLiteral("file_list"), {}).value(QStringLiteral("entries")).toArray().size() != 2) return 25;
+    if (run(QStringLiteral("file_list"), {{path, QStringLiteral("../empty")}}).value(ok).toBool()) return 26;
+    if (!QFile::link(scratch.filePath(QStringLiteral("empty")), populated + QStringLiteral("/outside"))) return 27;
+    if (run(QStringLiteral("file_list"), {{path, QStringLiteral("outside")}}).value(ok).toBool()) return 28;
+    const auto out = scratch.filePath(QStringLiteral("received file.txt"));
+    if (!run(QStringLiteral("file_download"), {{path, QStringLiteral("fixture.txt")}, {local, out}}).value(ok).toBool()) return 29;
+    QFile bytes(out);
+    if (!bytes.open(QIODevice::ReadOnly) || bytes.readAll() != "data") return 30;
+    bytes.close();
+    if (!run(QStringLiteral("file_mkdir"), {{path, QStringLiteral("deploy")}}).value(ok).toBool()) return 31;
+    const auto dest = QStringLiteral("deploy/page ü #.html");
+    const auto upload = QStringLiteral("file_upload");
+    QJsonObject args{{path, dest}, {local, out}, {QStringLiteral("preview"), true}};
+    auto preview = run(upload, args);
+    if (!preview.value(ok).toBool() || !preview.value(QStringLiteral("preview")).toBool() ||
+        preview.value(QStringLiteral("destination_exists")).toBool() ||
+        QFileInfo::exists(populated + QLatin1Char('/') + dest)) return 32;
+    args.remove(QStringLiteral("preview"));
+    if (!run(upload, args).value(ok).toBool()) return 33;
+    if (!QFileInfo::exists(populated + QLatin1Char('/') + dest) || run(upload, args).value(ok).toBool()) return 34;
+    args.insert(QStringLiteral("overwrite"), true);
+    if (!run(upload, args).value(ok).toBool()) return 35;
+    if (started != finished || started < 7) return 36;
+    page.setAgentFileAccess(false);
+    if (page.agentFileAccessAllowed() ||
+        page.agentFileOperation(QStringLiteral("file_list"), {}).value(ok).toBool()) return 37;
     return 0;
 }
