@@ -1,6 +1,6 @@
 pkgname=flpylink
-pkgver=0.20.0
-pkgrel=7
+pkgver=0.20.1
+pkgrel=1
 pkgdesc='FlpyLink, a remote workspace for people and agents'
 arch=('x86_64')
 url='https://github.com/flpyuk/flpylink'

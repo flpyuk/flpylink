@@ -1,7 +1,7 @@
 pkgbase = flpylink
 	pkgdesc = FlpyLink, a remote workspace for people and agents
-	pkgver = 0.20.0
-	pkgrel = 7
+	pkgver = 0.20.1
+	pkgrel = 1
 	url = https://github.com/flpyuk/flpylink
 	arch = x86_64
 	license = GPL-2.0-or-later
@@ -21,7 +21,7 @@ pkgbase = flpylink
 	depends = lftp
 	depends = systemd
 	depends = util-linux
-	provides = remmina-qt=0.20.0
+	provides = remmina-qt=0.20.1
 	conflicts = remmina-qt
 	conflicts = remmina
 	replaces = remmina-qt
