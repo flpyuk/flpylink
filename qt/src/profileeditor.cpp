@@ -21,6 +21,7 @@
 #include <QSizePolicy>
 #include <QTabWidget>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -78,56 +79,73 @@ void ProfileEditor::buildUi(const QStringList &groups)
 {
     setWindowTitle(m_originalPath.isEmpty() ? tr("新建连接") : tr("编辑连接"));
     setModal(true);
-    resize(700, 650);
-
+    resize(690, 684);
     auto *root = new QVBoxLayout(this);
-    m_tabs = new QTabWidget(this);
-    root->addWidget(m_tabs, 1);
-
-    auto *basic = new QWidget(m_tabs);
-    m_form = new QFormLayout(basic);
-    m_form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-    m_form->setHorizontalSpacing(18);
-    m_form->setVerticalSpacing(12);    m_name = new QLineEdit(basic);
-    m_form->addRow(tr("名称"), m_name);
-
-    m_group = new QComboBox(basic);
-    m_group->setEditable(true);
-    m_group->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_group->addItems(groups);
-    m_form->addRow(tr("分组"), m_group);
-
-    m_labels = new QLineEdit(basic);
-    m_labels->setObjectName(QStringLiteral("labelsField"));
-    m_labels->setPlaceholderText(tr("例如：生产, ARM, 重要"));
-    m_labels->setToolTip(tr("多个标签用英文逗号分隔；与原版 Remmina 的 labels= 字段兼容"));
-    m_form->addRow(tr("标签"), m_labels);
-
-    m_protocol = new QComboBox(basic);
-    m_protocol->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    root->setContentsMargins(22, 18, 22, 16);
+    root->setSpacing(12);
+    auto *heading = new QHBoxLayout;
+    auto *title = new QLabel(windowTitle(), this);
+    QFont headingFont = title->font();
+    headingFont.setBold(true);
+    headingFont.setPointSizeF(qMax(14.0, headingFont.pointSizeF() * 1.50));
+    title->setFont(headingFont);
+    heading->addWidget(title);
+    heading->addStretch();
+    auto *protocolLabel = new QLabel(tr("协议"), this);
+    m_protocol = new QComboBox(this);
+    m_protocol->setObjectName(QStringLiteral("connectionProtocol"));
+    m_protocol->setAccessibleName(protocolLabel->text());
+    m_protocol->setMinimumContentsLength(9);
+    m_protocol->setMinimumHeight(qMax(36, fontMetrics().height() + 12));
+    protocolLabel->setBuddy(m_protocol);
+    heading->addWidget(protocolLabel);
+    heading->addWidget(m_protocol);
     m_protocol->addItem(QStringLiteral("SSH"), QStringLiteral("SSH"));
     m_protocol->addItem(tr("SFTP-Only"), QStringLiteral("SFTP"));
     m_protocol->addItem(QStringLiteral("FTP"), QStringLiteral("FTP"));
     m_protocol->addItem(QStringLiteral("RDP"), QStringLiteral("RDP"));
     m_protocol->addItem(QStringLiteral("VNC"), QStringLiteral("VNC"));
     m_protocol->addItem(QStringLiteral("SPICE"), QStringLiteral("SPICE"));
-    m_form->addRow(tr("协议"), m_protocol);
+    root->addLayout(heading);
+    m_protocolHint = new QLabel(this);
+    m_protocolHint->setObjectName(QStringLiteral("connectionProtocolHint"));
+    m_protocolHint->setWordWrap(true);
+    root->addWidget(m_protocolHint);
 
+    m_tabs = new QTabWidget(this);
+    m_tabs->setDocumentMode(true);
+    root->addWidget(m_tabs, 1);
+    m_basicScroll = new QScrollArea(m_tabs);
+    m_basicScroll->setWidgetResizable(true);
+    m_basicScroll->setFrameShape(QFrame::NoFrame);
+    auto *basic = new QWidget(m_basicScroll);
+    basic->setBackgroundRole(QPalette::Base);
+    basic->setForegroundRole(QPalette::Text);
+    m_form = new QFormLayout(basic);
+    m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    m_form->setLabelAlignment(Qt::AlignLeading | Qt::AlignVCenter);
+    m_form->setContentsMargins(16, 16, 16, 16);
+    m_form->setHorizontalSpacing(18);
+    m_form->setVerticalSpacing(10);
+    auto section = [basic, this](const QString &text) {
+        auto *label = new QLabel(text, basic);
+        QFont font = label->font();
+        font.setBold(true);
+        font.setPointSizeF(qMax(10.0, font.pointSizeF() * 1.14));
+        label->setFont(font);
+        m_form->addRow(label);
+    };
+
+    section(tr("连接目标"));
     m_server = new QLineEdit(basic);
-    m_server->setPlaceholderText(tr("主机名或 IP，可带端口"));
-    m_form->addRow(tr("服务器"), m_server);
-
+    m_server->setObjectName(QStringLiteral("connectionServer"));
+    m_server->setAccessibleName(tr("服务器"));
+    m_form->addRow(tr("服务器 *"), m_server);
     m_username = new QLineEdit(basic);
+    m_username->setObjectName(QStringLiteral("connectionUsername"));
+    m_username->setAccessibleName(tr("用户名"));
     m_form->addRow(tr("用户名"), m_username);
-
-    m_password = new QLineEdit(basic);
-    m_password->setObjectName(QStringLiteral("passwordField"));
-    m_password->setEchoMode(QLineEdit::Password);
-    m_password->setPlaceholderText(m_originalPath.isEmpty()
-        ? tr("可选；保存到系统凭据存储")
-        : tr("留空保持已保存密码不变；输入新密码可替换"));
-    m_form->addRow(tr("密码"), m_password);
-
     m_domain = new QLineEdit(basic);
     m_form->addRow(tr("RDP 域"), m_domain);
 
@@ -140,6 +158,17 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_sshAuth->addItem(tr("Kerberos (GSSAPI)"), 4);
     m_sshAuth->addItem(tr("键盘交互"), 5);
     m_form->addRow(tr("SSH 认证"), m_sshAuth);
+    m_sshAuth->setObjectName(QStringLiteral("connectionAuthentication"));
+    m_sshAuth->setAccessibleName(tr("SSH 认证"));
+    m_password = new QLineEdit(basic);
+    m_password->setObjectName(QStringLiteral("passwordField"));
+    m_password->setEchoMode(QLineEdit::Password);
+    m_password->setPlaceholderText(m_originalPath.isEmpty()
+        ? tr("可选；保存到系统凭据存储")
+        : tr("留空保持已保存密码不变；输入新密码可替换"));
+    m_form->addRow(tr("密码"), m_password);
+
+    m_password->setAccessibleName(tr("密码"));
     auto *keyRow = new QWidget(basic);
     auto *keyLayout = new QHBoxLayout(keyRow);
     keyLayout->setContentsMargins(0, 0, 0, 0);
@@ -149,13 +178,62 @@ void ProfileEditor::buildUi(const QStringList &groups)
     keyLayout->addWidget(browse);
     m_form->addRow(tr("SSH 私钥"), keyRow);
 
-    m_tabs->addTab(basic, tr("基本"));
+    m_privateKey->setObjectName(QStringLiteral("connectionPrivateKey"));
+    m_privateKey->setAccessibleName(tr("SSH 私钥"));
+    m_rememberKeyPassphrase = new QCheckBox(tr("在系统凭据库中记住私钥口令"), basic);
+    m_rememberKeyPassphrase->setObjectName(QStringLiteral("rememberKeyPassphrase"));
+    m_form->addRow(QString(), m_rememberKeyPassphrase);
+    m_keyPassphrase = new QLineEdit(basic);
+    m_keyPassphrase->setObjectName(QStringLiteral("keyPassphraseField"));
+    m_keyPassphrase->setAccessibleName(tr("私钥口令"));
+    m_keyPassphrase->setEchoMode(QLineEdit::Password);
+    m_keyPassphrase->setPlaceholderText(m_originalPath.isEmpty()
+        ? tr("可留空，连接时按需询问") : tr("留空保留现有口令"));
+    m_form->addRow(tr("私钥口令"), m_keyPassphrase);
+
+    auto *spacer = new QWidget(basic);
+    spacer->setFixedHeight(2);
+    m_form->addRow(spacer);
+    section(tr("名称与归类"));
+    m_name = new QLineEdit(basic);
+    m_name->setObjectName(QStringLiteral("connectionName"));
+    m_name->setAccessibleName(tr("连接名称"));
+    m_name->setPlaceholderText(tr("例如：开发机"));
+    m_form->addRow(tr("名称 *"), m_name);
+    m_group = new QComboBox(basic);
+    m_group->setEditable(true);
+    m_group->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_group->addItems(groups);
+    m_form->addRow(tr("分组"), m_group);
+
+    m_labels = new QLineEdit(basic);
+    m_labels->setObjectName(QStringLiteral("labelsField"));
+    m_labels->setPlaceholderText(tr("例如：生产, ARM, 重要"));
+    m_labels->setToolTip(tr("多个标签用英文逗号分隔；与原版 Remmina 的 labels= 字段兼容"));
+    m_form->addRow(tr("标签"), m_labels);
+
+    for (auto *edit : basic->findChildren<QLineEdit *>()) {
+        if (edit->parentWidget() != m_group)
+            edit->setMinimumHeight(qMax(34, fontMetrics().height() + 12));
+    }
+    m_group->setMinimumHeight(qMax(34, fontMetrics().height() + 12));
+    m_sshAuth->setMinimumHeight(qMax(34, fontMetrics().height() + 12));
+    m_basicScroll->setWidget(basic);
+    m_tabs->addTab(m_basicScroll, tr("基本"));
     buildSshTab();
     buildRdpTab();
 
+    m_fieldError = new QLabel(this);
+    m_fieldError->setObjectName(QStringLiteral("connectionFieldError"));
+    m_fieldError->setWordWrap(true);
+    m_fieldError->setTextFormat(Qt::PlainText);
+    QFont errorFont = m_fieldError->font();
+    errorFont.setBold(true);
+    m_fieldError->setFont(errorFont);
+    m_fieldError->hide();
+    root->addWidget(m_fieldError);
     auto *notice = new QLabel(
-        tr("密码不会明文写入 .remmina 文件；输入的新密码会保存到设置中选择的凭据存储。留空会保持已有密码不变。私钥口令、网关密码等其他敏感凭据仍不会显示。"),
-        this);
+        tr("新密码和记住的口令仅存入系统凭据库，不写入连接文件。留空保留原凭据。"), this);
     notice->setWordWrap(true);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
     root->addWidget(notice);
@@ -169,13 +247,24 @@ void ProfileEditor::buildUi(const QStringList &groups)
     connect(buttons->button(QDialogButtonBox::Save), &QPushButton::clicked,
             this, &ProfileEditor::saveProfile);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(m_protocol, &QComboBox::currentTextChanged,
-            this, &ProfileEditor::updateProtocolUi);
-    connect(m_sshAuth, &QComboBox::currentIndexChanged,
-            this, &ProfileEditor::updateProtocolUi);
-    connect(m_rememberKeyPassphrase, &QCheckBox::toggled,
-            this, &ProfileEditor::updateProtocolUi);
+    const auto changeMode = [this] {
+        // Never carry an unsaved secret over to another protocol or login method.
+        m_password->clear();
+        m_keyPassphrase->clear();
+        m_fieldError->hide();
+        updateProtocolUi();
+    };
+    connect(m_protocol, &QComboBox::currentIndexChanged, this, changeMode);
+    connect(m_sshAuth, &QComboBox::currentIndexChanged, this, changeMode);
+    connect(m_server, &QLineEdit::textEdited, m_fieldError, &QWidget::hide);
+    connect(m_name, &QLineEdit::textEdited, m_fieldError, &QWidget::hide);
+    connect(m_rememberKeyPassphrase, &QCheckBox::toggled, this, [this](bool remember) {
+        if (!remember) m_keyPassphrase->clear();
+        updateProtocolUi();
+    });
+    connect(m_privateKey, &QLineEdit::textChanged, m_keyPassphrase, &QLineEdit::clear);
     connect(browse, &QPushButton::clicked, this, &ProfileEditor::choosePrivateKey);
+    m_server->setFocus();
 }
 void ProfileEditor::buildSshTab()
 {
@@ -187,6 +276,13 @@ void ProfileEditor::buildSshTab()
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     form->setVerticalSpacing(12);
 
+    m_sshOptions = form;
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    auto *compatibility = new QLabel(
+        tr("终端命令、后台程序、选中即复制和旧版 ssh-rsa 仅保留兼容设置，不会自动执行命令。"
+           "SFTP 由 KIO 连接，不保证采用 OpenSSH 专属选项。"), panel);
+    compatibility->setWordWrap(true);
+    form->addRow(compatibility);
     auto *certRow = new QWidget(panel);
     auto *certLayout = new QHBoxLayout(certRow);
     certLayout->setContentsMargins(0, 0, 0, 0);
@@ -208,14 +304,6 @@ void ProfileEditor::buildSshTab()
     m_proxyCommand->setPlaceholderText(tr("例如 ssh -W %h:%p jump-host"));
     form->addRow(tr("ProxyCommand"), m_proxyCommand);
 
-    m_keyPassphrase = new QLineEdit(panel);
-    m_keyPassphrase->setObjectName(QStringLiteral("keyPassphraseField"));
-    m_keyPassphrase->setEchoMode(QLineEdit::Password);
-    m_keyPassphrase->setPlaceholderText(tr("仅在记住口令时填写；留空则连接时询问"));
-    form->addRow(tr("SSH 私钥口令"), m_keyPassphrase);
-    m_rememberKeyPassphrase = new QCheckBox(tr("记住私钥口令（存入系统安全凭据库）"), panel);
-    m_rememberKeyPassphrase->setObjectName(QStringLiteral("rememberKeyPassphrase"));
-    form->addRow(QString(), m_rememberKeyPassphrase);
     m_sshCompression = new QCheckBox(tr("启用 SSH 压缩"), panel);
     m_strictHostKey = new QCheckBox(tr("严格检查主机密钥"), panel);
     m_x11Forward = new QCheckBox(tr("启用 X11 转发"), panel);
@@ -395,24 +483,67 @@ void ProfileEditor::loadAdvancedFields()
     m_rdpForgetPassword->setChecked(profileBool(m_document, QStringLiteral("disablepasswordstoring")));
 }
 
+bool ProfileEditor::usesPrivateKey() const
+{
+    const QString protocol = m_protocol->currentData().toString().toUpper();
+    const int auth = m_sshAuth->currentData().toInt();
+    return (protocol == QStringLiteral("SSH") || protocol == QStringLiteral("SFTP"))
+        && (auth == 1 || auth == 3);
+}
+
+bool ProfileEditor::usesPassword() const
+{
+    const QString protocol = m_protocol->currentData().toString().toUpper();
+    const int auth = m_sshAuth->currentData().toInt();
+    return (protocol != QStringLiteral("SSH") && protocol != QStringLiteral("SFTP"))
+        || auth == 0 || auth == 5;
+}
+
 void ProfileEditor::updateProtocolUi()
 {
-    const QString protocol = m_protocol->currentData().toString();
-    const bool ssh = protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
-                     protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0;
-    const bool rdp = protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0;
+    const QString protocol = m_protocol->currentData().toString().toUpper();
+    const bool sftp = protocol == QStringLiteral("SFTP");
+    const bool ssh = protocol == QStringLiteral("SSH") || sftp;
+    const bool rdp = protocol == QStringLiteral("RDP");
+    m_protocolHint->setVisible(ssh);
+#ifdef REMMINA_HAVE_KIO
+    m_protocolHint->setText(sftp ? tr("仅浏览和传输文件，不会打开终端。")
+                                 : tr("打开终端后，可按 Ctrl+Shift+S 浏览同一主机的文件。"));
+#else
+    m_protocolHint->setText(sftp ? tr("仅浏览和传输文件，需要支持 KIO 的版本。")
+                                 : tr("打开 SSH 终端。"));
+#endif
+    m_server->setPlaceholderText(ssh ? tr("主机名或 IP，可带端口，例如 host:2222 或 [::1]:22")
+                                     : tr("主机名或 IP，可带端口"));
     m_form->setRowVisible(m_domain, rdp);
     m_form->setRowVisible(m_sshAuth, ssh);
-    m_form->setRowVisible(m_privateKey->parentWidget(), ssh);
+    m_form->setRowVisible(m_password, usesPassword());
+    m_form->setRowVisible(m_privateKey->parentWidget(), usesPrivateKey());
+    m_form->setRowVisible(m_rememberKeyPassphrase, usesPrivateKey());
+    m_rememberKeyPassphrase->setEnabled(usesPrivateKey());
+    const bool passphrase = usesPrivateKey() && m_rememberKeyPassphrase->isChecked();
+    m_keyPassphrase->setEnabled(passphrase);
+    m_form->setRowVisible(m_keyPassphrase, passphrase);
+    m_sshOptions->setRowVisible(m_sshForgetPassword, usesPassword());
+    m_sshOptions->setRowVisible(m_runLine, !sftp);
+    m_sshOptions->setRowVisible(m_sshExec, !sftp);
+    m_sshOptions->setRowVisible(m_copyOnSelect, !sftp);
+    m_sshOptions->setRowVisible(m_x11Forward, !sftp);
     m_tabs->setTabVisible(m_sshTabIndex, ssh);
-    const bool usesPrivateKey = ssh && (m_sshAuth->currentData().toInt() == 1 ||
-                                        m_sshAuth->currentData().toInt() == 3);
-    m_keyPassphrase->setEnabled(usesPrivateKey && m_rememberKeyPassphrase->isChecked());
-    m_rememberKeyPassphrase->setEnabled(usesPrivateKey);
     m_tabs->setTabVisible(m_rdpTabIndex, rdp);
     if (m_tabs->currentIndex() != 0 && !m_tabs->isTabVisible(m_tabs->currentIndex()))
         m_tabs->setCurrentIndex(0);
 }
+
+void ProfileEditor::showFieldError(QWidget *field, const QString &message)
+{
+    m_tabs->setCurrentIndex(0);
+    m_fieldError->setText(message);
+    m_fieldError->show();
+    field->setFocus();
+    m_basicScroll->ensureWidgetVisible(field);
+}
+
 void ProfileEditor::choosePrivateKey()
 {
     const QString current = m_privateKey->text().trimmed();
@@ -462,19 +593,28 @@ void ProfileEditor::saveProfile()
     const QString group = m_group->currentText().trimmed();
     const QString labels = normalizeLabels(m_labels->text());
     const QString username = m_username->text().trimmed();
-    const QString newPassword = m_password->text();
-    const QString newKeyPassphrase = m_keyPassphrase->text();
+    const QString newPassword = usesPassword() ? m_password->text() : QString();
+    const QString newKeyPassphrase = usesPrivateKey() && m_rememberKeyPassphrase->isChecked()
+        ? m_keyPassphrase->text() : QString();
     const QString previousKeyPath = m_document.value(QStringLiteral("ssh_privatekey"));
     const bool nativeSftpKey = protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0 &&
                               m_sshAuth->currentData().toInt() == 1;
-    const QByteArray sftpKey = nativeSftpKey ? sftpPassphraseStorageKey(m_privateKey->text()) : QByteArray{};
     bool forgetPassword = false;
 
-    if (name.isEmpty() || server.isEmpty() || protocol.isEmpty()) {
-        QMessageBox::warning(this, tr("缺少必要信息"),
-                             tr("名称、服务器和协议不能为空。"));
-        return;
+    if (protocol.isEmpty())
+        return showFieldError(m_protocol, tr("请选择连接协议。"));
+    if (server.isEmpty())
+        return showFieldError(m_server, tr("请填写服务器地址。"));
+    if ((protocol == QStringLiteral("SSH") || protocol == QStringLiteral("SFTP"))
+        && server != m_document.value(QStringLiteral("server"))) {
+        const QUrl endpoint(QStringLiteral("tcp://") + server);
+        if (!parseRemoteEndpoint(server, 22).valid || !endpoint.userInfo().isEmpty()
+            || !endpoint.path().isEmpty() || endpoint.hasQuery() || endpoint.hasFragment())
+            return showFieldError(m_server, tr("请只填主机名或 IP 和可选端口，例如 host:2222。用户名请单独填写。"));
     }
+    if (name.isEmpty())
+        return showFieldError(m_name, tr("请给连接取一个名称。"));
+    const QByteArray sftpKey = nativeSftpKey ? sftpPassphraseStorageKey(m_privateKey->text()) : QByteArray{};
 
     m_document.setValue(QStringLiteral("name"), name);
     m_document.setValue(QStringLiteral("group"), group);
@@ -487,24 +627,31 @@ void ProfileEditor::saveProfile()
         protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0) {
         m_document.setValue(QStringLiteral("ssh_auth"),
                             QString::number(m_sshAuth->currentData().toInt()));
-        m_document.setValue(QStringLiteral("ssh_privatekey"),
-                            m_privateKey->text().trimmed());
+        if (usesPrivateKey())
+            m_document.setValue(QStringLiteral("ssh_privatekey"), m_privateKey->text().trimmed());
         m_document.setValue(QStringLiteral("ssh_certfile"), m_sshCert->text().trimmed());
         m_document.setValue(QStringLiteral("run_line"), m_runLine->text().trimmed());
         m_document.setValue(QStringLiteral("exec"), m_sshExec->text().trimmed());
-        m_document.setValue(QStringLiteral("ssh_proxycommand"), m_proxyCommand->text().trimmed());        setProfileBool(m_document, QStringLiteral("ssh_compression"), m_sshCompression->isChecked());
+        m_document.setValue(QStringLiteral("ssh_proxycommand"), m_proxyCommand->text().trimmed());
+        setProfileBool(m_document, QStringLiteral("ssh_compression"), m_sshCompression->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_stricthostkeycheck"), m_strictHostKey->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_forward_x11"), m_x11Forward->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_copy_on_select"), m_copyOnSelect->isChecked());
         setProfileBool(m_document, QStringLiteral("ssh_allow_ssh_rsa"), m_allowSshRsa->isChecked());
-        forgetPassword = m_sshForgetPassword->isChecked();
-        m_document.setValue(QStringLiteral("remmina_qt_remember_passphrase"),
-                            m_rememberKeyPassphrase->isChecked() ? QStringLiteral("1") : QStringLiteral("0"));
-        if (!m_rememberKeyPassphrase->isChecked())
-            m_document.setSecretMarker(QStringLiteral("ssh_passphrase"), false);
-        else if (!newKeyPassphrase.isEmpty())
-            m_document.setSecretMarker(QStringLiteral("ssh_passphrase"), true);
-        setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), forgetPassword);
+        // Inactive authentication modes retain their existing keyring entries
+        // and markers. Hiding an input must never count as a Forget request.
+        if (usesPassword()) {
+            forgetPassword = m_sshForgetPassword->isChecked();
+            setProfileBool(m_document, QStringLiteral("disablepasswordstoring"), forgetPassword);
+        }
+        if (usesPrivateKey()) {
+            setProfileBool(m_document, QStringLiteral("remmina_qt_remember_passphrase"),
+                           m_rememberKeyPassphrase->isChecked());
+            if (!m_rememberKeyPassphrase->isChecked())
+                m_document.setSecretMarker(QStringLiteral("ssh_passphrase"), false);
+            else if (!newKeyPassphrase.isEmpty())
+                m_document.setSecretMarker(QStringLiteral("ssh_passphrase"), true);
+        }
     } else if (protocol.compare(QStringLiteral("RDP"), Qt::CaseInsensitive) == 0) {
         m_document.setValue(QStringLiteral("domain"), m_domain->text().trimmed());
         m_document.setValue(QStringLiteral("drive"), m_rdpDrive->text().trimmed());
@@ -556,8 +703,7 @@ void ProfileEditor::saveProfile()
         }
     }
 
-    if (protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0 ||
-        protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0) {
+    if (usesPrivateKey()) {
         const bool remember = m_rememberKeyPassphrase->isChecked();
         if ((!newKeyPassphrase.isEmpty() && remember) ||
             (!remember && !m_originalPath.isEmpty())) {

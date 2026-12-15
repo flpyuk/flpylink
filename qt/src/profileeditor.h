@@ -8,7 +8,9 @@
 class QCheckBox;
 class QComboBox;
 class QFormLayout;
+class QLabel;
 class QLineEdit;
+class QScrollArea;
 class QTabWidget;
 
 class ProfileEditor final : public QDialog {
@@ -31,6 +33,9 @@ private:
     void buildRdpTab();
     void loadFields();
     void loadAdvancedFields();
+    bool usesPrivateKey() const;
+    bool usesPassword() const;
+    void showFieldError(QWidget *field, const QString &message);
     bool updateSecret(const QString &path, const QString &key,
                       const QString &value, bool remove, QString *error);
 
@@ -41,7 +46,12 @@ private:
     QTabWidget *m_tabs = nullptr;
     int m_sshTabIndex = -1;
     int m_rdpTabIndex = -1;
-    QFormLayout *m_form = nullptr;    QLineEdit *m_name = nullptr;
+    QFormLayout *m_form = nullptr;
+    QFormLayout *m_sshOptions = nullptr;
+    QScrollArea *m_basicScroll = nullptr;
+    QLabel *m_protocolHint = nullptr;
+    QLabel *m_fieldError = nullptr;
+    QLineEdit *m_name = nullptr;
     QComboBox *m_group = nullptr;
     QLineEdit *m_labels = nullptr;
     QComboBox *m_protocol = nullptr;

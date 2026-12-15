@@ -3,13 +3,45 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QEventLoop>
+#include <QTimer>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QTemporaryDir>
 #include <QTabWidget>
 
 int main(int argc, char **argv)
 {
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) return 15;
+    qputenv("HOME", scratch.path().toUtf8());
+    qputenv("XDG_DATA_HOME", scratch.path().toUtf8());
     QApplication app(argc, argv);
-    ProfileEditor editor(QString(), {});
+    const QString prefix = qEnvironmentVariable("FLPYLINK_TEST_PROFILE_SHOT_PREFIX");
+    const int pt = qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_FONT_PT");
+    if (pt > 0) {
+        QFont font = app.font();
+        font.setPointSize(pt);
+        app.setFont(font);
+    }
+    ProfileEditor editor(QString(), {QStringLiteral("开发")});
+    const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_WIDTH");
+    const int height = qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_HEIGHT");
+    if (width > 0) editor.resize(width, height > 0 ? height : 600);
+    editor.show();
+    editor.activateWindow();
+    app.processEvents();
+    const auto capture = [&](const QString &name) {
+        app.processEvents();
+        if (prefix.isEmpty()) return true;
+        QEventLoop frame;
+        QTimer::singleShot(240, &frame, &QEventLoop::quit);
+        frame.exec(); // Let the desktop style finish animating the checked state.
+        return editor.grab().save(prefix + name + QStringLiteral(".png"));
+    };
 
     auto *tabs = editor.findChild<QTabWidget *>();
     if (!tabs || tabs->count() != 3)
@@ -52,15 +84,54 @@ int main(int argc, char **argv)
         }
     }
     if (!authentication) return 11;
+    auto *server = editor.findChild<QLineEdit *>(QStringLiteral("connectionServer"));
+    auto *name = editor.findChild<QLineEdit *>(QStringLiteral("connectionName"));
+    auto *user = editor.findChild<QLineEdit *>(QStringLiteral("connectionUsername"));
+    auto *privateKey = editor.findChild<QLineEdit *>(QStringLiteral("connectionPrivateKey"));
+    auto *hint = editor.findChild<QLabel *>(QStringLiteral("connectionProtocolHint"));
+    auto *error = editor.findChild<QLabel *>(QStringLiteral("connectionFieldError"));
+    auto *buttons = editor.findChild<QDialogButtonBox *>();
+    if (!server || !name || !user || !privateKey || !error || !hint || !buttons ||
+        privateKey->isVisible() || rememberKey->isVisible() || !password->isVisible()) return 16;
+    tabs->setCurrentIndex(1);
+    buttons->button(QDialogButtonBox::Save)->click();
+    app.processEvents();
+    if (tabs->currentIndex() != 0 || !error->isVisible() || !server->hasFocus()) return 17;
+    server->setText(QStringLiteral("dev.example.invalid:99999"));
+    name->setText(QStringLiteral("DevBox"));
+    buttons->button(QDialogButtonBox::Save)->click();
+    if (editor.result() == QDialog::Accepted || !error->isVisible() || !server->hasFocus()) return 18;
+    if (!capture(QStringLiteral("-error"))) return 19;
+    server->setText(QStringLiteral("dev.example.invalid:2222"));
+    user->setText(QStringLiteral("developer"));
+    labels->setText(QStringLiteral("Linux, 开发环境"));
+    password->setText(QStringLiteral("discard-this-test-input"));
     authentication->setCurrentIndex(authentication->findData(1));
     QApplication::processEvents();
-    if (!rememberKey->isEnabled() || keyPassphrase->isEnabled()) return 12;
+    if (!rememberKey->isEnabled() || keyPassphrase->isEnabled() || !privateKey->isVisible()
+        || !password->isHidden() || !password->text().isEmpty()) return 12;
     rememberKey->setChecked(true);
     QApplication::processEvents();
-    if (!keyPassphrase->isEnabled()) return 13;
+    if (!keyPassphrase->isEnabled() || !keyPassphrase->isVisible()) return 13;
+    if (!capture(QStringLiteral("-ssh-key"))) return 20;
+    keyPassphrase->setText(QStringLiteral("discard-this-test-input"));
+    rememberKey->setChecked(false);
+    rememberKey->setChecked(true);
+    if (!keyPassphrase->text().isEmpty()) return 28;
+    keyPassphrase->setText(QStringLiteral("discard-this-test-input"));
+    protocol->setCurrentIndex(protocol->findData(QStringLiteral("SFTP")));
+    app.processEvents();
+    if (!keyPassphrase->text().isEmpty() || !hint->text().contains(QStringLiteral("仅浏览"))
+        || !tabs->isTabVisible(1) || password->isVisible()) return 21;
     rememberKey->setChecked(false);
     QApplication::processEvents();
     if (keyPassphrase->isEnabled()) return 14;
+    authentication->setCurrentIndex(authentication->findData(0));
+    server->setText(QStringLiteral("assets.example.invalid"));
+    name->setText(QStringLiteral("静态站点发布"));
+    labels->setText(QStringLiteral("预发布, 网页"));
+    if (!capture(QStringLiteral("-sftp"))) return 22;
+    if (!password->isVisible() || privateKey->isVisible()) return 23;
 
     protocol->setCurrentText(QStringLiteral("RDP"));
     QApplication::processEvents();
@@ -71,5 +142,26 @@ int main(int argc, char **argv)
     QApplication::processEvents();
     if (tabs->isTabVisible(1) || tabs->isTabVisible(2))
         return 6;
+
+    // A name/endpoint edit in password mode must preserve inactive key
+    // options and opaque fields. Only markers are used, never a real helper.
+    editor.hide();
+    QFile fixture(scratch.filePath(QStringLiteral("existing.remmina")));
+    if (!fixture.open(QIODevice::WriteOnly)) return 24;
+    fixture.write("[remmina]\nname=Keep\nprotocol=SSH\nserver=host.invalid\nssh_auth=0\n"
+                  "ssh_privatekey=/fixture/key\nremmina_qt_remember_passphrase=1\n"
+                  "ssh_passphrase=.\npassword=.\nunknown_setting=keep-me\n");
+    fixture.close();
+    ProfileEditor existing(fixture.fileName(), {});
+    auto *endpoint = existing.findChild<QLineEdit *>(QStringLiteral("connectionServer"));
+    if (!endpoint) return 25;
+    endpoint->setText(QStringLiteral("[::1]:2200"));
+    QMetaObject::invokeMethod(&existing, "saveProfile");
+    if (existing.result() != QDialog::Accepted || !fixture.open(QIODevice::ReadOnly)) return 26;
+    const auto saved = fixture.readAll();
+    if (!saved.contains("server=[::1]:2200") || !saved.contains("unknown_setting=keep-me")
+        || !saved.contains("ssh_privatekey=/fixture/key") || !saved.contains("ssh_passphrase=.")
+        || !saved.contains("remmina_qt_remember_passphrase=1") || !saved.contains("password=."))
+        return 27;
     return 0;
 }
