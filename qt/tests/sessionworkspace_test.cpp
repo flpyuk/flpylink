@@ -304,8 +304,12 @@ int main(int argc, char **argv)
     term->receivedData(QStringLiteral("\033]7;file://demo.invalid/www/link\007"));
     settle(380);
     if (path->text().contains(QStringLiteral("/www"))) return 54;
+    ssh->setInputOwner(QStringLiteral("shared"));
+    if (follow->isChecked() || preview->isVisible()) return 63;
+    follow->trigger();
+    if (!follow->isChecked()) return 64;
     ssh->setInputOwner(QStringLiteral("mcp"));
-    if (follow->isChecked() || preview->isVisible()) return 55;
+    if (follow->isChecked() || follow->isVisible()) return 55;
     ssh->setInputOwner(QStringLiteral("user"));
     follow->trigger();
     if (!follow->isChecked()) return 56;
@@ -401,7 +405,8 @@ int main(int argc, char **argv)
     if (!follow->isChecked()) return 60;
     term->sendText(QStringLiteral("fixture-end\n"));
     settle(660);
-    if (follow->isChecked() || ungranted->agentFileAccessAllowed() || ssh->agentSessionRunning()) return 61;
+    if (follow->isChecked() || follow->isVisible() || ungranted->agentFileAccessAllowed() ||
+        ssh->agentSessionRunning()) return 61;
     ssh->reconnect();
     settle(130);
     if (follow->isVisible() || follow->isChecked() || ungranted->agentFileAccessAllowed() ||

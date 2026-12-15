@@ -61,8 +61,13 @@ public:
         connect(files, &QObject::destroyed, this, [toggle] { toggle->setChecked(false); });
         const auto grant = files->agentFileScope();
         connect(expiry, &QTimer::timeout, this, [this, terminal, files, toggle, path, summary, grant] {
-            if (!terminal->agentSessionRunning() || files->directoryPreviewRoot() != m_root ||
-                files->agentFileScope() != grant) {
+            if (!terminal->agentSessionRunning()) {
+                toggle->setChecked(false);
+                toggle->setVisible(false);
+                return;
+            }
+            if (!files->isVisible() || !terminal->isVisible() || window()->isMinimized() ||
+                files->directoryPreviewRoot() != m_root || files->agentFileScope() != grant) {
                 toggle->setChecked(false);
                 return;
             }

@@ -52,7 +52,7 @@ Saved passwords are supplied through `SSH_ASKPASS` using `remmina-qt-askpass`, s
 
 ### Split-view directory preview
 
-“跟随预览” is opt-in and limited to the file tab created by that specific live GUI SSH session. With both panes visible, it reads framed OSC 7 reports (`file://host/absolute/path`) from that terminal alone. It never interprets shell prompts, typed commands, or QTermWidget’s local working directory as a remote path. Reconnecting, leaving split view or handing input to AI stops the preview. Standalone file tabs are never opted in.
+“跟随预览” is opt-in and limited to the file tab created by that specific live GUI SSH session. With both panes visible, it reads framed OSC 7 reports (`file://host/absolute/path`) from that terminal alone. It never interprets shell prompts, typed commands, or QTermWidget’s local working directory as a remote path. Reconnecting, hiding the split workspace or changing input ownership stops the preview. Standalone file tabs are never opted in.
 
 OSC 7 is untrusted display input, **not** evidence of a shell’s actual working directory. The strip only displays in-memory SFTP snapshots from the last 15 seconds. The confirmed file directory is the preview root; if an AI transfer grant exists it must match that directory. Every descendant must be an unambiguous non-link directory from a fresh direct listing. Unknown or expired paths require manual browsing. This is not live directory synchronization or a canonical remote path check: no network request, PTY command, editable destination, model change or grant can result from a report.
 

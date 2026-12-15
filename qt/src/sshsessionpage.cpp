@@ -350,8 +350,8 @@ void SshSessionPage::setInputOwner(const QString &owner)
 {
     if (owner != QStringLiteral("user") && owner != QStringLiteral("mcp") &&
         owner != QStringLiteral("shared")) return;
+    if (m_inputOwner != owner) watchDirectoryReports(false);
     m_inputOwner = owner;
-    if (owner == QStringLiteral("mcp")) watchDirectoryReports(false);
     // QTermWidget has no portable read-only API across supported versions.
     // Disable local keyboard/paste/mouse delivery while MCP owns input;
     // direct programmatic terminal methods remain available to MCP.
