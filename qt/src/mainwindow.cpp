@@ -35,6 +35,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QSortFilterProxyModel>
 #include <QSettings>
 #include <QSize>
@@ -366,10 +367,12 @@ void MainWindow::setupUi()
     groupsLayout->setContentsMargins(10, 10, 10, 10);
     groupsLayout->addWidget(new QLabel(tr("分组"), groupsPane));
     m_groups = new QListWidget(groupsPane);
+    m_groups->setAccessibleName(tr("连接分组"));
     m_groups->setFrameShape(QFrame::NoFrame);
     groupsLayout->addWidget(m_groups, 1);
     groupsLayout->addWidget(new QLabel(tr("标签"), groupsPane));
     m_tags = new QListWidget(groupsPane);
+    m_tags->setAccessibleName(tr("连接标签"));
     m_tags->setFrameShape(QFrame::NoFrame);
     groupsLayout->addWidget(m_tags, 1);
 
@@ -379,11 +382,13 @@ void MainWindow::setupUi()
     contentLayout->setSpacing(10);
 
     m_search = new QLineEdit(contentPane);
+    m_search->setAccessibleName(tr("搜索连接"));
     m_search->setClearButtonEnabled(true);
     m_search->setPlaceholderText(tr("搜索名称、服务器、协议、分组或标签…"));
     contentLayout->addWidget(m_search);
 
     m_list = new QListView(contentPane);
+    m_list->setAccessibleName(tr("连接列表"));
     m_list->setModel(m_proxy);
     m_list->setModelColumn(ProfileModel::NameColumn);
     m_list->setItemDelegate(new ConnectionCardDelegate(m_list));
@@ -399,7 +404,33 @@ void MainWindow::setupUi()
     m_list->addAction(m_editAction);
     m_list->addAction(m_duplicateAction);
     m_list->addAction(m_deleteAction);
-    contentLayout->addWidget(m_list, 1);
+    m_connectionStack = new QStackedWidget(contentPane);
+    m_connectionStack->addWidget(m_list);
+    auto *emptyPane = new QWidget(m_connectionStack);
+    emptyPane->setObjectName(QStringLiteral("connectionEmptyPane"));
+    auto *emptyLayout = new QVBoxLayout(emptyPane);
+    emptyLayout->addStretch();
+    m_emptyConnections = new QLabel(emptyPane);
+    m_emptyConnections->setObjectName(QStringLiteral("connectionEmptyMessage"));
+    m_emptyConnections->setAlignment(Qt::AlignCenter);
+    m_emptyConnections->setWordWrap(true);
+    emptyLayout->addWidget(m_emptyConnections);
+    m_emptyConnectionAction = new QPushButton(emptyPane);
+    m_emptyConnectionAction->setObjectName(QStringLiteral("connectionEmptyAction"));
+    emptyLayout->addWidget(m_emptyConnectionAction, 0, Qt::AlignHCenter);
+    emptyLayout->addStretch();
+    m_connectionStack->addWidget(emptyPane);
+    contentLayout->addWidget(m_connectionStack, 1);
+    connect(m_emptyConnectionAction, &QPushButton::clicked, this, [this] {
+        if (m_model->rowCount() == 0) {
+            createProfile();
+            return;
+        }
+        m_search->clear();
+        m_groups->setCurrentRow(0);
+        m_tags->setCurrentRow(0);
+        m_search->setFocus();
+    });
     splitter->addWidget(groupsPane);
     splitter->addWidget(contentPane);
     splitter->setStretchFactor(0, 0);
@@ -576,6 +607,13 @@ void MainWindow::updateStatus()
     m_editAction->setEnabled(hasSelection);
     m_duplicateAction->setEnabled(hasSelection);
     m_deleteAction->setEnabled(hasSelection);
+    const bool noProfiles = m_model->rowCount() == 0;
+    const bool noMatches = m_proxy->rowCount() == 0;
+    m_emptyConnections->setText(noProfiles
+        ? tr("还没有保存的连接。新建连接后，它会显示在这里。")
+        : tr("没有符合当前搜索或筛选条件的连接。"));
+    m_emptyConnectionAction->setText(noProfiles ? tr("新建连接…") : tr("清除筛选"));
+    m_connectionStack->setCurrentIndex(noMatches ? 1 : 0);
     statusBar()->showMessage(tr("%1 个连接").arg(m_proxy->rowCount()));
 
     bool globalMenu = false;

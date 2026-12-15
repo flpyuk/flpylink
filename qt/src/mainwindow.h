@@ -10,6 +10,8 @@ class QLineEdit;
 class QListWidget;
 class QModelIndex;
 class QListView;
+class QPushButton;
+class QStackedWidget;
 class QToolBar;
 class QSystemTrayIcon;
 class QCloseEvent;
@@ -80,6 +82,9 @@ private:
     QListWidget *m_groups = nullptr;
     QListWidget *m_tags = nullptr;
     QLineEdit *m_search = nullptr;
+    QStackedWidget *m_connectionStack = nullptr;
+    QLabel *m_emptyConnections = nullptr;
+    QPushButton *m_emptyConnectionAction = nullptr;
     QLabel *m_menuStatus = nullptr;
     QToolBar *m_toolbar = nullptr;
     int m_defaultActionMode = 0;

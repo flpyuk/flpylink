@@ -7,6 +7,8 @@
 #include <QListView>
 #include <QListWidget>
 #include <QLineEdit>
+#include <QLabel>
+#include <QPushButton>
 #include <QTemporaryDir>
 
 int main(int argc, char **argv)
@@ -20,13 +22,19 @@ int main(int argc, char **argv)
     if (!QDir().mkpath(profileDir))
         return 2;
 
+    QApplication app(argc, argv);
+    {
+        MainWindow emptyWindow(QStringLiteral("/bin/true"));
+        emptyWindow.show();
+        auto *action = emptyWindow.findChild<QPushButton *>(QStringLiteral("connectionEmptyAction"));
+        if (!action || !action->isVisible() || action->text() != QStringLiteral("新建连接…")) return 13;
+    }
     QFile profile(QDir(profileDir).filePath("test.remmina"));
     if (!profile.open(QIODevice::WriteOnly | QIODevice::Text))
         return 3;
     profile.write("[remmina]\nname=Regression\ngroup=Lab\nlabels=生产,ARM\nserver=example.invalid\nprotocol=SSH\n");
     profile.close();
 
-    QApplication app(argc, argv);
     MainWindow window(QStringLiteral("/bin/true"));
     QListView *connections = nullptr;
     for (QListView *view : window.findChildren<QListView *>()) {
@@ -45,7 +53,17 @@ int main(int argc, char **argv)
             break;
         }
     }
-    if (!search) return 7;
+    if (!search || search->accessibleName().isEmpty() || connections->accessibleName().isEmpty()) return 7;
+    window.show();
+    const auto *empty = window.findChild<QLabel *>(QStringLiteral("connectionEmptyMessage"));
+    auto *clearFilters = window.findChild<QPushButton *>(QStringLiteral("connectionEmptyAction"));
+    search->setText(QStringLiteral("missing-profile-unique"));
+    QCoreApplication::processEvents();
+    if (!empty || !clearFilters || !empty->isVisible() || connections->isVisible() ||
+        clearFilters->text() != QStringLiteral("清除筛选")) return 11;
+    clearFilters->click();
+    QCoreApplication::processEvents();
+    if (empty->isVisible() || !connections->isVisible() || !search->text().isEmpty()) return 12;
     search->setText(QStringLiteral("ARM"));
     QApplication::processEvents();
     bool foundRegression = false;

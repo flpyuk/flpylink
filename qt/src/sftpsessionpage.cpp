@@ -42,6 +42,7 @@
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QShortcut>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
@@ -382,6 +383,14 @@ void SftpSessionPage::setupUi()
     toolbar->addSeparator();
 
     m_address = new QLineEdit(toolbar);
+    m_address->setAccessibleName(tr("远程目录路径"));
+    m_address->setToolTip(tr("远程目录路径（Ctrl+L）"));
+    auto *focusPath = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_L), this);
+    focusPath->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(focusPath, &QShortcut::activated, this, [this] {
+        m_address->setFocus();
+        m_address->selectAll();
+    });
     m_address->setClearButtonEnabled(true);
     m_address->setMinimumWidth(360);
     toolbar->addWidget(m_address);
@@ -411,7 +420,11 @@ void SftpSessionPage::setupUi()
     retryListing->setObjectName(QStringLiteral("sftpRetryListing"));
     retryListing->setAccessibleName(tr("重试读取远程目录"));
     noticeLayout->addWidget(retryListing);
-    connect(retryListing, &QPushButton::clicked, this, [this] { loadUrl(m_currentUrl, false); });
+    connect(retryListing, &QPushButton::clicked, this, [this, retryListing] {
+        const bool returnFocus = retryListing->hasFocus();
+        loadUrl(m_currentUrl, false);
+        if (returnFocus && !m_keyUnlockDialog && !m_listingNotice->isVisible()) m_view->setFocus();
+    });
     root->addWidget(m_listingNotice);
     m_listingNotice->hide();
 
@@ -420,6 +433,7 @@ void SftpSessionPage::setupUi()
 
     auto *view = new DropTableView(this);
     m_view = view;
+    m_view->setAccessibleName(tr("远程文件列表"));
     m_view->setModel(m_model);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -464,6 +478,7 @@ void SftpSessionPage::setupUi()
     transferPaneLayout->setSpacing(0);
 
     m_transfers = new QTreeWidget(transferPane);
+    m_transfers->setAccessibleName(tr("文件传输队列"));
     m_transfers->setObjectName(QStringLiteral("sftpTransferQueue"));
     m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("大小"), tr("已传输"),
                                   tr("速度"), tr("ETA"), tr("进度"), tr("状态")});
@@ -667,8 +682,7 @@ void SftpSessionPage::setListingLoading(bool loading)
     if (loading) {
         m_listingNotice->hide();
         view->setListingState(QStringLiteral("loading"));
-    }
-    else
+    } else
         view->setListingState(m_model->rowCount() == 0 ? QStringLiteral("empty")
                                                        : QStringLiteral("ready"));
 }
@@ -825,8 +839,7 @@ void SftpSessionPage::promptForPrivateKey()
         const QString selected = result == QDialog::Accepted ? sftpPrivateKeyPath(path->text()) : QString{};
         if (selected.isEmpty() || selected.endsWith(QStringLiteral(".pub")) ||
             selected.contains(QLatin1Char('\r')) || selected.contains(QLatin1Char('\n'))) {
-            setListingLoading(false);
-            setStatus(tr("尚未选择 SFTP 私钥。可刷新后重试。"));
+            showListingFailure(tr("尚未选择 SFTP 私钥"));
             return;
         }
         m_profile.sshPrivateKey = selected;
@@ -1078,8 +1091,7 @@ void SftpSessionPage::finishKeyUnlock(bool success)
     if (success) {
         if (!preparePrivateKeyForListing()) beginDirectoryListing(m_listingGeneration);
     } else {
-        setListingLoading(false);
-        setStatus(tr("SSH 私钥未解锁。可刷新后重试。"));
+        showListingFailure(tr("SSH 私钥未解锁"));
     }
 }
 

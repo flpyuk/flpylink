@@ -10,6 +10,7 @@
 #include <QThread>
 #include <QJsonArray>
 #include <QProgressBar>
+#include <QLabel>
 #include <QPushButton>
 #include <QStandardItemModel>
 #include <QTableView>
@@ -403,6 +404,17 @@ int main(int argc, char **argv)
     retry->click();
     if (!waitFor(QStringLiteral("此文件夹为空")) || !notice->isHidden() ||
         table->property("remminaListingState") != QStringLiteral("empty")) return 75;
+
+    if (!QDir().rename(populated, populated + QStringLiteral("-parked"))) return 76;
+    SftpPageListingTest::navigate(page, populatedUrl);
+    if (!waitFor(QStringLiteral("读取失败")) || notice->isHidden() ||
+        !notice->findChild<QLabel *>()->text().contains(QStringLiteral("上次缓存")) ||
+        table->model()->rowCount() != 1) return 77;
+    if (!QDir().rename(populated + QStringLiteral("-parked"), populated)) return 78;
+    retry->setFocus();
+    retry->click();
+    if (!waitFor(QStringLiteral("1 个项目")) || !notice->isHidden() ||
+        (page.isActiveWindow() && !table->hasFocus())) return 79;
 
     // Revisiting a recent directory must show entries immediately, before
     // the asynchronous revalidation job has had time to finish.
