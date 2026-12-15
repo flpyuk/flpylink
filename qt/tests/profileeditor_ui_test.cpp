@@ -101,7 +101,14 @@ int main(int argc, char **argv)
     name->setText(QStringLiteral("DevBox"));
     buttons->button(QDialogButtonBox::Save)->click();
     if (editor.result() == QDialog::Accepted || !error->isVisible() || !server->hasFocus()) return 18;
-    if (!capture(QStringLiteral("-error"))) return 19;
+    if (!error->text().contains(QStringLiteral("65535")) || !capture(QStringLiteral("-error"))) return 19;
+    for (const auto &invalid : {QStringLiteral("dev.example.invalid:"), QStringLiteral("host:0"),
+                                QStringLiteral("user@host"), QStringLiteral("host/path"),
+                                QStringLiteral("ssh://host:22")}) {
+        server->setText(invalid);
+        buttons->button(QDialogButtonBox::Save)->click();
+        if (editor.result() == QDialog::Accepted || !error->isVisible()) return 29;
+    }
     server->setText(QStringLiteral("dev.example.invalid:2222"));
     user->setText(QStringLiteral("developer"));
     labels->setText(QStringLiteral("Linux, 开发环境"));
@@ -163,5 +170,20 @@ int main(int argc, char **argv)
         || !saved.contains("ssh_privatekey=/fixture/key") || !saved.contains("ssh_passphrase=.")
         || !saved.contains("remmina_qt_remember_passphrase=1") || !saved.contains("password=."))
         return 27;
+    fixture.close();
+    if (!fixture.open(QIODevice::WriteOnly | QIODevice::Truncate)) return 30;
+    fixture.write("[remmina]\nname=Quick\nprotocol=SSH\nserver=host.invalid\nssh_auth=0\n");
+    fixture.close();
+    ProfileEditor changed(fixture.fileName(), {});
+    auto *method = changed.findChild<QComboBox *>(QStringLiteral("connectionAuthentication"));
+    auto *address = changed.findChild<QLineEdit *>(QStringLiteral("connectionServer"));
+    if (!address || !method) return 31;
+    method->setCurrentIndex(method->findData(1));
+    address->setText(QStringLiteral("2001:db8::1"));
+    // The checkbox was never checked: switching modes cannot request a
+    // helper deletion. No helper, private key or network is needed here.
+    QMetaObject::invokeMethod(&changed, "saveProfile");
+    if (changed.result() != QDialog::Accepted || !fixture.open(QIODevice::ReadOnly)) return 32;
+    if (!fixture.readAll().contains("server=2001:db8::1")) return 33;
     return 0;
 }
