@@ -15,9 +15,12 @@ class QLabel;
 class QLineEdit;
 class QFileSystemWatcher;
 class QStandardItemModel;
+class QSortFilterProxyModel;
 class QTableView;
 class QMenu;
 class QPushButton;
+class QToolBar;
+class QVBoxLayout;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QTimer;
@@ -46,6 +49,7 @@ public:
     void cutSelected();
     void pasteClipboard();
     void openSelectedItem();
+    Q_INVOKABLE void showFileFilter();
     void createFolder();
     void renameSelected();
     void deleteSelected();
@@ -71,11 +75,18 @@ private:
     QString protocolLabel() const;
     QString remoteScheme() const;
     void setupUi();
+    void setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root);
+    void setupFileDetails(QVBoxLayout *root);
+    void updateFilterSummary();
+    void updateFileDetails();
+    QString currentDirectoryPath() const;
     struct DirectoryEntry {
         QString name;
         bool directory = false;
         qint64 size = -1;
         qint64 modified = 0;
+        qint64 permissions = -1;
+        bool link = false;
     };
     struct CachedDirectory {
         QVector<DirectoryEntry> items;
@@ -174,8 +185,17 @@ private:
     QLineEdit *m_address = nullptr;
     QTableView *m_view = nullptr;
     QStandardItemModel *m_model = nullptr;
+    QSortFilterProxyModel *m_filtered = nullptr;
+    QAction *m_copyPath = nullptr;
+    QAction *m_filterAction = nullptr;
+    QLineEdit *m_filter = nullptr;
+    QLabel *m_filterSummary = nullptr;
+    QAction *m_detailsAction = nullptr;
+    QWidget *m_details = nullptr;
+    QLabel *m_detailName = nullptr;
+    QLabel *m_detailSummary = nullptr;
+    QLineEdit *m_detailPath = nullptr;
     QProgressBar *m_listingProgress = nullptr;
-    QAction *m_listingProgressAction = nullptr;
     QPointer<KJob> m_listingJob;
     QPointer<QProcess> m_passwordLookup;
     QPointer<QProcess> m_keyUnlockProcess;

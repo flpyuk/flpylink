@@ -69,6 +69,8 @@
 #include <QSet>
 #include <QSettings>
 #include <QSplitter>
+#include <QSortFilterProxyModel>
+#include <QStyle>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QTableView>
@@ -94,6 +96,8 @@ constexpr int UrlRole = Qt::UserRole + 1;
 constexpr int DirectoryRole = Qt::UserRole + 2;
 constexpr int SizeRole = Qt::UserRole + 3;
 constexpr int ModifiedRole = Qt::UserRole + 4;
+constexpr int PermissionsRole = Qt::UserRole + 5;
+constexpr int LinkRole = Qt::UserRole + 6;
 
 enum TransferColumn {
     TransferOperation = 0,
@@ -263,6 +267,7 @@ protected:
             QString message;
             if (m_listingState == QStringLiteral("loading")) message = tr("正在读取文件夹…");
             else if (m_listingState == QStringLiteral("empty")) message = tr("此文件夹为空");
+            else if (m_listingState == QStringLiteral("ready")) message = tr("没有匹配的项目");
             // A failed listing already has a reason and retry action above the table.
             if (!message.isEmpty()) {
                 hint.setPen(palette().placeholderText().color());
@@ -408,11 +413,11 @@ void SftpSessionPage::setupUi()
     toolbar->setContentsMargins(6, 5, 6, 5);
     root->addWidget(toolbar);
 
-    m_backAction = toolbar->addAction(QIcon::fromTheme("go-previous"), tr("后退"));
-    m_forwardAction = toolbar->addAction(QIcon::fromTheme("go-next"), tr("前进"));
-    m_upAction = toolbar->addAction(QIcon::fromTheme("go-up"), tr("上一级"));
-    m_homeAction = toolbar->addAction(QIcon::fromTheme("go-home"), tr("主目录"));
-    m_refreshAction = toolbar->addAction(QIcon::fromTheme("view-refresh"), tr("刷新"));
+    m_backAction = toolbar->addAction(QIcon::fromTheme("go-previous", style()->standardIcon(QStyle::SP_ArrowBack)), tr("后退"));
+    m_forwardAction = toolbar->addAction(QIcon::fromTheme("go-next", style()->standardIcon(QStyle::SP_ArrowForward)), tr("前进"));
+    m_upAction = toolbar->addAction(QIcon::fromTheme("go-up", style()->standardIcon(QStyle::SP_ArrowUp)), tr("上一级"));
+    m_homeAction = toolbar->addAction(QIcon::fromTheme("go-home", style()->standardIcon(QStyle::SP_DirHomeIcon)), tr("主目录"));
+    m_refreshAction = toolbar->addAction(QIcon::fromTheme("view-refresh", style()->standardIcon(QStyle::SP_BrowserReload)), tr("刷新"));
     toolbar->addSeparator();
 
     m_address = new QLineEdit(toolbar);
@@ -425,20 +430,22 @@ void SftpSessionPage::setupUi()
         m_address->selectAll();
     });
     m_address->setClearButtonEnabled(true);
-    m_address->setMinimumWidth(140);
+    m_address->setMinimumWidth(100);
     m_address->setMinimumHeight(qMax(34, m_address->fontMetrics().height() + 10));
     m_address->setTextMargins(6, 0, 6, 0);
     toolbar->addWidget(m_address);
-    m_listingProgress = new QProgressBar(toolbar);
+    // Keep progress visible even when the toolbar overflows on narrow tabs.
+    m_listingProgress = new QProgressBar(this);
     m_listingProgress->setObjectName(QStringLiteral("sftpListingProgress"));
     m_listingProgress->setRange(0, 0);
     m_listingProgress->setTextVisible(false);
-    m_listingProgress->setFixedSize(68, 12);
-    // QToolBar owns the widget via QWidgetAction. Hiding the child alone is
-    // undone by toolbar relayout; toggle the action instead.
-    m_listingProgressAction = toolbar->addWidget(m_listingProgress);
-    m_listingProgressAction->setVisible(false);
+    m_listingProgress->setFixedHeight(4);
+    auto progressPolicy = m_listingProgress->sizePolicy();
+    progressPolicy.setRetainSizeWhenHidden(true);
+    m_listingProgress->setSizePolicy(progressPolicy);
+    root->addWidget(m_listingProgress);
     m_listingProgress->hide();
+    setupDirectoryTools(toolbar, root);
     toolbar->addSeparator();
     m_uploadAction = toolbar->addAction(QIcon::fromTheme("document-send"), tr("上传文件…"));
     m_uploadAction->setIconText(tr("上传"));
@@ -474,7 +481,18 @@ void SftpSessionPage::setupUi()
     auto *view = new DropTableView(this);
     m_view = view;
     m_view->setAccessibleName(tr("远程文件列表"));
-    m_view->setModel(m_model);
+    m_filtered = new QSortFilterProxyModel(this);
+    m_filtered->setSourceModel(m_model);
+    m_filtered->setFilterKeyColumn(0);
+    m_filtered->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    m_view->setModel(m_filtered);
+    connect(m_filter, &QLineEdit::textChanged, this, [this](const QString &text) {
+        // Never allow a hidden file or a replacement row to inherit selection.
+        m_view->selectionModel()->clear();
+        m_filtered->setFilterFixedString(text);
+        updateFilterSummary();
+    });
+    connect(m_filter, &QLineEdit::returnPressed, m_view, [this] { m_view->setFocus(); });
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -557,6 +575,7 @@ void SftpSessionPage::setupUi()
     splitter->setStretchFactor(0, 4);
     splitter->setStretchFactor(1, 1);
     root->addWidget(splitter, 1);
+    setupFileDetails(root);
 
     QSettings splitterSettings;
     const QByteArray splitterState = splitterSettings.value(
@@ -583,6 +602,12 @@ void SftpSessionPage::setupUi()
     queueToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     queueToggle->setArrowType(Qt::UpArrow);
     queueFooter->addWidget(queueToggle);
+    auto *detailsToggle = new QToolButton(this);
+    detailsToggle->setAutoRaise(true);
+    detailsToggle->setFocusPolicy(Qt::StrongFocus);
+    detailsToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    detailsToggle->setDefaultAction(m_detailsAction);
+    queueFooter->addWidget(detailsToggle);
     queueFooter->addStretch();
     queueFooter->addWidget(m_parallelDownloads);
     root->addLayout(queueFooter);
@@ -676,6 +701,118 @@ void SftpSessionPage::setupUi()
     });
 }
 
+void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
+{
+    m_copyPath = toolbar->addAction(QIcon::fromTheme("edit-copy"), tr("复制当前目录路径"));
+    m_copyPath->setObjectName(QStringLiteral("sftpCopyDirectoryPath"));
+    m_copyPath->setIconText(tr("复制路径"));
+    m_copyPath->setEnabled(false);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_copyPath)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(m_copyPath, &QAction::triggered, this, [this] {
+        const auto path = currentDirectoryPath();
+        if (path.isEmpty()) return;
+        QApplication::clipboard()->setText(path);
+        setStatus(tr("已复制当前目录路径"));
+    });
+    m_filterAction = toolbar->addAction(QIcon::fromTheme("edit-find"), tr("筛选"));
+    m_filterAction->setObjectName(QStringLiteral("sftpToggleFilter"));
+    m_filterAction->setToolTip(tr("按名称筛选当前目录（Ctrl+F）"));
+    m_filterAction->setCheckable(true);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_filterAction)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    auto *find = new QShortcut(QKeySequence::Find, this);
+    find->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(find, &QShortcut::activated, this, &SftpSessionPage::showFileFilter);
+
+    auto *filterBar = new QWidget(this);
+    auto *filterLayout = new QHBoxLayout(filterBar);
+    filterLayout->setContentsMargins(10, 4, 10, 5);
+    m_filter = new QLineEdit(filterBar);
+    m_filter->setObjectName(QStringLiteral("sftpNameFilter"));
+    m_filter->setAccessibleName(tr("按名称筛选当前目录"));
+    m_filter->setPlaceholderText(tr("筛选当前目录中的名称"));
+    m_filter->setClearButtonEnabled(true);
+    m_filter->setTextMargins(5, 0, 5, 0);
+    m_filter->setMinimumHeight(qMax(32, m_filter->fontMetrics().height() + 10));
+    m_filter->installEventFilter(this);
+    filterLayout->addWidget(m_filter, 1);
+    m_filterSummary = new QLabel(filterBar);
+    m_filterSummary->setObjectName(QStringLiteral("sftpFilterSummary"));
+    m_filterSummary->setToolTip(tr("匹配数 / 当前目录已读取的项目数"));
+    filterLayout->addWidget(m_filterSummary);
+    auto *closeFilter = new QToolButton(filterBar);
+    closeFilter->setAutoRaise(true);
+    closeFilter->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
+    closeFilter->setAccessibleName(tr("关闭筛选"));
+    closeFilter->setToolTip(tr("清除并关闭筛选（Esc）"));
+    filterLayout->addWidget(closeFilter);
+    root->addWidget(filterBar);
+    filterBar->hide();
+    connect(closeFilter, &QToolButton::clicked, this, [this] { m_filterAction->setChecked(false); });
+    connect(m_filterAction, &QAction::toggled, this, [this, filterBar](bool visible) {
+        filterBar->setVisible(visible);
+        if (visible) {
+            updateFilterSummary();
+            m_filter->setFocus();
+        } else {
+            m_filter->clear();
+            m_view->setFocus();
+        }
+    });
+}
+
+void SftpSessionPage::setupFileDetails(QVBoxLayout *root)
+{
+    // A selection inspector, not a second file open: use only the listing metadata.
+    m_detailsAction = new QAction(QIcon::fromTheme("document-properties"), tr("属性"), this);
+    m_detailsAction->setObjectName(QStringLiteral("sftpToggleDetails"));
+    m_detailsAction->setToolTip(tr("查看所选项目的属性（Alt+Enter）"));
+    m_detailsAction->setCheckable(true);
+    m_detailsAction->setEnabled(false);
+    m_details = new QWidget(this);
+    m_details->setObjectName(QStringLiteral("sftpDetails"));
+    m_details->setBackgroundRole(QPalette::AlternateBase);
+    m_details->setAutoFillBackground(true);
+    auto *row = new QHBoxLayout(m_details);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    auto *accent = new QWidget(m_details);
+    accent->setBackgroundRole(QPalette::Highlight);
+    accent->setAutoFillBackground(true);
+    accent->setFixedWidth(3);
+    row->addWidget(accent);
+    auto *detailLayout = new QVBoxLayout;
+    row->addLayout(detailLayout, 1);
+    detailLayout->setContentsMargins(11, 8, 14, 8);
+    detailLayout->setSpacing(3);
+    m_detailName = new QLabel(m_details);
+    m_detailName->setObjectName(QStringLiteral("sftpDetailName"));
+    m_detailName->setTextFormat(Qt::PlainText);
+    m_detailName->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    m_detailName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto titleFont = m_detailName->font();
+    titleFont.setBold(true);
+    m_detailName->setFont(titleFont);
+    detailLayout->addWidget(m_detailName);
+    m_detailSummary = new QLabel(m_details);
+    m_detailSummary->setObjectName(QStringLiteral("sftpDetailSummary"));
+    m_detailSummary->setTextFormat(Qt::PlainText);
+    m_detailSummary->setWordWrap(true);
+    m_detailSummary->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    detailLayout->addWidget(m_detailSummary);
+    m_detailPath = new QLineEdit(m_details);
+    m_detailPath->setObjectName(QStringLiteral("sftpDetailPath"));
+    m_detailPath->setAccessibleName(tr("所选项目路径"));
+    m_detailPath->setReadOnly(true);
+    m_detailPath->setFrame(false);
+    m_detailPath->setBackgroundRole(QPalette::AlternateBase);
+    detailLayout->addWidget(m_detailPath);
+    root->addWidget(m_details);
+    m_details->hide();
+    connect(m_detailsAction, &QAction::toggled, this, &SftpSessionPage::updateFileDetails);
+}
+
 QUrl SftpSessionPage::profileUrl(const RemminaProfile &profile)
 {
     QString server = profile.server.trimmed();
@@ -753,9 +890,63 @@ QUrl SftpSessionPage::childUrl(const QString &name) const
     return child;
 }
 
+void SftpSessionPage::showFileFilter()
+{
+    m_filterAction->setChecked(true);
+    m_filter->setFocus();
+    m_filter->selectAll();
+}
+
+void SftpSessionPage::updateFilterSummary()
+{
+    if (!m_filterAction->isChecked()) return;
+    const auto count = tr("%1 / %2").arg(m_filtered->rowCount()).arg(m_model->rowCount());
+    m_filterSummary->setText(m_showingCachedDirectory ? tr("缓存 · %1").arg(count) : count);
+}
+
+QString SftpSessionPage::currentDirectoryPath() const
+{
+    // Do not copy unsubmitted address-bar text, account details or a guessed home.
+    if (!m_currentUrl.isValid() || m_currentUrl != m_verifiedListing || m_listingJob) return {};
+    const auto path = m_currentUrl.path();
+    return path.startsWith(QLatin1Char('/')) ? path : QString();
+}
+
+void SftpSessionPage::updateFileDetails()
+{
+    const auto selection = m_view->selectionModel()->selectedRows(0);
+    const bool single = selection.size() == 1;
+    m_detailsAction->setEnabled(single);
+    if (!single || !m_detailsAction->isChecked()) {
+        if (!single) m_detailsAction->setChecked(false);
+        m_details->hide();
+        m_detailName->clear();
+        m_detailSummary->clear();
+        m_detailPath->clear();
+        return;
+    }
+
+    const auto entry = selection.constFirst();
+    const auto directory = entry.data(DirectoryRole).toBool();
+    const auto bytes = entry.data(SizeRole).toLongLong();
+    const auto modified = entry.data(ModifiedRole).toLongLong();
+    const auto permissions = entry.data(PermissionsRole).toLongLong();
+    const auto unavailable = QStringLiteral("—");
+    const auto kind = entry.data(LinkRole).toBool() ? tr("符号链接") : directory ? tr("文件夹") : tr("文件");
+    const auto size = directory || bytes < 0 ? unavailable : tr("%1 字节").arg(QLocale().toString(bytes));
+    const auto time = modified > 0 ? QDateTime::fromSecsSinceEpoch(modified).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+                                   : unavailable;
+    const auto mode = permissions < 0 ? unavailable : QStringLiteral("%1").arg(permissions & 07777, 4, 8, QLatin1Char('0'));
+    m_detailName->setText(entry.data().toString());
+    m_detailSummary->setText(tr("%1  ·  大小 %2  ·  修改 %3  ·  权限 %4").arg(kind, size, time, mode));
+    const auto path = currentDirectoryPath().isEmpty() ? QString() : entry.data(UrlRole).toUrl().path();
+    m_detailPath->setText(path);
+    m_detailPath->setVisible(!path.isEmpty());
+    m_details->show();
+}
+
 void SftpSessionPage::setListingLoading(bool loading)
 {
-    m_listingProgressAction->setVisible(loading);
     m_listingProgress->setVisible(loading);
     auto *view = static_cast<DropTableView *>(m_view);
     if (loading) {
@@ -768,7 +959,6 @@ void SftpSessionPage::setListingLoading(bool loading)
 
 void SftpSessionPage::showListingFailure(const QString &message)
 {
-    m_listingProgressAction->setVisible(false);
     m_listingProgress->hide();
     m_view->setSortingEnabled(true);
     m_view->sortByColumn(0, Qt::AscendingOrder);
@@ -788,8 +978,8 @@ void SftpSessionPage::showListingFailure(const QString &message)
 
 void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entries)
 {
-    static const QIcon folderIcon = QIcon::fromTheme(QStringLiteral("folder"));
-    static const QIcon fileIcon = QIcon::fromTheme(QStringLiteral("text-x-generic"));
+    static const QIcon folderIcon = QIcon::fromTheme(QStringLiteral("folder"), style()->standardIcon(QStyle::SP_DirIcon));
+    static const QIcon fileIcon = QIcon::fromTheme(QStringLiteral("text-x-generic"), style()->standardIcon(QStyle::SP_FileIcon));
     for (const DirectoryEntry &entry : entries) {
         const QUrl child = childUrl(entry.name);
         auto *nameItem = new QStandardItem(entry.directory ? folderIcon : fileIcon, entry.name);
@@ -797,6 +987,8 @@ void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entr
         nameItem->setData(entry.directory, DirectoryRole);
         nameItem->setData(entry.size, SizeRole);
         nameItem->setData(entry.modified, ModifiedRole);
+        nameItem->setData(entry.permissions, PermissionsRole);
+        nameItem->setData(entry.link, LinkRole);
         const QString sizeText = entry.directory || entry.size < 0
             ? QStringLiteral("—") : QLocale().formattedDataSize(entry.size);
         auto *sizeItem = new QStandardItem(sizeText);
@@ -841,12 +1033,15 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
         m_listingJob.clear();
         previous->kill(KJob::Quietly);
     }
+    if (m_currentUrl != clean) m_filterAction->setChecked(false);
     m_currentUrl = clean;
     m_address->setText(m_homeUrl.isValid() && m_currentUrl == m_homeUrl
         ? QStringLiteral("~/")
         : m_currentUrl.toDisplayString(QUrl::RemovePassword));
     m_view->setSortingEnabled(false);
+    m_view->selectionModel()->clear();
     m_model->removeRows(0, m_model->rowCount());
+    m_filtered->sort(-1);
     m_receivedDirectoryEntries.clear();
     m_showingCachedDirectory = false;
 
@@ -1241,6 +1436,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         resolved.setPassword({});
         if (m_currentUrl.path().isEmpty() && !m_homeUrl.isValid())
             m_homeUrl = resolved;
+        if (m_currentUrl != resolved) m_filterAction->setChecked(false);
         m_currentUrl = resolved;
         m_address->setText(m_homeUrl.isValid() && m_currentUrl == m_homeUrl
             ? QStringLiteral("~/")
@@ -1260,7 +1456,8 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
                 continue;
             batch.append({name, entry.isDir(),
                           entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1),
-                          entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0)});
+                          entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0),
+                          entry.numberValue(KIO::UDSEntry::UDS_ACCESS, -1), entry.isLink()});
         }
         if (batch.isEmpty()) return;
         if (m_showingCachedDirectory) {
@@ -1271,7 +1468,6 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         appendDirectoryEntries(batch);
         // Entries are already visible: a small indeterminate progress bar adds
         // no information here and can look stuck during KIO post-list cleanup.
-        m_listingProgressAction->setVisible(false);
         m_listingProgress->hide();
         updateActions();
     });
@@ -1350,10 +1546,21 @@ void SftpSessionPage::goUp()
 
 bool SftpSessionPage::eventFilter(QObject *watched, QEvent *event)
 {
-    if ((watched == m_view || watched == m_view->viewport()) && event->type() == QEvent::KeyPress) {
+    if (event->type() == QEvent::KeyPress && (watched == m_view || watched == m_view->viewport() || watched == m_filter)) {
         const auto *key = static_cast<QKeyEvent *>(event);
-        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
-            openSelectedItem();
+        if (key->key() == Qt::Key_Escape && m_filterAction->isChecked()) {
+            m_filterAction->setChecked(false);
+            return true;
+        }
+        if (key->key() == Qt::Key_Escape && m_detailsAction->isChecked()) {
+            m_detailsAction->setChecked(false);
+            return true;
+        }
+        if (watched != m_filter && (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)) {
+            if (key->modifiers().testFlag(Qt::AltModifier))
+                m_detailsAction->trigger();
+            else
+                openSelectedItem();
             return true;
         }
     }
@@ -1391,7 +1598,8 @@ QUrl SftpSessionPage::selectedRemoteUrl() const
 
 void SftpSessionPage::openSelected(const QModelIndex &index)
 {
-    const QModelIndex nameIndex = m_model->index(index.row(), 0);
+    if (!index.isValid() || index.model() != m_filtered) return;
+    const QModelIndex nameIndex = index.siblingAtColumn(0);
     QUrl url = nameIndex.data(UrlRole).toUrl();
     url.setPassword({});
     if (!url.isValid()) return;
@@ -2189,6 +2397,7 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     QAction *download = menu.addAction(QIcon::fromTheme("document-save"), tr("下载到…"));
     download->setEnabled(hasSelection);
     connect(download, &QAction::triggered, this, &SftpSessionPage::downloadSelected);
+    menu.addAction(m_detailsAction);
     menu.addSeparator();
     updateActions();
     menu.addAction(m_copyAction);
@@ -2209,6 +2418,8 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     remove->setEnabled(hasSelection);
     connect(remove, &QAction::triggered, this, &SftpSessionPage::deleteSelected);
     menu.addSeparator();
+    menu.addAction(m_copyPath);
+    menu.addAction(m_filterAction);
     connect(menu.addAction(QIcon::fromTheme("view-refresh"), tr("刷新")),
             &QAction::triggered, this, &SftpSessionPage::refresh);
     menu.exec(m_view->viewport()->mapToGlobal(pos));
@@ -2468,6 +2679,9 @@ void SftpSessionPage::updateActions()
     m_upAction->setEnabled(!path.isEmpty() && path != QStringLiteral("/"));
     m_homeAction->setEnabled(m_currentUrl.isValid() && (!m_homeUrl.isValid() || m_currentUrl != m_homeUrl));
     m_refreshAction->setEnabled(m_currentUrl.isValid());
+    m_copyPath->setEnabled(!currentDirectoryPath().isEmpty());
+    updateFilterSummary();
+    updateFileDetails();
     const bool hasSelection = !selectedRemoteUrls().isEmpty();
     if (m_copyAction) m_copyAction->setEnabled(hasSelection);
     if (m_cutAction) m_cutAction->setEnabled(hasSelection);

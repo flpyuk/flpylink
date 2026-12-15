@@ -1,6 +1,11 @@
 #include "sftpsessionpage.h"
 
 #include <QApplication>
+#include <QAction>
+#include <QClipboard>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QSortFilterProxyModel>
 #include <QDir>
 #include <QDirIterator>
 #include <QEventLoop>
@@ -33,6 +38,28 @@ public:
     {
         page.m_cachedPassword = QByteArrayLiteral("fixture-only");
         page.m_passwordLoaded = true;
+    }
+
+    static bool singlePath(const SftpSessionPage &page, const QString &path)
+    {
+        const auto selected = page.selectedRemoteUrls();
+        return selected.size() == 1 && selected.first().path() == path;
+    }
+
+    static bool copyPathOnly(SftpSessionPage &page, QAction *copy)
+    {
+        // No listing or connection is opened for these synthetic URL values.
+        const auto original = page.m_currentUrl;
+        page.m_currentUrl = page.m_verifiedListing = QUrl(QStringLiteral("sftp://user@example.invalid"));
+        const bool unknownHome = page.currentDirectoryPath().isEmpty();
+        page.m_currentUrl = page.m_verifiedListing = QUrl(QStringLiteral("sftp://user@example.invalid/dir%20name?key=value#part"));
+        bool pathOnly = page.currentDirectoryPath() == QStringLiteral("/dir name");
+        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+            copy->trigger();
+            pathOnly = pathOnly && QApplication::clipboard()->text() == QStringLiteral("/dir name");
+        }
+        page.m_currentUrl = page.m_verifiedListing = original;
+        return unknownHome && pathOnly;
     }
 
     // Only the fixture can inject file://; production authorization forbids it.
@@ -348,8 +375,23 @@ int main(int argc, char **argv)
     profile.sshAuth = 1;
     // No network/credentials: deliberately exercise the same KIO ListJob
     // navigation code with a local file worker.
+    const int fontSize = qEnvironmentVariableIntValue("FLPYLINK_TEST_LISTING_FONT_PT");
+    if (fontSize > 0) {
+        auto font = app.font();
+        font.setPointSize(fontSize);
+        app.setFont(font);
+    }
+    if (qEnvironmentVariableIntValue("FLPYLINK_TEST_LISTING_DARK")) {
+        QPalette dark(QColor(48, 51, 56));
+        dark.setColor(QPalette::Base, QColor(35, 38, 42));
+        dark.setColor(QPalette::AlternateBase, QColor(56, 61, 68));
+        dark.setColor(QPalette::Highlight, QColor(82, 166, 218));
+        dark.setColor(QPalette::HighlightedText, Qt::black);
+        app.setPalette(dark);
+    }
     SftpSessionPage page(profile);
-    page.resize(920, 620);
+    const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_LISTING_WIDTH");
+    page.resize(width > 0 ? width : 920, 620);
     page.show();
     auto *table = page.findChild<QTableView *>();
     auto *progress = page.findChild<QProgressBar *>(QStringLiteral("sftpListingProgress"));
@@ -507,6 +549,92 @@ int main(int argc, char **argv)
                 return 22;
     }
     if (!foundFolder) return 23;
+
+    // Real KIO local fixtures only. Sorting/filtering must never mutate the
+    // authoritative directory or route an action to a hidden row.
+    const auto sample = scratch.filePath(QStringLiteral("site"));
+    const QString folder = QStringLiteral("预览 [A]"), other = QStringLiteral("assets");
+    if (!QDir().mkpath(sample + '/' + folder) || !QDir().mkpath(sample + '/' + other)) return 91;
+    const QString htmlName = QStringLiteral("首页 [A].html");
+    for (const auto &name : {htmlName, QStringLiteral("theme.css"), QStringLiteral("<b>plain.md")}) {
+        QFile item(sample + '/' + name);
+        if (!item.open(QIODevice::WriteOnly) || item.write("test") != 4) return 92;
+    }
+    const auto sampleUrl = QUrl::fromLocalFile(sample);
+    SftpPageListingTest::navigate(page, sampleUrl);
+    auto *filter = page.findChild<QLineEdit *>(QStringLiteral("sftpNameFilter"));
+    auto *count = page.findChild<QLabel *>(QStringLiteral("sftpFilterSummary"));
+    auto *copyPath = page.findChild<QAction *>(QStringLiteral("sftpCopyDirectoryPath"));
+    auto *details = page.findChild<QWidget *>(QStringLiteral("sftpDetails"));
+    auto *title = page.findChild<QLabel *>(QStringLiteral("sftpDetailName"));
+    auto *summary = page.findChild<QLabel *>(QStringLiteral("sftpDetailSummary"));
+    auto *location = page.findChild<QLineEdit *>(QStringLiteral("sftpDetailPath"));
+    auto *proxy = qobject_cast<QSortFilterProxyModel *>(table->model());
+    if (!filter || !count || !copyPath || !details || !title || !summary || !location || !proxy ||
+        copyPath->isEnabled() || !waitFor(QStringLiteral("5 个项目")) || !copyPath->isEnabled()) return 93;
+    if (!SftpPageListingTest::copyPathOnly(page, copyPath)) return 94;
+    const auto sendKey = [](QWidget *target, int code, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+        QKeyEvent key(QEvent::KeyPress, code, mods);
+        QApplication::sendEvent(target, &key);
+    };
+    const auto capture = [&](const char *variable) {
+        const auto filename = qEnvironmentVariable(variable);
+        app.processEvents();
+        return filename.isEmpty() || page.grab().save(filename);
+    };
+    table->setFocus();
+    table->selectRow(0);
+    if (!QMetaObject::invokeMethod(&page, "showFileFilter", Qt::DirectConnection) ||
+        !filter->isVisible() || !filter->hasFocus()) return 95;
+    filter->setText(QStringLiteral("[a]"));
+    if (proxy->rowCount() != 2 || proxy->sourceModel()->rowCount() != 5 || count->text() != QStringLiteral("2 / 5") ||
+        table->selectionModel()->hasSelection() || table->currentIndex().isValid() ||
+        !capture("FLPYLINK_TEST_LISTING_FILTERED_SCREENSHOT")) return 96;
+    filter->setText(QStringLiteral("首页"));
+    if (proxy->rowCount() != 1 || proxy->index(0, 0).data().toString() != htmlName) return 97;
+    sendKey(filter, Qt::Key_Return);
+    if (!table->hasFocus() || queue->topLevelItemCount() || page.agentFileAccessAllowed()) return 110;
+    table->selectRow(0);
+    sendKey(table, Qt::Key_Return, Qt::AltModifier);
+    if (!details->isVisible() || title->text() != htmlName || !summary->text().contains(QStringLiteral("4 字节")) ||
+        location->text() != sample + '/' + htmlName || !location->isReadOnly() || queue->topLevelItemCount() ||
+        !capture("FLPYLINK_TEST_LISTING_DETAILS_SCREENSHOT")) return 98;
+    page.showFileFilter();
+    if (app.platformName() == QStringLiteral("offscreen")) {
+        sendKey(filter, Qt::Key_C, Qt::ControlModifier);
+        if (app.clipboard()->text() != QStringLiteral("首页")) return 99;
+        app.clipboard()->setText(QStringLiteral("<b>"));
+        sendKey(filter, Qt::Key_V, Qt::ControlModifier);
+    } else filter->setText(QStringLiteral("<b>"));
+    if (filter->text() != QStringLiteral("<b>") || proxy->rowCount() != 1 || details->isVisible() ||
+        table->selectionModel()->hasSelection() || table->currentIndex().isValid()) return 100;
+    table->selectRow(0);
+    sendKey(table, Qt::Key_Return, Qt::AltModifier);
+    if (!title->text().startsWith(QStringLiteral("<b>")) || title->textFormat() != Qt::PlainText) return 101;
+    filter->setText(QStringLiteral(".*"));
+    if (proxy->rowCount() || proxy->sourceModel()->rowCount() != 5 || table->currentIndex().isValid() ||
+        count->text() != QStringLiteral("0 / 5") || details->isVisible() ||
+        !capture("FLPYLINK_TEST_LISTING_NO_MATCH_SCREENSHOT")) return 102;
+    sendKey(filter, Qt::Key_Escape);
+    if (filter->isVisible() || !filter->text().isEmpty() || !table->hasFocus() || proxy->rowCount() != 5) return 103;
+    sendKey(table, Qt::Key_F, Qt::ControlModifier);
+    if (!filter->hasFocus()) return 104;
+    filter->setText(QStringLiteral("预览"));
+    SftpPageListingTest::navigate(page, sampleUrl);
+    if (proxy->rowCount() != 1 || copyPath->isEnabled() || !count->text().contains(QStringLiteral("缓存")) ||
+        !waitFor(QStringLiteral("5 个项目")) || !copyPath->isEnabled() || count->text() != QStringLiteral("1 / 5")) return 105;
+    page.refresh(); // Explicit refresh bypasses the cache, preserving only the user's query.
+    if (proxy->rowCount() || copyPath->isEnabled() || filter->text() != QStringLiteral("预览") ||
+        !waitFor(QStringLiteral("5 个项目")) || proxy->rowCount() != 1 || !copyPath->isEnabled()) return 109;
+    table->sortByColumn(0, Qt::DescendingOrder);
+    table->selectRow(0);
+    if (!SftpPageListingTest::singlePath(page, sample + '/' + folder)) return 106;
+    page.openSelectedItem();
+    if (filter->isVisible() || !filter->text().isEmpty() || !waitFor(QStringLiteral("此文件夹为空")) ||
+        proxy->rowCount() || proxy->sourceModel()->rowCount() || queue->topLevelItemCount() || page.agentFileAccessAllowed())
+        return 107;
+    SftpPageListingTest::navigate(page, populatedUrl);
+    if (!waitFor(QStringLiteral("2 个项目"))) return 108;
 
     const auto ok = QStringLiteral("ok"), path = QStringLiteral("remote_path"),
         local = QStringLiteral("local_path"), job = QStringLiteral("job_id"),
