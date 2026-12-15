@@ -4,7 +4,12 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QToolButton>
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
@@ -25,6 +30,12 @@
 // deferred initial listing with an empty endpoint and inject fixture rows.
 class SftpPageListingTest {
 public:
+    static void setLocation(SftpSessionPage *page, const QUrl &url)
+    {
+        page->m_currentUrl = url;
+        page->m_verifiedListing = url;
+    }
+
     static void seed(SftpSessionPage *page)
     {
         const auto host = page->m_profile.server;
@@ -136,6 +147,85 @@ int main(int argc, char **argv)
     if (!files || tabs->count() != 2 || !permission->isVisible()) return 9;
     SftpPageListingTest::seed(files);
     if (!capture(QStringLiteral("-files"))) return 10;
+    const auto original = files->agentTransferCandidate();
+    const auto checkConsent = [&](const QUrl &url, const QString &shot, bool stress) {
+        SftpPageListingTest::setLocation(files, url);
+        bool dialogOk = false;
+        QTimer inspect;
+        inspect.setSingleShot(true);
+        QObject::connect(&inspect, &QTimer::timeout, window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto *remote = dialog->findChild<QLineEdit *>(QStringLiteral("agentFileTransferRemote"));
+            auto *server = dialog->findChild<QLineEdit *>(QStringLiteral("agentFileTransferServer"));
+            auto *localField = dialog->findChild<QLineEdit *>(QStringLiteral("agentFileTransferLocal"));
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            auto *ok = buttons ? buttons->button(QDialogButtonBox::Ok) : nullptr;
+            dialogOk = remote && remote->isReadOnly() && remote->text() == url.path()
+                && remote->height() >= remote->fontMetrics().height() && server && server->isReadOnly()
+                && server->text().endsWith(url.host()) && !server->text().contains(QStringLiteral("private"))
+                && localField && localField->text().isEmpty() && ok && !ok->isEnabled();
+            if (dialogOk && stress) {
+                remote->selectAll();
+                dialogOk = remote->selectedText() == url.path();
+                const int before = remote->width();
+                dialog->resize(dialog->width() + 180, dialog->height());
+                dialogOk = dialogOk && remote->width() > before;
+                localField->setText(scratch.path());
+                ok->click(); // The fixture HOME must never be accepted.
+                dialogOk = dialogOk && dialog->isVisible() && !files->agentFileAccessAllowed();
+                localField->setText(scratch.filePath(QStringLiteral("upload")));
+                SftpPageListingTest::setLocation(files, original);
+                ok->click(); // Candidate changed while open; never grant the new location.
+                dialogOk = dialogOk && dialog->isVisible() && !files->agentFileAccessAllowed();
+            }
+            if (!prefix.isEmpty() && !dialog->grab().save(prefix + shot + QStringLiteral(".png")))
+                dialogOk = false;
+            dialog->reject();
+        });
+        inspect.start(40);
+        permission->trigger();
+        SftpPageListingTest::setLocation(files, original);
+        window->activateWindow();
+        settle();
+        return dialogOk && !files->agentFileAccessAllowed();
+    };
+    if (!checkConsent(original, QStringLiteral("-consent"), false)) return 46;
+    QUrl longUrl(QStringLiteral("sftp://private@demo.invalid/?private#private"));
+    longUrl.setPath(QStringLiteral("/资料/") + QString(240, QLatin1Char('a')) + QStringLiteral("/public/"));
+    QDir().mkpath(scratch.filePath(QStringLiteral("upload")));
+    if (!checkConsent(longUrl, QStringLiteral("-consent-long"), true)) return 47;
+    // Exercise the toolbar button, not just Ctrl+Shift+F10: the button used to
+    // show its own "Menu >" wrapper before the actual session actions.
+    auto *moreButton = window->findChild<QToolButton *>(QStringLiteral("sessionMore"));
+    auto *menuAction = window->findChild<QAction *>(QStringLiteral("sessionWorkspaceMenu"));
+    if (!moreButton || !menuAction || !menuAction->menu()) return 44;
+    if (moreButton->isVisible()) {
+        bool directPopup = false;
+        QTimer inspect;
+        inspect.setSingleShot(true);
+        QObject::connect(&inspect, &QTimer::timeout, window, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            directPopup = menu == menuAction->menu() && !menu->actions().isEmpty()
+                && menu->actions().constFirst()->text().startsWith(QStringLiteral("打开连接管理器"));
+            if (!prefix.isEmpty() && !menu->grab().save(prefix + QStringLiteral("-menu.png")))
+                directPopup = false;
+            menu->close();
+        });
+        inspect.start(40);
+        const QPoint pos = moreButton->rect().center();
+        QMouseEvent press(QEvent::MouseButtonPress, pos, moreButton->mapToGlobal(pos),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(moreButton, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, pos, moreButton->mapToGlobal(pos),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(moreButton, &release);
+        settle(60);
+        if (!directPopup) return 45;
+    }
+    window->activateWindow();
+    settle();
     const auto fileId = tabInfo(1).value(QStringLiteral("tab_id")).toString();
     if (fileId.isEmpty() || fileId == sshId || files->agentFileAccessAllowed()) return 11;
     if (files->metaObject()->indexOfMethod("showFileFilter()") >= 0) {

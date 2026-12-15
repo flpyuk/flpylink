@@ -758,34 +758,53 @@ void SessionWindow::setupMenus()
         dialog.setWindowTitle(tr("允许 AI 传输文件"));
         dialog.setMinimumWidth(505);
         auto *layout = new QVBoxLayout(&dialog);
+        layout->setSpacing(12);
         auto *form = new QFormLayout;
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setVerticalSpacing(8);
         layout->addLayout(form);
-        auto *remote = new QLabel(expected.isValid()
-            ? expected.toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
-            : tr("尚未载入；请先打开要授权的服务器目录。"), &dialog);
-        remote->setObjectName(QStringLiteral("agentFileTransferRemote"));
-        remote->setTextFormat(Qt::PlainText);
-        remote->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        remote->setWordWrap(true);
+
+        // These are view-only fields. A wrapping QLabel may clip the second
+        // line of a long URL; never put credentials or query values here.
+        const auto readOnlyField = [&dialog](const QString &text, const QString &name) {
+            auto *field = new QLineEdit(text, &dialog);
+            field->setObjectName(name);
+            field->setReadOnly(true);
+            field->setMinimumHeight(field->fontMetrics().height() + 6);
+            field->setCursorPosition(0);
+            field->setDragEnabled(false);
+            return field;
+        };
+        if (expected.isValid()) {
+            const QString server = tr("%1  ·  %2").arg(expected.scheme().toUpper(),
+                expected.authority(QUrl::RemoveUserInfo | QUrl::PrettyDecoded));
+            form->addRow(tr("服务器"), readOnlyField(server, QStringLiteral("agentFileTransferServer")));
+        }
+        auto *remote = readOnlyField(expected.isValid() ? expected.path(QUrl::PrettyDecoded) : QString(),
+                                     QStringLiteral("agentFileTransferRemote"));
+        if (!expected.isValid()) remote->setPlaceholderText(tr("请先打开要授权的服务器目录"));
         form->addRow(tr("当前远端目录"), remote);
 
         auto *localField = new QLineEdit(&dialog);
         localField->setObjectName(QStringLiteral("agentFileTransferLocal"));
-        localField->setPlaceholderText(tr("输入本地目录的完整路径"));
+        localField->setMinimumHeight(localField->fontMetrics().height() + 6);
+        localField->setPlaceholderText(tr("选择或输入绝对路径"));
         if (!page->agentLocalScope().isEmpty()) localField->setText(page->agentLocalScope());
         auto *pick = new QPushButton(tr("浏览…"), &dialog);
         auto *localRow = new QHBoxLayout;
+        localRow->setSpacing(6);
         localRow->addWidget(localField, 1);
         localRow->addWidget(pick);
-        form->addRow(tr("本地目录"), localRow);
+        auto *localLabel = new QLabel(tr("本地目录"), &dialog);
+        localLabel->setBuddy(localField);
+        form->addRow(localLabel, localRow);
+        localField->setFocus();
 
         if (page->agentFileAccessAllowed()) {
-            auto *status = new QLabel(tr("已授权\n远端：%1\n本地：%2")
-                .arg(page->agentFileScope(), page->agentLocalScope()), &dialog);
-            status->setTextFormat(Qt::PlainText);
-            status->setWordWrap(true);
-            status->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            layout->addWidget(status);
+            form->addRow(tr("已授权远端"), readOnlyField(page->agentFileScope(),
+                                                        QStringLiteral("agentFileGrantedRemote")));
+            form->addRow(tr("已授权本地"), readOnlyField(page->agentLocalScope(),
+                                                        QStringLiteral("agentFileGrantedLocal")));
         }
         auto *note = new QLabel(tr("一次确认即可在这两个目录及其子目录中反复上传或下载。"
                                   "默认不覆盖文件。权限仅用于此标签页，可随时撤销，关闭标签页后失效。"), &dialog);
@@ -794,13 +813,14 @@ void SessionWindow::setupMenus()
         auto *error = new QLabel(&dialog);
         error->setObjectName(QStringLiteral("agentFileTransferError"));
         error->setWordWrap(true);
+        error->hide();
         layout->addWidget(error);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
         buttons->button(QDialogButtonBox::Ok)->setText(tr("允许传输"));
         buttons->button(QDialogButtonBox::Ok)->setEnabled(expected.isValid() && !localField->text().isEmpty());
         layout->addWidget(buttons);
         connect(localField, &QLineEdit::textChanged, &dialog, [=](const QString &path) {
-            error->clear();
+            error->hide();
             buttons->button(QDialogButtonBox::Ok)->setEnabled(expected.isValid() && !path.isEmpty());
         });
         connect(pick, &QPushButton::clicked, &dialog, [=, &dialog] {
@@ -810,10 +830,12 @@ void SessionWindow::setupMenus()
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &dialog, [=, this, &dialog] {
             if (!page || currentSftpPage() != page || page->agentTransferCandidate() != expected) {
+                error->show();
                 error->setText(tr("远端目录已变更或正在载入。请关闭此窗口，在目标目录重新打开。"));
                 return;
             }
             if (!page->setAgentTransferScope(expected, localField->text())) {
+                error->show();
                 error->setText(tr("请选择具体的本地目录，不能授权整个主目录、根目录或符号链接。"));
                 return;
             }
@@ -938,8 +960,9 @@ void SessionWindow::setupMenus()
     }
     more->addSeparator();
     more->addAction(close);
+    // The toolbar button already inherits its default action's menu. Setting
+    // both makes Qt synthesize a redundant one-item "Menu >" popup.
     menuAction->setMenu(more);
-    extra->setMenu(more);
     const auto popup = [this, extra](QMenu *menu) {
         if (!menu->isEnabled()) return;
         const auto corner = extra->isVisible() ? extra->mapToGlobal(QPoint(0, extra->height()))
