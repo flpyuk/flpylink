@@ -58,13 +58,15 @@ private:
     int tabIndex(QWidget *page) const;
     int activePaneIndex() const;
     void toggleSplit();
+    bool canPreviewDirectory() const;
     void endSplit();
     void swapFileTab(QWidget *from, QWidget *to);
     void focusSplitPane(bool files);
     void removeTab(int index);
     QString addSshSession(const RemminaProfile &profile, QStringList arguments = {},
                           QStringList environment = {}, QString executable = {}, bool select = true);
-    void addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false);
+    void addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false,
+                        const QString &directorySource = {});
     void addVncSession(const RemminaProfile &profile);
     void addRdpSession(const RemminaProfile &profile);
     SshSessionPage *currentSshPage() const;
@@ -111,6 +113,7 @@ private:
         QString title;
         QSet<QString> active;
         quint64 activitySerial = 0;
+        QString directorySource; // only set on a file tab created by this exact live SSH session
     };
     QHash<QWidget *, TabState> m_remoteTabs;
     QString m_windowId;
@@ -126,6 +129,7 @@ private:
     QAction *m_paste = nullptr;
     QHash<QWidget *, QWidget *> m_companions;
     QAction *m_splitAction = nullptr;
+    QAction *m_directoryPreview = nullptr;
     QSplitter *m_workspaceSplit = nullptr;
     QWidget *m_splitTerminal = nullptr;
     QWidget *m_splitFiles = nullptr;

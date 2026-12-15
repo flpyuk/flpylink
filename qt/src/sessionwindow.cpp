@@ -8,6 +8,7 @@
 #include <QUuid>
 #ifdef REMMINA_HAVE_KIO
 #include "sftpsessionpage.h"
+#include "sshdirectorypreview.h"
 #endif
 #ifdef REMMINA_HAVE_VNC
 #include "vncsessionpage.h"
@@ -318,7 +319,7 @@ void SessionWindow::registerRemoteTab(QWidget *page, const QString &protocol, QS
     const int index = tabIndex(page);
     if (index < 0) return;
     if (id.isEmpty()) id = QStringLiteral("tab-") + QUuid::createUuid().toString(QUuid::Id128);
-    m_remoteTabs.insert(page, {std::move(id), protocol, m_tabs->tabText(index), {}, 0});
+    m_remoteTabs.insert(page, {std::move(id), protocol, m_tabs->tabText(index), {}, 0, {}});
 }
 
 void SessionWindow::setTabActivity(QWidget *page, const QString &token, bool active)
@@ -572,7 +573,7 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
             return;
         }
         if (auto *files = matchingPage(page)) m_tabs->setCurrentWidget(files);
-        else addSftpSession(requested);
+        else addSftpSession(requested, false, page->directorySourceId());
         rememberPair(page, currentSftpPage());
     });
 #endif
@@ -581,7 +582,8 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
 }
 
 #ifdef REMMINA_HAVE_KIO
-void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDuplicate)
+void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDuplicate,
+                                   const QString &directorySource)
 {
     if (!allowDuplicate) {
         for (int i = 0; i < m_tabs->count(); ++i) {
@@ -598,6 +600,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
                                      page->displayName());
     registerRemoteTab(page, profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
         ? QStringLiteral("FTP") : QStringLiteral("SFTP"));
+    m_remoteTabs[page].directorySource = directorySource;
     m_tabs->setCurrentIndex(index);
     if (m_fileMenu) m_fileMenu->setEnabled(true);
     m_tabs->setTabToolTip(index, profile.server);
@@ -613,7 +616,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
     updateWindowTitle();
 }
 #else
-void SessionWindow::addSftpSession(const RemminaProfile &, bool) {}
+void SessionWindow::addSftpSession(const RemminaProfile &, bool, const QString &) {}
 #endif
 
 #ifdef REMMINA_HAVE_VNC
@@ -853,6 +856,24 @@ void SessionWindow::setupMenus()
     m_splitAction->setObjectName(QStringLiteral("splitSession"));
     m_splitAction->setCheckable(true);
     connect(m_splitAction, &QAction::triggered, this, &SessionWindow::toggleSplit);
+#ifdef REMMINA_HAVE_KIO
+    m_directoryPreview = sessionMenu->addAction(QIcon::fromTheme(QStringLiteral("folder-sync")),
+                                               tr("跟随终端目录（只读预览）"));
+    m_directoryPreview->setObjectName(QStringLiteral("followDirectoryPreview"));
+    m_directoryPreview->setCheckable(true);
+    m_directoryPreview->setIconText(tr("跟随预览"));
+    m_directoryPreview->setToolTip(tr("仅预览同一终端报告的近期 SFTP 目录快照，不切换文件页或发送命令"));
+    connect(m_directoryPreview, &QAction::toggled, this, [this](bool on) {
+        if (!on) return;
+        auto *files = qobject_cast<SftpSessionPage *>(m_splitFiles);
+        if (!canPreviewDirectory() || !files->directoryPreviewRoot().isValid()) {
+            m_directoryPreview->setChecked(false);
+            statusBar()->showMessage(tr("请先在此连接的文件页确认目录，已授权时请回到授权目录"), 5000);
+            return;
+        }
+        new SshDirectoryPreview(qobject_cast<SshSessionPage *>(m_splitTerminal), files, m_directoryPreview);
+    });
+#endif
     sessionMenu->addSeparator();
     auto *previous = sessionMenu->addAction(tr("上一个标签页"));
     previous->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+PgUp")));
@@ -915,6 +936,7 @@ void SessionWindow::setupMenus()
     reconnect->setIconText(tr("重连"));
     m_workspace->addAction(sftp);
     m_workspace->addAction(m_splitAction);
+    if (m_directoryPreview) m_workspace->addAction(m_directoryPreview);
     m_workspace->addAction(reconnect);
     m_workspace->addAction(find);
     auto *menuAction = m_workspace->addAction(QIcon::fromTheme(QStringLiteral("application-menu")), tr("菜单"));
@@ -1038,7 +1060,7 @@ void SessionWindow::toggleSplit()
     if (!files) files = qobject_cast<SftpSessionPage *>(matchingPage(terminal));
     if (!files) {
         // Only this explicit user action can create a new file tab.
-        addSftpSession(terminal->profile());
+        addSftpSession(terminal->profile(), false, terminal->directorySourceId());
         files = currentSftpPage();
     }
     if (!files || !sameFileDestination(terminal->profile(), files->profile())) return;
@@ -1071,6 +1093,7 @@ void SessionWindow::endSplit()
 {
     if (!m_splitFiles || m_changingSplit) return;
     const QScopedValueRollback<bool> changing(m_changingSplit, true);
+    if (m_directoryPreview) m_directoryPreview->setChecked(false);
     m_splitSizes = m_workspaceSplit->sizes();
     swapFileTab(m_fileSlot, m_splitFiles);
     m_fileSlot->deleteLater();
@@ -1114,6 +1137,22 @@ QWidget *SessionWindow::matchingPage(QWidget *source) const
     return nullptr;
 }
 
+bool SessionWindow::canPreviewDirectory() const
+{
+#ifdef REMMINA_HAVE_KIO
+    const auto *terminal = qobject_cast<SshSessionPage *>(m_splitTerminal);
+    const auto *files = qobject_cast<SftpSessionPage *>(m_splitFiles);
+    return terminal && files && !terminal->agentOrigin() &&
+        terminal->inputOwner() != QStringLiteral("mcp") && terminal->agentSessionRunning() &&
+        !terminal->directorySourceId().isEmpty() &&
+        m_remoteTabs.value(m_splitFiles).directorySource == terminal->directorySourceId() &&
+        m_companions.value(m_splitTerminal) == files &&
+        sameFileDestination(terminal->profile(), files->profile());
+#else
+    return false;
+#endif
+}
+
 void SessionWindow::updateWorkspace()
 {
     if (!m_workspace) return;
@@ -1136,6 +1175,9 @@ void SessionWindow::updateWorkspace()
 #ifdef REMMINA_HAVE_KIO
     m_splitAction->setVisible(ssh || (files && paired));
     m_splitAction->setChecked(m_splitFiles != nullptr);
+    const bool preview = canPreviewDirectory();
+    m_directoryPreview->setVisible(preview);
+    if (!preview) m_directoryPreview->setChecked(false);
     m_splitAction->setIconText(m_splitFiles ? tr("单页") : tr("同屏"));
     m_splitAction->setToolTip(m_splitFiles ? tr("只显示当前操作的标签页")
         : paired ? tr("同屏显示已打开的终端与文件") : tr("打开此连接的 SFTP 并与终端同屏显示"));

@@ -50,6 +50,9 @@ public:
     void pasteClipboard();
     void openSelectedItem();
     Q_INVOKABLE void showFileFilter();
+    // Read-only, memory-only views for an explicitly paired SSH terminal.
+    QUrl directoryPreviewRoot() const;
+    QString directoryPreviewSummary(const QString &path) const;
     void createFolder();
     void renameSelected();
     void deleteSelected();
@@ -87,10 +90,12 @@ private:
         qint64 modified = 0;
         qint64 permissions = -1;
         bool link = false;
+        bool verifiedName = false;
     };
     struct CachedDirectory {
         QVector<DirectoryEntry> items;
         qint64 savedAtMs = 0;
+        bool directListing = false;
     };
     void loadUrl(const QUrl &url, bool addHistory = true);
     void requestDirectoryListing();

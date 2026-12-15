@@ -1,4 +1,5 @@
 #include "sshsessionpage.h"
+#include "sshdirectoryreport.h"
 #include "protocolhelpers.h"
 #include "sshagentenvironment.h"
 
@@ -324,11 +325,33 @@ bool SshSessionPage::agentSessionRunning() const
     return m_terminal && m_terminal->getShellPID() > 0;
 }
 
+void SshSessionPage::watchDirectoryReports(bool enabled)
+{
+    if (m_directoryReports) {
+        disconnect(m_directoryReports);
+        m_directoryReports = {};
+        emit directoryReportsStopped();
+    }
+    if (!enabled || agentOrigin() || !agentSessionRunning() || m_directorySourceId.isEmpty() ||
+        m_inputOwner == QStringLiteral("mcp"))
+        return;
+
+    QString host, port;
+    splitServer(m_profile.server, &host, &port);
+    // QTermWidget::currentDirectoryChanged may report the *local* process
+    // directory. Only consume framed reports from this specific terminal.
+    m_directoryReports = connect(m_terminal, &QTermWidget::receivedData, this,
+        [this, parser = SshDirectoryReport(host)](const QString &chunk) mutable {
+            if (const auto path = parser.feed(chunk)) emit directoryReported(*path);
+        });
+}
+
 void SshSessionPage::setInputOwner(const QString &owner)
 {
     if (owner != QStringLiteral("user") && owner != QStringLiteral("mcp") &&
         owner != QStringLiteral("shared")) return;
     m_inputOwner = owner;
+    if (owner == QStringLiteral("mcp")) watchDirectoryReports(false);
     // QTermWidget has no portable read-only API across supported versions.
     // Disable local keyboard/paste/mouse delivery while MCP owns input;
     // direct programmatic terminal methods remain available to MCP.
@@ -545,6 +568,7 @@ void SshSessionPage::startSession()
         QMessageBox::warning(this, tr("缺少服务器"), tr("此连接没有服务器地址。"));
         return;
     }
+    m_directorySourceId = QUuid::createUuid().toString(QUuid::Id128);
     m_terminal->setEnvironment(sshEnvironment());
     m_terminal->setShellProgram(ssh);
     m_terminal->setArgs(sshArguments());
@@ -557,6 +581,8 @@ void SshSessionPage::startSession()
 void SshSessionPage::onFinished()
 {
     m_running = false;
+    m_directorySourceId.clear();
+    watchDirectoryReports(false);
     emit statusChanged(tr("SSH 会话已结束"));
     emit sessionEnded();
 }
@@ -567,6 +593,8 @@ void SshSessionPage::reconnect()
     // after the child process exits, but it does not emit finished().  Do not let
     // the cached running flag block a new OpenSSH process after a disconnect.
     m_running = false;
+    m_directorySourceId.clear();
+    watchDirectoryReports(false);
     startSession();
 }
 void SshSessionPage::copy() { m_terminal->copyClipboard(); }
