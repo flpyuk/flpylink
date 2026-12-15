@@ -8,9 +8,13 @@ and lftp all ship and pass for both slices.
 
 ## Build and stage
 
-Start **FlpyLink macOS candidate** manually on the candidate branch, choosing
-Apple Silicon or Intel. It has read-only repository permissions and retains
-only an explicitly named **internal** DMG and its SHA-256. It never uses release
+Start **FlpyLink macOS candidate** manually, selecting the candidate branch
+and Apple Silicon or Intel. GitHub only offers manual dispatch after the
+workflow exists on the default branch. For the first run, use an authorized
+QA repository with this implementation on its default branch, or run the
+script on a Mac; do not merge or push solely to enable an unauthorized run.
+The workflow has read-only repository permissions and retains only an
+explicitly named **internal** DMG and its SHA-256. It never uses release
 credentials, tags or publishes an asset.
 
 For a matching local macOS development environment:
@@ -52,6 +56,10 @@ unlocking or showing a prompt.
 - **Native builds:** Mac job must successfully build and attest the actual
   Cocoa/Qt, KIO/SSH, RDP/VNC and credential components; attaching a source
   build log alone is not sufficient. Run first on arm64, then Intel separately.
+  Craft Qt can load libdbus by name at runtime. If the clean-bundle D-Bus
+  check fails despite the client library being present, test a Qt dependency
+  prefix built with `FEATURE_dbus_linked=ON`; do not add a Brew-only search
+  path or weaken the macOS hardened-runtime policy to pass verification.
 - **Fresh Mac desktop:** Mount the DMG, drag the app to Applications and
   open from Finder with no development prefix or Homebrew on PATH. First
   run must not rely on DISPLAY/WAYLAND_DISPLAY or a hand-started D-Bus agent.

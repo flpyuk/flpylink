@@ -195,7 +195,11 @@ void SshSessionPage::readAskpassRequest(QLocalSocket *socket)
     }
     QCheckBox *remember = nullptr;
     if (secret && keyPassphrase && !m_profile.filePath.isEmpty()) {
+#if defined(Q_OS_MACOS)
+        remember = new QCheckBox(tr("将此私钥口令存到 macOS 钥匙串"), &dialog);
+#else
         remember = new QCheckBox(tr("记住此私钥口令（KWallet / Secret Service）"), &dialog);
+#endif
         remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
         layout->addWidget(remember);
     }

@@ -719,7 +719,11 @@ int main(int argc, char **argv)
     layout->addWidget(input);
     QCheckBox *remember = nullptr;
     if (promptKey == QByteArrayLiteral("ssh_passphrase") && !profilePath.isEmpty()) {
+#if defined(Q_OS_MACOS)
+        remember = new QCheckBox(QObject::tr("将此私钥口令存到 macOS 钥匙串"), &dialog);
+#else
         remember = new QCheckBox(QObject::tr("记住此私钥口令（KWallet / Secret Service）"), &dialog);
+#endif
         remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
         remember->setChecked(preferRememberPassphrase(profilePath));
         layout->addWidget(remember);

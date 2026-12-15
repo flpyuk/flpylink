@@ -121,6 +121,11 @@ for f in "$bin/"{dbus-daemon,kioworker,lftp,remmina-qt-mcp,remmina-qt-askpass} "
 done
 "$macdeploy" "$app" -always-overwrite -no-strip -libpath="$prefix/lib" "${flags[@]}"
 test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib" || fail "Cocoa platform plugin missing"
+# Craft QtDBus may resolve libdbus by name at runtime, invisible to otool.
+# Require the client library as well as dbus-daemon. The clean-runtime
+# smoke below is authoritative about whether Qt can actually load it.
+compgen -G "$app/Contents/Frameworks/libdbus-1*.dylib" >/dev/null ||
+    fail "libdbus-1 client is missing; QtDBus and bundled dbus-daemon must share a deployed native library"
 python3 "$repo/packaging/verify-macos-macho.py" "$app" "$arch"
 
 # Internal testing on Apple Silicon needs ad hoc signatures after modifying
