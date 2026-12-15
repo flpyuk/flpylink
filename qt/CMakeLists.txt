@@ -66,6 +66,17 @@ target_include_directories(remmina-qt-mcp PRIVATE src)
 target_link_libraries(remmina-qt-mcp PRIVATE Qt6::Core Qt6::DBus)
 target_compile_definitions(remmina-qt-mcp PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
 if(BUILD_TESTING)
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_executable(mcp-file-tabs-test tests/mcp_file_tabs_test.cpp)
+        target_link_libraries(mcp-file-tabs-test PRIVATE Qt6::Core Qt6::DBus)
+        add_dependencies(mcp-file-tabs-test remmina-qt remmina-qt-mcp)
+        add_test(NAME flpylink-mcp-live-file-tabs
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+                --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                -- $<TARGET_FILE:mcp-file-tabs-test> --isolated-session $<TARGET_FILE:remmina-qt>)
+        set_tests_properties(flpylink-mcp-live-file-tabs PROPERTIES TIMEOUT 20)
+    endif()
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME remmina-mcp-stdio
@@ -519,7 +530,6 @@ if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
 endif()
 
 if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND Python3_Interpreter_FOUND)
-    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_test(NAME remmina-mcp-shared-gui-session
             COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- ${Python3_EXECUTABLE}
