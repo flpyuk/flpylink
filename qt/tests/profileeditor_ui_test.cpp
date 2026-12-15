@@ -10,6 +10,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTabWidget>
 
@@ -102,6 +104,8 @@ int main(int argc, char **argv)
     buttons->button(QDialogButtonBox::Save)->click();
     if (editor.result() == QDialog::Accepted || !error->isVisible() || !server->hasFocus()) return 18;
     if (!error->text().contains(QStringLiteral("65535")) || !capture(QStringLiteral("-error"))) return 19;
+    auto *basic = qobject_cast<QScrollArea *>(tabs->widget(0));
+    if (!basic || basic->viewport()->height() < server->height()) return 34;
     for (const auto &invalid : {QStringLiteral("dev.example.invalid:"), QStringLiteral("host:0"),
                                 QStringLiteral("user@host"), QStringLiteral("host/path"),
                                 QStringLiteral("ssh://host:22")}) {
@@ -121,6 +125,7 @@ int main(int argc, char **argv)
     QApplication::processEvents();
     if (!keyPassphrase->isEnabled() || !keyPassphrase->isVisible()) return 13;
     if (!capture(QStringLiteral("-ssh-key"))) return 20;
+    if (basic->horizontalScrollBar()->isVisible()) return 35;
     keyPassphrase->setText(QStringLiteral("discard-this-test-input"));
     rememberKey->setChecked(false);
     rememberKey->setChecked(true);

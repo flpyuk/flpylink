@@ -119,6 +119,9 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_basicScroll = new QScrollArea(m_tabs);
     m_basicScroll->setWidgetResizable(true);
     m_basicScroll->setFrameShape(QFrame::NoFrame);
+    // Keep at least one full edit and its label visible at large font sizes,
+    // even when an inline validation message wraps on a short display.
+    m_basicScroll->setMinimumHeight(qMax(136, fontMetrics().height() * 4));
     auto *basic = new QWidget(m_basicScroll);
     basic->setBackgroundRole(QPalette::Base);
     basic->setForegroundRole(QPalette::Text);
@@ -126,9 +129,9 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     m_form->setLabelAlignment(Qt::AlignLeading | Qt::AlignVCenter);
-    m_form->setContentsMargins(16, 16, 16, 16);
+    m_form->setContentsMargins(16, 12, 16, 12);
     m_form->setHorizontalSpacing(18);
-    m_form->setVerticalSpacing(10);
+    m_form->setVerticalSpacing(8);
     auto section = [basic, this](const QString &text) {
         auto *label = new QLabel(text, basic);
         QFont font = label->font();
@@ -181,7 +184,8 @@ void ProfileEditor::buildUi(const QStringList &groups)
 
     m_privateKey->setObjectName(QStringLiteral("connectionPrivateKey"));
     m_privateKey->setAccessibleName(tr("SSH 私钥"));
-    m_rememberKeyPassphrase = new QCheckBox(tr("在系统凭据库中记住私钥口令"), basic);
+    m_rememberKeyPassphrase = new QCheckBox(tr("记住私钥口令"), basic);
+    m_rememberKeyPassphrase->setToolTip(tr("在系统凭据库中记住私钥口令"));
     m_rememberKeyPassphrase->setObjectName(QStringLiteral("rememberKeyPassphrase"));
     m_form->addRow(QString(), m_rememberKeyPassphrase);
     m_keyPassphrase = new QLineEdit(basic);
@@ -233,8 +237,9 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_fieldError->setFont(errorFont);
     m_fieldError->hide();
     root->addWidget(m_fieldError);
-    auto *notice = new QLabel(
-        tr("新密码和记住的口令仅存入系统凭据库，不写入连接文件。留空保留原凭据。"), this);
+    auto *notice = new QLabel(m_originalPath.isEmpty()
+        ? tr("密码和口令仅存入系统凭据库。")
+        : tr("密码和口令仅存入系统凭据库。留空保留原凭据。"), this);
     notice->setWordWrap(true);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
     root->addWidget(notice);
@@ -509,7 +514,7 @@ void ProfileEditor::updateProtocolUi()
     m_protocolHint->setVisible(ssh);
 #ifdef REMMINA_HAVE_KIO
     m_protocolHint->setText(sftp ? tr("仅浏览和传输文件，不会打开终端。")
-                                 : tr("打开终端后，可按 Ctrl+Shift+S 浏览同一主机的文件。"));
+                                 : tr("SSH 终端 · Ctrl+Shift+S 打开文件"));
 #else
     m_protocolHint->setText(sftp ? tr("仅浏览和传输文件，需要支持 KIO 的版本。")
                                  : tr("打开 SSH 终端。"));
