@@ -10,8 +10,10 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPointer>
 #include <QStandardItemModel>
+#include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -159,6 +161,52 @@ int main(int argc, char **argv)
         return 17;
     toggle->trigger();
     if (!tabInfo(1).value(QStringLiteral("file_agent_allowed")).toBool()) return 18;
+    auto *split = window->findChild<QAction *>(QStringLiteral("splitSession"));
+    auto *area = window->findChild<QSplitter *>(QStringLiteral("sessionWorkspaceSplit"));
+    if (!split || !area || !split->isVisible() || split->isChecked()) return 24;
+    split->trigger();
+    if (!capture(QStringLiteral("-split")) || !split->isChecked()
+        || area->count() != 2 || area->widget(1) != files || !ssh->isVisible()
+        || !files->isVisible() || tabs->count() != 2 || files->agentLocalScope().isEmpty()) return 25;
+    if (tabInfo(1).value(QStringLiteral("tab_id")).toString() != fileId
+        || tabInfo(0).value(QStringLiteral("tab_id")).toString() != sshId) return 26;
+    tabs->tabBar()->moveTab(1, 0);
+    if (tabInfo(0).value(QStringLiteral("tab_id")).toString() != fileId || !split->isChecked()) return 27;
+    tabs->tabBar()->moveTab(0, 1);
+    area->setSizes({area->height() / 3, area->height() * 2 / 3});
+    settle();
+    const auto sizes = area->sizes();
+    shortcut(Qt::Key_S);
+    settle();
+    if (!permission->isVisible() || !files->isAncestorOf(app.focusWidget())) return 28;
+    if (window->isActiveWindow() && (!tabInfo(1).value(QStringLiteral("active")).toBool()
+            || tabInfo(0).value(QStringLiteral("active")).toBool()
+            || !tabInfo(0).value(QStringLiteral("selected")).toBool())) return 36;
+    if (files->metaObject()->indexOfMethod("showFileFilter()") >= 0) {
+        shortcut(Qt::Key_F);
+        settle();
+        auto *field = qobject_cast<QLineEdit *>(app.focusWidget());
+        if (!field || field->objectName() != QStringLiteral("sftpNameFilter")) return 37;
+        QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(field, &esc);
+    }
+    shortcut(Qt::Key_S);
+    settle();
+    if (!input->isVisible() || !ssh->isAncestorOf(app.focusWidget())) return 29;
+    split->trigger();
+    if (area->count() != 1 || tabs->currentWidget() != ssh || tabs->widget(1) != files) return 30;
+    split->trigger();
+    settle();
+    if (qAbs(area->sizes().value(0) - sizes.value(0)) > 4) return 31;
+    if (!SessionWindow::attachTab(fileId) || tabs->currentWidget() != files || area->count() != 1
+        || !files->agentFileAccessAllowed() || split->isChecked()) return 32;
+    split->trigger();
+    settle();
+    if (!split->isChecked() || !permission->isVisible() || area->widget(1) != files) return 33;
+    split->trigger();
+    if (tabs->currentWidget() != files || !files->agentFileAccessAllowed()) return 34;
+    toggle->trigger();
+    split->trigger();
     auto second = profile;
     second.server = QStringLiteral("other.invalid");
     second.name = QStringLiteral("独立环境");
@@ -169,8 +217,27 @@ int main(int argc, char **argv)
     SftpPageListingTest::seed(other);
     if (!SessionWindow::attachTab(fileId) || tabs->currentWidget() != files) return 20;
     toggle->trigger();
-    if (tabs->currentWidget() != ssh || !SessionWindow::closeTabById(fileId)) return 21;
+    if (tabs->currentWidget() != ssh || split->isChecked()) return 21;
+    split->trigger();
+    if (!split->isChecked() || !SessionWindow::closeTabById(fileId)
+        || area->count() != 1 || tabs->currentWidget() != ssh || split->isChecked()) return 35;
     if (files && files->agentFileAccessAllowed()) return 22;
+    // Closing just the terminal leaves its paired file tab independent.
+    tabs->setCurrentWidget(other);
+    split->trigger();
+    if (!split->isChecked() || !other->isVisible()) return 38;
+    auto *pairedTerminal = qobject_cast<SshSessionPage *>(tabs->currentWidget());
+    if (!pairedTerminal || !SessionWindow::closeTabById(pairedTerminal->agentSessionId())) return 39;
+    if (tabs->indexOf(other) < 0 || split->isChecked() || other->agentFileAccessAllowed()) return 40;
+    tabs->setCurrentWidget(other);
+    if (split->isVisible()) return 41;
+    tabs->setCurrentWidget(ssh);
+    settle();
+    shortcut(Qt::Key_F10);
+    settle();
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu || menu->actions().isEmpty()) return 42;
+    menu->hide();
     window->close();
     settle(220);
     return SessionWindow::agentTabs().isEmpty() ? 0 : 23;
