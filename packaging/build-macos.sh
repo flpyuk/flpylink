@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Build the native app, test it after moving, and generate an internal DMG.
+# This script never pushes a tag, publishes a release or uses a signing identity.
+set -euo pipefail
+[[ "$(uname -s)" == Darwin ]] || { echo "A real macOS build machine is required" >&2; exit 2; }
+arch="$(uname -m)"
+case "$arch" in arm64|x86_64) ;; *) echo "Unsupported macOS architecture: $arch" >&2; exit 2;; esac
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+prefix="${FLPYLINK_MACOS_PREFIX:?Point to a native Qt 6/KF6/QTermWidget dependency prefix}"
+prefix="$(cd "$prefix" && pwd -P)"
+out="${1:-$repo/dist/macos-$arch}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd -P)"
+state="$(mktemp -d)"
+trap 'rm -rf -- "$state"' EXIT
+build="$state/build"
+app="$state/stage/FlpyLink.app"
+export PATH="$prefix/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+export QT_QPA_PLATFORM=offscreen
+export LC_ALL=en_US.UTF-8
+export PYTHONNOUSERSITE=1
+fail() { echo "macOS build: $*" >&2; exit 1; }
+
+tool() {
+    local f
+    for f in "$prefix/bin/$1" "$prefix/libexec/$1" "$prefix/libexec/qt6/$1" "$prefix/libexec/kf6/$1"; do
+        if [[ -x "$f" ]]; then printf '%s\n' "$f"; return; fi
+    done
+    fail "missing $1 under $prefix"
+}
+macdeploy="$(tool macdeployqt)"
+daemon="$(tool dbus-daemon)"
+worker="$(tool kioworker)"
+lftp="${FLPYLINK_MACOS_LFTP:-$(command -v lftp || true)}"
+[[ -n "$lftp" && -x "$lftp" ]] || fail "missing native lftp; cannot ship the parallel transfer feature"
+
+cmake -S "$repo/qt" -B "$build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$arch" \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$prefix" \
+    -DREMMINA_KIO_DEPS=/nonexistent -DREMMINA_QTERMWIDGET_DEPS=/nonexistent \
+    -DREMMINA_FREERDP_DEPS=/nonexistent -DREMMINA_VNC_DEPS=/nonexistent \
+    -DFLPYLINK_MACOS_DISTRIBUTION=ON -DBUILD_TESTING=ON
+cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
+dbusrun="$(tool dbus-run-session)"
+"$dbusrun" --config-file="$repo/qt/tests/isolated-wallet-bus.conf" -- \
+    ctest --test-dir "$build" -R '^(sshagent-password-sftp-isolation|sshagent-private-session-reuse|flpylink-mcp-live-file-tabs|remmina-mcp-stdio|flpylink-mcp-subcommand|remmina-mcp-remote-operations|remote-file-sftp-only-and-ftp-modes|sessionwindow-groups-ssh-tabs|sessionworkspace-ssh-files|sftp-listing-animation-empty-cache|terminal-keyboard-semantics|ssh-askpass-in-window-dialog|remmina-mcp-shared-gui-session(-fontless)?|profileeditor-protocol-tabs|selection-transition-does-not-crash)$' \
+        --output-on-failure --no-tests=error
+# Do not let CMake quietly drop a foundational test.
+for test in flpylink-mcp-live-file-tabs remmina-mcp-stdio flpylink-mcp-subcommand \
+            sessionworkspace-ssh-files sftp-listing-animation-empty-cache \
+            ssh-askpass-in-window-dialog remmina-mcp-shared-gui-session; do
+    ctest --test-dir "$build" -N -R "^${test}$" | grep -Eq 'Total Tests: 1$' || fail "missing $test"
+done
+
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    bash "$repo/ci/macos-loopback.sh" "$build/sftp-listing-ui-test"
+fi
+
+cmake --install "$build" --prefix "$state/stage"
+mv "$state/stage/remmina-qt.app" "$app"
+bin="$app/Contents/MacOS"
+plugins="$app/Contents/PlugIns/kf6/kio"
+resources="$app/Contents/Resources"
+mkdir -p "$resources" "$plugins"
+ln -s remmina-qt "$bin/flpylink"
+cp -L "$daemon" "$bin/dbus-daemon"
+cp -L "$worker" "$bin/kioworker"
+cp -L "$lftp" "$bin/lftp"
+cp "$repo/packaging/flpylink-bus.conf" "$resources/"
+cp "$repo/LICENSE" "$resources/FlpyLink-LICENSE.txt"
+cp "$repo/docs/MCP.md" "$resources/MCP.md"
+
+icons="$state/FlpyLink.iconset"
+mkdir -p "$icons"
+for n in 16 32 128 256 512; do
+    sips -z "$n" "$n" "$repo/qt/branding/flpylink.png" --out "$icons/icon_${n}x${n}.png" >/dev/null
+    sips -z "$((n*2))" "$((n*2))" "$repo/qt/branding/flpylink.png" --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$resources/FlpyLink.icns"
+/usr/libexec/PlistBuddy -c 'Add :LSMinimumSystemVersion string 15.0' "$app/Contents/Info.plist"
+for name in ftp sftp; do
+    source="$(find "$prefix" \( -type f -o -type l \) -path "*/kf6/kio/$name.*" -print -quit)"
+    [[ -n "$source" ]] || fail "build and install KIO worker $name (KIO / kio-extras with libssh)"
+    cp -L "$source" "$plugins/"
+done
+for name in kb-layouts color-schemes; do
+    source="$prefix/share/qtermwidget6/$name"
+    [[ -d "$source" ]] || fail "missing QTermWidget $name"
+    cp -R "$source" "$bin/"
+    cp -R "$source" "$resources/"
+done
+
+# Ask Qt to deploy dependency closure for the main process, helpers and KIO
+# plugins. The independent Mach-O audit below refuses unresolved dev paths.
+flags=()
+for f in "$bin/"{dbus-daemon,kioworker,lftp,remmina-qt-mcp,remmina-qt-askpass} "$plugins/"*; do
+    flags+=("-executable=$f")
+done
+"$macdeploy" "$app" -always-overwrite -no-strip -libpath="$prefix/lib" "${flags[@]}"
+test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib" || fail "Cocoa platform plugin missing"
+python3 "$repo/packaging/verify-macos-macho.py" "$app" "$arch"
+
+# Internal testing on Apple Silicon needs ad hoc signatures after modifying
+# Mach-O load commands. This is not a Developer ID signature or notarization.
+codesign --force --deep --sign - "$app"
+codesign --verify --deep --strict "$app"
+mkdir "$state/Relocated App"
+mv "$app" "$state/Relocated App/FlpyLink.app"
+app="$state/Relocated App/FlpyLink.app"
+bash "$repo/packaging/verify-macos-app.sh" "$app"
+
+version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$repo/qt/CMakeLists.txt")"
+dmg="FlpyLink-$version-macos-$arch-internal.dmg"
+stage="$(dirname "$app")"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname FlpyLink -format UDZO -srcfolder "$stage" "$state/$dmg"
+hdiutil verify "$state/$dmg"
+mv "$state/$dmg" "$out/"
+(cd "$out" && shasum -a 256 "$dmg" > "$dmg.sha256" && shasum -a 256 -c "$dmg.sha256")
+printf '%s\n' "$out/$dmg"

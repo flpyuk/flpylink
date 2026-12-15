@@ -151,8 +151,14 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
                        "arguments": {"session_id": session_id}})["isError"]
             pty_output = json.loads(managed_call("ssh_pty_read")["content"][0]["text"])["output"]
             pty_pid = re.search(r"READY_MCP_GUI PID=(\d+)", pty_output).group(1)
-            pty_proc = Path("/proc") / pty_pid
-            assert pty_proc.is_dir(), pty_output
+            def pty_alive():
+                try:
+                    os.kill(int(pty_pid), 0)
+                    return True
+                except ProcessLookupError:
+                    return False
+
+            assert pty_alive(), pty_output
             closed = managed_call("ssh_pty_close")
             assert not closed["isError"], (closed, gui.poll(), (base / "gui.log").read_text())
             listing = rpc("tools/call", {"name": "session_list", "arguments": {}})
@@ -162,9 +168,9 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
             # The fake child ignores SIGHUP. Verify it is actually reaped
             # while the original GUI tab continues working.
             for _ in range(100):
-                if not pty_proc.exists(): break
+                if not pty_alive(): break
                 time.sleep(0.025)
-            assert not pty_proc.exists(), "closed PTY child still running"
+            assert not pty_alive(), "closed PTY child still running"
             assert "MCP_ECHO:mcp integration" in view()
         finally:
             gui.terminate()
@@ -174,8 +180,10 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory:
                 gui.kill()
                 gui.wait(timeout=3)
 
-    # Auto-start an invisible desktop host after the original GUI has exited.
-    if shutil.which("dbus-send"):
+    # The Linux fixture supplies a synthetic DISPLAY for automatic startup.
+    # macOS must test this separately in a logged-in Aqua session; an
+    # offscreen run still covers an already-running GUI and both SSH modes.
+    if sys.platform != "darwin" and shutil.which("dbus-send"):
         env["DISPLAY"] = ":remmina-test-offscreen"
         pid = None
         try:

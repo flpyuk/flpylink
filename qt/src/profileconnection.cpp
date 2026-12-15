@@ -223,6 +223,7 @@ CredentialStoreStatus credentialStoreStatus(const QString &backendOverride)
         else if (key == QStringLiteral("usable")) status.usable = value == QStringLiteral("1");
         else if (key == QStringLiteral("kwallet")) status.kwallet = value;
         else if (key == QStringLiteral("secret-service")) status.secretService = value;
+        else if (key == QStringLiteral("keychain")) status.keychain = value;
     }
     return status;
 }
@@ -243,6 +244,12 @@ QString credentialStoreStatusText(const CredentialStoreStatus &status)
         if (value == QStringLiteral("available")) return QStringLiteral("可用（锁定状态未知）");
         return QStringLiteral("不可用");
     };
+
+    if (status.active == QStringLiteral("keychain")) {
+        return QStringLiteral("macOS 钥匙串：%1\n\n%2").arg(stateLabel(status.keychain),
+            status.usable ? QStringLiteral("是否允许读取单条凭据，由钥匙串的访问控制决定。")
+                          : QStringLiteral("请在本机解锁登录钥匙串后重试。"));
+    }
 
     return QStringLiteral("当前：%1（%2）\nKDE Wallet：%3\nGNOME Secret Service：%4\n\n%5")
         .arg(backendLabel(status.active),

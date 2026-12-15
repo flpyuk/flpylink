@@ -10,7 +10,8 @@ import tempfile
 command = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     home = Path(tmp)
-    profiles = home / "data" / "remmina"
+    data = home / "Library" / "Application Support" if sys.platform == "darwin" else home / "data"
+    profiles = data / "remmina"
     profiles.mkdir(parents=True)
     (home / "config").mkdir()
     profile = profiles / "agent-test.remmina"
