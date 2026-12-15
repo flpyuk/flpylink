@@ -97,7 +97,7 @@ QJsonArray tools()
         QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
     result.append(tool(QStringLiteral("file_list"),
-        QStringLiteral("Start an FTP/SFTP listing in an authorized tab. Returns job_id; use file_status for entries. Defaults to the authorized directory."),
+        QStringLiteral("List an approved FTP/SFTP directory (default: its root). Poll file_status with job_id for up to 250 entries. If truncated=true, omitted names may still exist; check a known path with file_stat."),
         schema({QStringLiteral("tab_id")}, {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}}), true));
     result.append(tool(QStringLiteral("file_stat"),
         QStringLiteral("Start a metadata query on a path in an authorized FTP/SFTP tab; use file_status for the result."),
@@ -117,13 +117,13 @@ QJsonArray tools()
                  {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
     }
     result.append(tool(QStringLiteral("file_upload_tree"),
-        QStringLiteral("Recursively upload the contents of an approved local directory to a directory in this authorized FTP/SFTP tab. One job_id; poll file_status or use file_cancel. Preserves empty folders, never deletes extras, skips existing files unless overwrite is true. Set preview=true for read-only preflight; poll its job_id with file_status and inspect the resolved paths and conflicts before applying. Symlinks are not followed. Check tools/list for availability and keep the GUI and MCP helper on the same release."),
+        QStringLiteral("Upload an approved local directory's contents into this FTP/SFTP tab. Use preview=true first; poll file_status with job_id and check local_path, resolved_remote_path and conflicts before applying. Cancel with file_cancel. Preserves empty folders, never deletes extras or follows symlinks, skips existing files unless overwrite=true."),
         schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
             {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
              {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute local directory within the directory approved in this tab. The selected folder's contents are uploaded."))},
              {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
     result.append(tool(QStringLiteral("file_download_tree"),
-        QStringLiteral("Recursively download a directory from an authorized live FTP/SFTP tab to an approved local directory. One job_id; poll file_status or use file_cancel. Preserves empty folders, never deletes extras, skips existing files unless overwrite is true. Set preview=true for read-only preflight; poll its job_id with file_status and inspect the resolved paths and conflicts before applying. Symlinks are not followed. Check tools/list for availability and keep the GUI and MCP helper on the same release."),
+        QStringLiteral("Download this FTP/SFTP directory's contents into an approved local directory. Use preview=true first; poll file_status with job_id and check local_path, resolved_remote_path and conflicts before applying. Cancel with file_cancel. Preserves empty folders, never deletes extras or follows symlinks, skips existing files unless overwrite=true."),
         schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
             {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
              {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute destination directory inside the directory approved in this tab. The selected remote directory's contents are downloaded into it."))},

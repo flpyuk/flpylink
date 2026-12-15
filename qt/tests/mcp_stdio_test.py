@@ -77,7 +77,10 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     no_host = by_id[10]["result"]
     assert no_host["isError"] and not no_host["structuredContent"]["ok"]
     assert no_host["structuredContent"]["reason_code"] == "desktop_unavailable"
-    tab_spec = next(tool for tool in by_id[3]["result"]["tools"] if tool["name"] == "tab_list")
-    assert all(field in tab_spec["description"] for field in
+    descriptions = {tool["name"]: tool["description"] for tool in by_id[3]["result"]["tools"]}
+    assert all(field in descriptions["tab_list"] for field in
                ("file_agent_allowed", "file_agent_local_allowed", "file_agent_remote_root", "file_agent_local_root"))
+    assert all(hint in descriptions["file_list"] for hint in ("250", "truncated", "file_stat"))
+    for name in ("file_upload_tree", "file_download_tree"):
+        assert all(hint in descriptions[name] for hint in ("preview", "file_status", "local_path", "resolved_remote_path"))
 print("FlpyLink MCP stdio smoke test passed")
