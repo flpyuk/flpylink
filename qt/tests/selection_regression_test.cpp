@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include <QAbstractItemDelegate>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -8,8 +9,11 @@
 #include <QListWidget>
 #include <QLineEdit>
 #include <QLabel>
+#include <QPainter>
 #include <QPalette>
 #include <QPushButton>
+#include <QStandardItemModel>
+#include <QStyleOptionViewItem>
 #include <QTemporaryDir>
 
 int main(int argc, char **argv)
@@ -127,6 +131,41 @@ int main(int argc, char **argv)
         }
     }
     if (!filteredRegression) return 10;
+
+    // Compare the delegate against itself, not a platform-specific golden image.
+    // At 480px the old split view painted a badge and an icon but lost the name.
+    window.resize(480, 600);
+    QCoreApplication::processEvents();
+    const auto first = connections->model()->index(0, 0);
+    if (!first.data(Qt::ToolTipRole).toString().contains(QStringLiteral("Regression"))
+        || !first.data(Qt::AccessibleDescriptionRole).toString().contains(QStringLiteral("ARM")))
+        return 16;
+    QStandardItemModel sample(1, connections->model()->columnCount());
+    for (int i = 0; i < sample.columnCount(); ++i)
+        sample.setData(sample.index(0, i), first.siblingAtColumn(i).data());
+    QStyleOptionViewItem option;
+    option.initFrom(connections);
+    option.rect = QRect(QPoint(), connections->visualRect(first).size());
+    if (option.rect.isEmpty()) return 17;
+    auto render = [&](bool focused) {
+        option.state = QStyle::State_Enabled | QStyle::State_Selected;
+        if (focused) option.state |= QStyle::State_HasFocus;
+        QImage image(option.rect.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        connections->itemDelegate()->paint(&painter, option, sample.index(0, 0));
+        painter.end();
+        return image;
+    };
+    const QImage normalCard = render(false);
+    if (normalCard == render(true)) return 18;
+    sample.setData(sample.index(0, 0), QStringLiteral("Workstation"));
+    if (normalCard == render(false)) return 19;
+    const auto *delegate = connections->itemDelegate();
+    const auto normalSize = delegate->sizeHint(option, first);
+    option.font.setPointSize(qMax(20, option.font.pointSize() + 8));
+    option.fontMetrics = QFontMetrics(option.font);
+    if (delegate->sizeHint(option, first).height() <= normalSize.height()) return 20;
 
     if (!screenshot.isEmpty()) {
         for (auto *filter : window.findChildren<QListWidget *>())

@@ -54,6 +54,7 @@
 #include <QTreeWidget>
 #include <QHBoxLayout>
 #include <QTimer>
+#include <QTextDocument>
 #include <QUuid>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -122,10 +123,32 @@ class ConnectionCardDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
+    // Layout and painting must agree when the desktop uses a larger font.
+    struct Metrics {
+        QFont title, detail, tag;
+        int headingHeight, detailHeight, tagHeight;
+
+        explicit Metrics(const QFont &font) : title(font), detail(font), tag(font)
+        {
+            title.setBold(true);
+            if (font.pointSizeF() > 0) {
+                title.setPointSizeF(font.pointSizeF() + 0.8);
+                detail.setPointSizeF(qMax(8.0, font.pointSizeF() - 0.5));
+                tag.setPointSizeF(qMax(7.5, font.pointSizeF() - 1.0));
+            }
+            headingHeight = qMax(24, QFontMetrics(title).height() + 4);
+            detailHeight = qMax(22, QFontMetrics(detail).height() + 2);
+            tagHeight = qMax(20, QFontMetrics(tag).height() + 6);
+        }
+    };
+
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         const QString labels = index.sibling(index.row(), ProfileModel::LabelsColumn).data().toString();
-        return QSize(option.rect.width(), labels.trimmed().isEmpty() ? 78 : 104);
+        const Metrics metrics(option.font);
+        const int rows = metrics.headingHeight + 4 + metrics.detailHeight
+            + (labels.trimmed().isEmpty() ? 0 : 4 + metrics.tagHeight);
+        return QSize(option.rect.width(), 6 + 2 * 11 + rows);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -147,7 +170,7 @@ public:
         };
         const QColor background = tinted(base, highlight, selected ? 0.13 : hovered ? 0.055 : 0.0);
         const QColor lineColor = selected || focused ? highlight
-            : tinted(base, option.palette.mid().color(), hovered ? 0.8 : 0.48);
+            : tinted(base, option.palette.text().color(), hovered ? 0.28 : 0.13);
         painter->setPen(QPen(lineColor, selected || focused ? 1.5 : 1.0));
         painter->setBrush(background);
         painter->drawRoundedRect(card, 11, 11);
@@ -157,19 +180,23 @@ public:
             painter->setBrush(highlight);
             painter->drawRoundedRect(QRect(card.left() + 1, card.center().y() - 13, 3, 26), 1.5, 1.5);
         }
-        if (focused && !selected) {
+        if (focused) {
             painter->setBrush(Qt::NoBrush);
             painter->setPen(QPen(highlight, 1, Qt::DotLine));
-            painter->drawRoundedRect(card.adjusted(3, 3, -3, -3), 8, 8);
+            painter->drawRoundedRect(card.adjusted(5, 4, -5, -4), 8, 8);
         }
 
-        const QRect iconTile(card.left() + 13, card.center().y() - 22, 44, 44);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(tinted(base, highlight, selected ? 0.23 : 0.10));
-        painter->drawRoundedRect(iconTile, 10, 10);
-        QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-        if (icon.isNull()) icon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
-        icon.paint(painter, iconTile.adjusted(10, 10, -10, -10));
+        // In a narrow split view, keep the name and endpoint, not the decorative tile.
+        const bool showIcon = card.width() >= 90 + 16 * option.fontMetrics.horizontalAdvance(QLatin1Char('M'));
+        if (showIcon) {
+            const QRect iconTile(card.left() + 13, card.center().y() - 22, 44, 44);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(tinted(base, highlight, selected ? 0.23 : 0.10));
+            painter->drawRoundedRect(iconTile, 10, 10);
+            QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            if (icon.isNull()) icon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
+            icon.paint(painter, iconTile.adjusted(10, 10, -10, -10));
+        }
 
         const QString name = index.data(Qt::DisplayRole).toString();
         const QString group = index.sibling(index.row(), ProfileModel::GroupColumn).data().toString();
@@ -178,61 +205,63 @@ public:
         const QString protocol = index.sibling(index.row(), ProfileModel::ProtocolColumn).data().toString();
         const QString lastUsed = index.sibling(index.row(), ProfileModel::LastUsedColumn).data().toString();
 
-        const int textLeft = iconTile.right() + 13;
-        const int rightPadding = 14;
-        QFont titleFont = option.font;
-        titleFont.setBold(true);
-        titleFont.setPointSizeF(titleFont.pointSizeF() + 0.8);
-        painter->setFont(titleFont);
+        const Metrics metrics(option.font);
+        const int textLeft = card.left() + (showIcon ? 69 : 14);
+        const int right = card.right() - 14;
+        const int bodyWidth = right - textLeft;
+        const int protocolWidth = option.fontMetrics.horizontalAdvance(protocol);
+        const bool compactSftp = protocol == ProfileModel::tr("SFTP-Only")
+            && protocolWidth + 12 > bodyWidth * 2 / 5;
+        const QString badgeText = compactSftp ? QStringLiteral("SFTP") : protocol;
+        const int badgeWidth = qMin(bodyWidth / 2,
+                                    qMax(54, option.fontMetrics.horizontalAdvance(badgeText) + 20));
+        const QRect titleRect(textLeft, card.top() + 11, bodyWidth - badgeWidth - 10,
+                              metrics.headingHeight);
+        painter->setFont(metrics.title);
         painter->setPen(option.palette.text().color());
-        const QFontMetrics titleMetrics(titleFont);
-        const int badgeWidth = qMax(54, option.fontMetrics.horizontalAdvance(protocol) + 20);
-        QRect titleRect(textLeft, card.top() + 10,
-                        card.right() - textLeft - badgeWidth - 24, 24);
+        const QFontMetrics titleMetrics(metrics.title);
         painter->drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
                           titleMetrics.elidedText(name, Qt::ElideRight, titleRect.width()));
 
-        QFont detailFont = option.font;
-        detailFont.setPointSizeF(qMax(8.0, detailFont.pointSizeF() - 0.5));
-        painter->setFont(detailFont);
-        painter->setPen(option.palette.placeholderText().color());
+        painter->setFont(metrics.detail);
+        painter->setPen(tinted(background, option.palette.text().color(), 0.74));
         QString detail = server;
         if (!group.isEmpty())
             detail += QStringLiteral("  ·  ") + group;
         if (!lastUsed.isEmpty())
             detail += QStringLiteral("  ·  ") + lastUsed;
-        const QFontMetrics detailMetrics(detailFont);
-        QRect detailRect(textLeft, card.top() + 38, card.right() - textLeft - rightPadding, 22);
+        const QFontMetrics detailMetrics(metrics.detail);
+        const QRect detailRect(textLeft, titleRect.bottom() + 5, bodyWidth, metrics.detailHeight);
         painter->drawText(detailRect, Qt::AlignVCenter | Qt::AlignLeft,
                           detailMetrics.elidedText(detail, Qt::ElideRight, detailRect.width()));
 
         if (!labels.trimmed().isEmpty()) {
-            QFont tagFont = detailFont;
-            tagFont.setPointSizeF(qMax(7.5, tagFont.pointSizeF() - 0.5));
-            painter->setFont(tagFont);
-            const QFontMetrics tagMetrics(tagFont);
+            painter->setFont(metrics.tag);
+            const QFontMetrics tagMetrics(metrics.tag);
             int x = textLeft;
-            const int y = card.top() + 64;
-            const int height = 20;
-            const int right = card.right() - rightPadding;
             const QStringList tags = labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
             for (const QString &rawTag : tags) {
                 const QString tag = rawTag.trimmed();
                 if (tag.isEmpty()) continue;
-                const int width = tagMetrics.horizontalAdvance(tag) + 18;
-                if (x + width > right) break;
-                QRect tagRect(x, y, width, height);
+                const int available = right - x - 18;
+                if (available <= 0) break;
+                const int textWidth = tagMetrics.horizontalAdvance(tag);
+                const QString visibleTag = textWidth <= available ? tag
+                    : tagMetrics.elidedText(tag, Qt::ElideRight, available);
+                if (visibleTag.isEmpty() || visibleTag == QStringLiteral("…")) break;
+                const int width = qMin(textWidth, available) + 18;
+                const QRect tagRect(x, detailRect.bottom() + 5, width, metrics.tagHeight);
                 const QColor tagBackground = tinted(base, highlight, selected ? 0.17 : 0.075);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(tagBackground);
                 painter->drawRoundedRect(tagRect, 9, 9);
                 painter->setPen(option.palette.text().color());
-                painter->drawText(tagRect, Qt::AlignCenter, tag);
+                painter->drawText(tagRect, Qt::AlignCenter, visibleTag);
                 x += width + 6;
             }
         }
 
-        QRect badge(card.right() - badgeWidth - rightPadding, card.top() + 10, badgeWidth, 24);
+        const QRect badge(right - badgeWidth, titleRect.top(), badgeWidth, metrics.headingHeight);
         QColor badgeColor = option.palette.alternateBase().color();
         if (selected)
             badgeColor = tinted(base, highlight, 0.25);
@@ -241,7 +270,8 @@ public:
         painter->drawRoundedRect(badge, 12, 12);
         painter->setPen(option.palette.text().color());
         painter->setFont(option.font);
-        painter->drawText(badge, Qt::AlignCenter, protocol);
+        painter->drawText(badge, Qt::AlignCenter,
+                          option.fontMetrics.elidedText(badgeText, Qt::ElideRight, badgeWidth - 12));
         painter->restore();
     }
 };
@@ -387,14 +417,19 @@ void MainWindow::setupUi()
     m_groups = new QListWidget(groupsPane);
     m_groups->setAccessibleName(tr("连接分组"));
     m_groups->setFrameShape(QFrame::NoFrame);
+    m_groups->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_groups->setTextElideMode(Qt::ElideRight);
     groupsLayout->addWidget(m_groups, 1);
     groupsLayout->addWidget(new QLabel(tr("标签"), groupsPane));
     m_tags = new QListWidget(groupsPane);
     m_tags->setAccessibleName(tr("连接标签"));
     m_tags->setFrameShape(QFrame::NoFrame);
+    m_tags->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tags->setTextElideMode(Qt::ElideRight);
     groupsLayout->addWidget(m_tags, 1);
 
     auto *contentPane = new QWidget(splitter);
+    contentPane->setMinimumWidth(276);
     auto *contentLayout = new QVBoxLayout(contentPane);
     contentLayout->setContentsMargins(12, 10, 12, 12);
     contentLayout->setSpacing(10);
@@ -527,6 +562,7 @@ void MainWindow::updateGroups()
     for (const QString &group : m_model->groups()) {
         auto *item = new QListWidgetItem(QIcon::fromTheme("folder"), group);
         item->setData(Qt::UserRole, group);
+        item->setToolTip(Qt::convertFromPlainText(group));
         m_groups->addItem(item);
     }
     m_groups->setCurrentRow(0);
@@ -538,6 +574,7 @@ void MainWindow::updateGroups()
     for (const QString &label : m_model->labels()) {
         auto *item = new QListWidgetItem(QIcon::fromTheme("tag"), label);
         item->setData(Qt::UserRole, label);
+        item->setToolTip(Qt::convertFromPlainText(label));
         m_tags->addItem(item);
     }
     m_tags->setCurrentRow(0);
@@ -649,7 +686,6 @@ void MainWindow::updateStatus()
     const auto connectionCount = tr("%1 个连接").arg(m_proxy->rowCount());
     m_connectionCount->setText(m_proxy->rowCount() == m_model->rowCount()
         ? connectionCount : tr("%1 / %2 个连接").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
-    statusBar()->showMessage(connectionCount);
 
     bool globalMenu = false;
     if (auto *iface = QDBusConnection::sessionBus().interface()) {
