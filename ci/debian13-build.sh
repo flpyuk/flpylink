@@ -4,7 +4,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get -o Acquire::Retries=5 update
 apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
-  build-essential cmake pkg-config dpkg-dev file \
+  build-essential cmake pkg-config dpkg-dev file python3 dbus-bin dbus-daemon \
   qt6-base-dev qt6-base-dev-tools \
   libkf6kio-dev libkf6coreaddons-dev kio6 kio-extras \
   libqtermwidget-dev qtermwidget-data \
@@ -21,8 +21,8 @@ cmake -S qt -B build-debian13 \
   -DREMMINA_FREERDP_DEPS=/nonexistent \
   -DREMMINA_VNC_DEPS=/nonexistent \
   -DREMMINA_SECRET_DEPS=/nonexistent
-cmake --build build-debian13 -j"$(nproc)"
-ctest --test-dir build-debian13 --output-on-failure
+cmake --build build-debian13 -j"${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}"
+bash ci/test-linux.sh build-debian13
 ./packaging/build-deb.sh build-debian13 dist
 
 dpkg-deb --info dist/*.deb

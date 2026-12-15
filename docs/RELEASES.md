@@ -16,6 +16,28 @@ New builds produce `flpylink_VERSION_amd64.deb` (Debian 13) and `flpylink-VERSIO
 
 The source tree remains the authoritative source for license and build instructions. Release packages must not silently bundle credentials, user profiles or machine-specific configuration.
 
+## Release checklist
+
+1. Set the Qt project version and `PKGBUILD` version/revision together. Refresh
+   `.SRCINFO` on Arch with `makepkg --printsrcinfo > .SRCINFO`; run
+   `bash ci/linux-packages.sh metadata`. Do not reuse a published version.
+2. Commit the candidate. Run **FlpyLink Linux CI/CD → Run workflow** on its
+   branch, **without a tag**, or run the same checks locally with Docker:
+   ```bash
+   export FLPYLINK_DIST="$(mktemp -d)"
+   CMAKE_BUILD_PARALLEL_LEVEL=2 bash ci/linux-packages.sh check
+   bash ci/linux-packages.sh verify
+   ```
+   Append `debian13` or `archlinux` for one target. Builds read only tracked
+   files at HEAD. Use a fresh output directory; no host packages are installed.
+3. Require both build and both fresh-install jobs to pass. Download the two
+   packages and both SHA-256 files from **that run**, not a previous build
+   with the same filename. Use `FLPYLINK_DIST=/path/to/files bash ci/linux-packages.sh verify`
+   to check the four files. Confirm the Qt UI and AI workflows on that commit.
+4. Only an explicitly approved **push of a matching version tag** publishes
+   after those checks. Pull requests, branch pushes and manual runs never
+   publish, even if a manual run selects a tag.
+
 ## First release
 
 - [v0.16.0 release notes](releases/v0.16.0.md)

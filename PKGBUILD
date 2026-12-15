@@ -23,6 +23,7 @@ makedepends=(
   'cmake'
   'ninja'
 )
+checkdepends=('python' 'dbus')
 provides=("remmina-qt=$pkgver")
 conflicts=('remmina-qt' 'remmina')
 replaces=('remmina-qt')
@@ -48,7 +49,7 @@ build() {
 }
 
 check() {
-  ctest --test-dir "$srcdir/build" --output-on-failure
+  bash "$startdir/ci/test-linux.sh" "$srcdir/build"
 }
 
 package() {
