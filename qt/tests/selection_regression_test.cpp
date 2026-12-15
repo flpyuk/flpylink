@@ -8,6 +8,7 @@
 #include <QListWidget>
 #include <QLineEdit>
 #include <QLabel>
+#include <QPalette>
 #include <QPushButton>
 #include <QTemporaryDir>
 
@@ -23,6 +24,24 @@ int main(int argc, char **argv)
         return 2;
 
     QApplication app(argc, argv);
+    const QString screenshot = qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_SCREENSHOT");
+    if (!screenshot.isEmpty()) {
+        const int fontSize = qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_FONT_PT");
+        if (fontSize > 0) {
+            QFont font = app.font();
+            font.setPointSize(fontSize);
+            app.setFont(font);
+        }
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_DARK")) {
+            // Exercise a dark palette even on a headless, light-only test host.
+            QPalette dark(QColor(48, 51, 56));
+            dark.setColor(QPalette::Base, QColor(35, 38, 42));
+            dark.setColor(QPalette::AlternateBase, QColor(56, 61, 68));
+            dark.setColor(QPalette::Highlight, QColor(82, 166, 218));
+            dark.setColor(QPalette::HighlightedText, Qt::black);
+            app.setPalette(dark);
+        }
+    }
     {
         MainWindow emptyWindow(QStringLiteral("/bin/true"));
         emptyWindow.show();
@@ -34,6 +53,16 @@ int main(int argc, char **argv)
         return 3;
     profile.write("[remmina]\nname=Regression\ngroup=Lab\nlabels=生产,ARM\nserver=example.invalid\nprotocol=SSH\n");
     profile.close();
+    if (!screenshot.isEmpty() && qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_MULTI")) {
+        QFile longProfile(QDir(profileDir).filePath("long.remmina"));
+        QFile simpleProfile(QDir(profileDir).filePath("simple.remmina"));
+        if (!longProfile.open(QIODevice::WriteOnly) || !simpleProfile.open(QIODevice::WriteOnly))
+            return 15;
+        longProfile.write("[remmina]\nname=静态资源同步 · 上海研发中心 / 预发布环境 · 长名称连接测试\n"
+                          "group=Web\nlabels=非常长的标签用于验证窄窗口省略显示与可访问性,验证,美术,素材,归档\n"
+                          "server=assets-stage.example.invalid\nprotocol=SFTP\n");
+        simpleProfile.write("[remmina]\nname=Workstation\nserver=workstation.invalid\nprotocol=RDP\n");
+    }
 
     MainWindow window(QStringLiteral("/bin/true"));
     QListView *connections = nullptr;
@@ -99,14 +128,18 @@ int main(int argc, char **argv)
     }
     if (!filteredRegression) return 10;
 
-    const QString screenshot = qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_SCREENSHOT");
     if (!screenshot.isEmpty()) {
+        for (auto *filter : window.findChildren<QListWidget *>())
+            filter->setCurrentRow(0);
         bool hasWidth = false;
         const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_WIDTH", &hasWidth);
         window.resize(hasWidth ? width : 900, 600);
         window.setWindowTitle(QStringLiteral("FlpyLink — UI fixture"));
         connections->setCurrentIndex(connections->model()->index(0, 0));
-        connections->setFocus();
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_UNFOCUSED"))
+            search->setFocus();
+        else
+            connections->setFocus();
         QCoreApplication::processEvents();
         if (!window.grab().save(screenshot)) return 14;
     }
