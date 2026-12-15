@@ -97,14 +97,23 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     auto *credentialsLayout = new QVBoxLayout(credentials);
     auto *credentialsForm = new QFormLayout;
     m_credentialBackend = new QComboBox(credentials);
+#if defined(Q_OS_MACOS)
+    m_credentialBackend->addItem(tr("macOS 钥匙串"), QStringLiteral("auto"));
+    m_credentialBackend->setEnabled(false);
+#else
     m_credentialBackend->addItem(tr("自动选择（推荐）"), QStringLiteral("auto"));
     m_credentialBackend->addItem(tr("KDE Wallet"), QStringLiteral("kwallet"));
     m_credentialBackend->addItem(tr("GNOME Secret Service"), QStringLiteral("secret-service"));
+#endif
     credentialsForm->addRow(tr("密码存储"), m_credentialBackend);
     credentialsLayout->addLayout(credentialsForm);
 
     auto *credentialHint = new QLabel(
+#if defined(Q_OS_MACOS)
+        tr("密码与私钥口令保存在 macOS 钥匙串。后台 AI 请求不会弹出解锁对话框。"),
+#else
         tr("自动模式会优先使用当前桌面的原生钱包。强制选择某个后端后，FlpyLink 不会静默写入另一个后端。"),
+#endif
         credentials);
     credentialHint->setWordWrap(true);
     credentialsLayout->addWidget(credentialHint);

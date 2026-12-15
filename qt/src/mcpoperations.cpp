@@ -18,7 +18,11 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#if defined(Q_OS_MACOS)
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>

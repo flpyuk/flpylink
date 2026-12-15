@@ -1,0 +1,49 @@
+name: FlpyLink macOS candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Native macOS architecture
+        type: choice
+        default: Apple Silicon
+        options:
+          - Apple Silicon
+          - Intel
+
+permissions:
+  contents: read
+
+jobs:
+  macos-candidate:
+    runs-on: ${{ inputs.architecture == 'Intel' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 100
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check CPU and provision native dependencies
+        env:
+          REQUESTED: ${{ inputs.architecture }}
+        run: |
+          if [[ "$REQUESTED" == Intel ]]; then test "$(uname -m)" = x86_64; else test "$(uname -m)" = arm64; fi
+          brew install cmake ninja pkgconf lftp openssh
+          export FLPYLINK_MACOS_PREFIX="$RUNNER_TEMP/flpylink-craft"
+          printf '%s\n' "FLPYLINK_MACOS_PREFIX=$FLPYLINK_MACOS_PREFIX" >> "$GITHUB_ENV"
+          bash ci/provision-macos.sh "$FLPYLINK_MACOS_PREFIX"
+
+      - name: Build, test and package the native Qt distribution
+        run: bash packaging/build-macos.sh "$GITHUB_WORKSPACE/dist/macos"
+
+      - name: Retain internal DMG for testers (not a release)
+        uses: actions/upload-artifact@v7
+        with:
+          name: flpylink-macos-${{ runner.arch }}-internal
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.sha256
+          if-no-files-found: error

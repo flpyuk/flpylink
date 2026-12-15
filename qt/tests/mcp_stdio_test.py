@@ -10,7 +10,8 @@ import tempfile
 command = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     home = Path(tmp)
-    profiles = home / "data" / "remmina"
+    # The production legacy fallback works on both XDG and Cocoa.
+    profiles = home / ".local" / "share" / "remmina"
     profiles.mkdir(parents=True)
     (home / "config").mkdir()
     profile = profiles / "agent-test.remmina"

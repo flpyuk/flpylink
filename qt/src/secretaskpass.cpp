@@ -1,4 +1,8 @@
+#if defined(__APPLE__)
+#include <Security/Security.h>
+#else
 #include <libsecret/secret.h>
+#endif
 
 #include <QApplication>
 #include <QByteArray>
@@ -29,6 +33,134 @@
 #include <cstring>
 #include <optional>
 
+static bool isScopedPassphraseKey(const QByteArray &key)
+{
+    const QByteArray prefix = QByteArrayLiteral("ssh_passphrase:");
+    if (!key.startsWith(prefix) || key.size() != prefix.size() + 64) return false;
+    for (qsizetype i = prefix.size(); i < key.size(); ++i)
+        if (!((key.at(i) >= '0' && key.at(i) <= '9') ||
+              (key.at(i) >= 'a' && key.at(i) <= 'f')))
+            return false;
+    return true;
+}
+
+static bool allowedSecretKey(const QByteArray &key)
+{
+    return isScopedPassphraseKey(key) || key == QByteArrayLiteral("password") ||
+           key == QByteArrayLiteral("ssh_passphrase") ||
+           key == QByteArrayLiteral("gateway_password");
+}
+
+#if defined(Q_OS_MACOS)
+// Login Keychain (not an iCloud/Data Protection access group). The helper is
+// the only process that retrieves passwords. An automated SSH operation never
+// triggers a Keychain unlock/access dialog.
+namespace {
+constexpr char keychainService[] = "uk.flpy.FlpyLink.credentials";
+
+class KeychainInteraction {
+public:
+    KeychainInteraction()
+        : required(qEnvironmentVariableIsSet("REMMINA_ASKPASS_NO_PROMPT"))
+    {
+        if (required)
+            configured = SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess &&
+                         SecKeychainSetUserInteractionAllowed(false) == errSecSuccess;
+    }
+    ~KeychainInteraction()
+    {
+        if (required && configured) SecKeychainSetUserInteractionAllowed(previous);
+    }
+    explicit operator bool() const { return configured; }
+private:
+    bool required;
+    bool configured = !required;
+    Boolean previous = true;
+};
+
+QByteArray keychainAccount(const QByteArray &path, const QByteArray &key)
+{
+    // Length prefix makes the profile/key namespace unambiguous. Paths and
+    // private-key scope hashes are metadata, not passphrases.
+    return QByteArray::number(path.size()) + ':' + path + key;
+}
+
+OSStatus findKeychainItem(SecKeychainRef keychain, const QByteArray &account,
+                          UInt32 *length, void **data, SecKeychainItemRef *item)
+{
+    return SecKeychainFindGenericPassword(keychain, sizeof(keychainService) - 1, keychainService,
+                                          UInt32(account.size()), account.constData(), length, data, item);
+}
+}
+
+static QByteArray lookupSecret(const QByteArray &path, const QByteArray &key)
+{
+    if (path.isEmpty() || !allowedSecretKey(key)) return {};
+    const KeychainInteraction interaction;
+    SecKeychainRef keychain = nullptr;
+    if (!interaction || SecKeychainCopyDefault(&keychain) != errSecSuccess) return {};
+    UInt32 length = 0;
+    void *data = nullptr;
+    const OSStatus status = findKeychainItem(keychain, keychainAccount(path, key), &length, &data, nullptr);
+    const QByteArray result = status == errSecSuccess && data
+        ? QByteArray(static_cast<const char *>(data), qsizetype(length)) : QByteArray();
+    if (data) SecKeychainItemFreeContent(nullptr, data);
+    CFRelease(keychain);
+    return result;
+}
+
+static bool storeSecret(const QByteArray &path, const QByteArray &key, const QByteArray &value)
+{
+    if (path.isEmpty() || !allowedSecretKey(key) || value.isEmpty()) return false;
+    const KeychainInteraction interaction;
+    SecKeychainRef keychain = nullptr;
+    if (!interaction || SecKeychainCopyDefault(&keychain) != errSecSuccess) return false;
+    const auto account = keychainAccount(path, key);
+    SecKeychainItemRef existing = nullptr;
+    OSStatus status = findKeychainItem(keychain, account, nullptr, nullptr, &existing);
+    if (status == errSecSuccess && existing) {
+        status = SecKeychainItemModifyAttributesAndData(existing, nullptr, UInt32(value.size()), value.constData());
+    } else if (status == errSecItemNotFound) {
+        status = SecKeychainAddGenericPassword(keychain, sizeof(keychainService) - 1, keychainService,
+                                               UInt32(account.size()), account.constData(),
+                                               UInt32(value.size()), value.constData(), nullptr);
+    }
+    if (existing) CFRelease(existing);
+    CFRelease(keychain);
+    return status == errSecSuccess;
+}
+
+static bool deleteSecret(const QByteArray &path, const QByteArray &key)
+{
+    if (path.isEmpty() || !allowedSecretKey(key)) return false;
+    const KeychainInteraction interaction;
+    SecKeychainRef keychain = nullptr;
+    if (!interaction || SecKeychainCopyDefault(&keychain) != errSecSuccess) return false;
+    SecKeychainItemRef item = nullptr;
+    OSStatus status = findKeychainItem(keychain, keychainAccount(path, key), nullptr, nullptr, &item);
+    if (status == errSecSuccess && item) status = SecKeychainItemDelete(item);
+    if (item) CFRelease(item);
+    CFRelease(keychain);
+    return status == errSecSuccess || status == errSecItemNotFound;
+}
+
+static void printBackendStatus()
+{
+    auto state = "unavailable";
+    bool usable = false;
+    SecKeychainRef keychain = nullptr;
+    if (SecKeychainCopyDefault(&keychain) == errSecSuccess) {
+        SecKeychainStatus status = 0;
+        if (SecKeychainGetStatus(keychain, &status) == errSecSuccess) {
+            usable = status & kSecUnlockStateStatus;
+            state = usable ? "ready" : "locked";
+        }
+        CFRelease(keychain);
+    }
+    std::printf("selected=keychain\nactive=keychain\nusable=%d\nkeychain=%s\n", usable ? 1 : 0, state);
+    std::fflush(stdout);
+}
+#else
 static const SecretSchema remminaSecretSchema = {
     "org.remmina.Password", SECRET_SCHEMA_NONE,
     {
@@ -234,24 +366,6 @@ static QByteArray lookupSecret(const QByteArray &path, const QByteArray &key)
     return {};
 }
 
-static bool isScopedPassphraseKey(const QByteArray &key)
-{
-    const QByteArray prefix = QByteArrayLiteral("ssh_passphrase:");
-    if (!key.startsWith(prefix) || key.size() != prefix.size() + 64) return false;
-    for (qsizetype i = prefix.size(); i < key.size(); ++i)
-        if (!((key.at(i) >= '0' && key.at(i) <= '9') ||
-              (key.at(i) >= 'a' && key.at(i) <= 'f')))
-            return false;
-    return true;
-}
-
-static bool allowedSecretKey(const QByteArray &key)
-{
-    return isScopedPassphraseKey(key) || key == QByteArrayLiteral("password") ||
-           key == QByteArrayLiteral("ssh_passphrase") ||
-           key == QByteArrayLiteral("gateway_password");
-}
-
 static bool storeLibsecret(const QByteArray &path, const QByteArray &key, const QByteArray &value)
 {
     GError *error = nullptr;
@@ -379,6 +493,8 @@ static void printBackendStatus()
     std::fflush(stdout);
 }
 
+#endif
+
 static bool copyProfileSecrets(const QByteArray &sourcePath, const QByteArray &targetPath)
 {
     if (sourcePath.isEmpty() || targetPath.isEmpty())
@@ -462,6 +578,7 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
         printBackendStatus();
         return 0;
     }
+#if !defined(Q_OS_MACOS)
     if (argc > 1 && std::strcmp(argv[1], "--check-kwallet") == 0)
         return lookupKWallet(profilePath, requestedKey).isEmpty() ? 1 : 0;
     if (argc > 1 && std::strcmp(argv[1], "--check-libsecret") == 0)
@@ -472,8 +589,14 @@ static std::optional<int> runWithoutGui(int argc, char **argv, const QByteArray 
         const QByteArray legacy = lookupLibsecret(profilePath, requestedKey);
         return !legacy.isEmpty() && storeKWallet(profilePath, requestedKey, legacy) ? 0 : 1;
     }
-    if (argc > 1 && std::strcmp(argv[1], "--check") == 0)
+#endif
+    if (argc > 1 && std::strcmp(argv[1], "--check") == 0) {
+#if defined(Q_OS_MACOS)
+        // Merely opening a saved profile must not display a Keychain prompt.
+        qputenv("REMMINA_ASKPASS_NO_PROMPT", "1");
+#endif
         return lookupSecret(profilePath, requestedKey).isEmpty() ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "--lookup") == 0) {
         const QByteArray secret = lookupSecret(profilePath, requestedKey);
         if (secret.isEmpty())
@@ -596,7 +719,11 @@ int main(int argc, char **argv)
     layout->addWidget(input);
     QCheckBox *remember = nullptr;
     if (promptKey == QByteArrayLiteral("ssh_passphrase") && !profilePath.isEmpty()) {
+#if defined(Q_OS_MACOS)
+        remember = new QCheckBox(QObject::tr("将此私钥口令存到 macOS 钥匙串"), &dialog);
+#else
         remember = new QCheckBox(QObject::tr("记住此私钥口令（KWallet / Secret Service）"), &dialog);
+#endif
         remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
         remember->setChecked(preferRememberPassphrase(profilePath));
         layout->addWidget(remember);

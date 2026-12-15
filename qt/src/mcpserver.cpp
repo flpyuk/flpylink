@@ -3,6 +3,7 @@
 // only the privileges of the desktop user who explicitly launches this process.
 #include "profileconnection.h"
 #include "mcpoperations.h"
+#include "macosruntime.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -209,7 +210,14 @@ QJsonObject resultText(const QString &value, bool error = false)
 // client must never silently create an independent PTY if that host fails.
 bool graphicalEnvironment()
 {
+#if defined(Q_OS_MACOS)
+    // An Aqua login does not export DISPLAY. Respect an explicitly offscreen
+    // test, and only auto-start the host when a session bus is available.
+    return qEnvironmentVariable("QT_QPA_PLATFORM") != QStringLiteral("offscreen") &&
+           QDBusConnection::sessionBus().isConnected();
+#else
     return !qEnvironmentVariableIsEmpty("DISPLAY") || !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+#endif
 }
 
 bool desktopHostPresent()
@@ -225,7 +233,12 @@ bool ensureDesktopHost()
 {
     if (!desktopHostPresent()) {
         if (!graphicalEnvironment() || !QDBusConnection::sessionBus().isConnected()) return false;
-        const QString app = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("remmina-qt"));
+        const QDir origin(QCoreApplication::applicationDirPath());
+        QString app = origin.filePath(QStringLiteral("remmina-qt"));
+#if defined(Q_OS_MACOS)
+        if (!QFileInfo(app).isExecutable())
+            app = origin.filePath(QStringLiteral("remmina-qt.app/Contents/MacOS/remmina-qt"));
+#endif
         if (!QFileInfo(app).isExecutable()) return false;
         QProcess child;
         child.setProgram(app);
@@ -639,6 +652,9 @@ private:
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+#if defined(Q_OS_MACOS)
+    FlpyMacRuntime::prepare();
+#endif
     app.setApplicationName(QStringLiteral("remmina-qt-mcp"));
 #ifdef REMMINA_QT_VERSION
     app.setApplicationVersion(QStringLiteral(REMMINA_QT_VERSION));

@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "preferencesdocument.h"
+#include <QStandardPaths>
 
 #include <QAbstractItemDelegate>
 #include <QApplication>
@@ -30,7 +32,13 @@ int main(int argc, char **argv)
 
     qputenv("HOME", temp.path().toUtf8());
     qputenv("XDG_DATA_HOME", temp.path().toUtf8());
-    const QString profileDir = QDir(temp.path()).filePath("remmina");
+#if defined(Q_OS_MACOS)
+    qputenv("CFFIXED_USER_HOME", temp.path().toUtf8());
+#endif
+    QStandardPaths::setTestModeEnabled(true);
+    // The production fallback is cross-platform; macOS GenericDataLocation
+    // uses Application Support and does not consult XDG_DATA_HOME.
+    const QString profileDir = QDir(temp.path()).filePath(".local/share/remmina");
     if (!QDir().mkpath(profileDir))
         return 2;
 
@@ -242,7 +250,11 @@ int main(int argc, char **argv)
     // Exercise the real key routing with a hidden-by-default search field.
     window.hide();
     qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
-    QFile preferences(QDir(profileDir).filePath("remmina.pref"));
+    const QString prefPath = PreferencesDocument::defaultPath();
+    const QString relative = QDir(temp.path()).relativeFilePath(prefPath);
+    if (relative.startsWith(QStringLiteral("../")) || QDir::isAbsolutePath(relative) ||
+        !QDir().mkpath(QFileInfo(prefPath).absolutePath())) return 21;
+    QFile preferences(prefPath);
     if (!preferences.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 21;
     preferences.write("[remmina_pref]\nhide_searchbar=true\nhide_toolbar=true\n");
     preferences.close();

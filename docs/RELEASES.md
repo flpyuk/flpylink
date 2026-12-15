@@ -38,6 +38,11 @@ The source tree remains the authoritative source for license and build instructi
    after those checks. Pull requests, branch pushes and manual runs never
    publish, even if a manual run selects a tag.
 
+## macOS (separate candidate)
+
+See [macOS release candidate and gates](MACOS.md). The manual macOS workflow
+does not add an unnotarized DMG to the Linux Release.
+
 ## First release
 
 - [v0.16.0 release notes](releases/v0.16.0.md)

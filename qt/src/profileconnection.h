@@ -19,6 +19,7 @@ struct CredentialStoreStatus {
     QString active;
     QString kwallet;
     QString secretService;
+    QString keychain;
     bool usable = false;
     bool helperAvailable = false;
 };

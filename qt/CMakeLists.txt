@@ -7,6 +7,18 @@ set(CMAKE_AUTOMOC ON)
 include(CTest)
 include(GNUInstallDirs)
 
+# Install macOS helpers beside the GUI executable, exactly as with the Linux
+# libexec layout. Finder can start the bundle and both stdio MCP names work
+# without wrappers which start a second Qt GUI or alter stdout.
+set(FLPYLINK_HELPER_INSTALL_DIR "${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt")
+if(APPLE)
+    set(FLPYLINK_HELPER_INSTALL_DIR "remmina-qt.app/Contents/MacOS")
+endif()
+option(FLPYLINK_MACOS_DISTRIBUTION "Require every native capability when preparing a macOS DMG" OFF)
+if(FLPYLINK_MACOS_DISTRIBUTION AND NOT APPLE)
+    message(FATAL_ERROR "The macOS distribution must be built and tested on macOS")
+endif()
+
 find_package(Qt6 6.6 REQUIRED COMPONENTS Core Gui Widgets DBus Network)
 find_package(PkgConfig REQUIRED)
 
@@ -65,6 +77,20 @@ qt_add_executable(remmina-qt-mcp
 target_include_directories(remmina-qt-mcp PRIVATE src)
 target_link_libraries(remmina-qt-mcp PRIVATE Qt6::Core Qt6::DBus)
 target_compile_definitions(remmina-qt-mcp PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
+if(APPLE)
+    set_target_properties(remmina-qt PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_BUNDLE_NAME "FlpyLink"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "uk.flpy.FlpyLink"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE "FlpyLink.icns")
+    set_target_properties(remmina-qt-mcp PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(remmina-qt remmina-qt-mcp)
+    add_custom_command(TARGET remmina-qt POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:remmina-qt-mcp>" "$<TARGET_FILE_DIR:remmina-qt>")
+endif()
 if(BUILD_TESTING)
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
@@ -444,6 +470,12 @@ set(REMMINA_SECRET_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../.deps-secret/usr" CACHE 
 set(REMMINA_SECRET_ENABLED FALSE)
 set(REMMINA_SECRET_LIBS "")
 set(REMMINA_SECRET_INCLUDES "")
+if(APPLE)
+    find_library(FLPYLINK_SECURITY_FRAMEWORK Security REQUIRED)
+    find_library(FLPYLINK_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    set(REMMINA_SECRET_ENABLED TRUE)
+    set(REMMINA_SECRET_LIBS "${FLPYLINK_SECURITY_FRAMEWORK}" "${FLPYLINK_COREFOUNDATION_FRAMEWORK}")
+else()
 pkg_check_modules(GLIB2 REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
 if(EXISTS "${REMMINA_SECRET_DEPS}/include/libsecret-1/libsecret/secret.h")
     find_library(REMMINA_SECRET_LIBRARY NAMES secret-1
@@ -461,20 +493,36 @@ else()
     endif()
 endif()
 
+endif()
+
 if(REMMINA_SECRET_ENABLED)
     qt_add_executable(remmina-qt-askpass src/secretaskpass.cpp)
     if(REMMINA_SECRET_INCLUDES)
         target_include_directories(remmina-qt-askpass PRIVATE ${REMMINA_SECRET_INCLUDES})
     endif()
     target_link_libraries(remmina-qt-askpass PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network PkgConfig::GLIB2 ${REMMINA_SECRET_LIBS})
-    install(TARGETS remmina-qt-askpass RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
-    message(STATUS "Remmina libsecret askpass helper enabled")
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network ${REMMINA_SECRET_LIBS})
+    if(NOT APPLE)
+        target_link_libraries(remmina-qt-askpass PRIVATE PkgConfig::GLIB2)
+    endif()
+    set_target_properties(remmina-qt-askpass PROPERTIES MACOSX_BUNDLE FALSE)
+    if(APPLE)
+        add_dependencies(remmina-qt remmina-qt-askpass)
+        add_custom_command(TARGET remmina-qt POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:remmina-qt-askpass>" "$<TARGET_FILE_DIR:remmina-qt>")
+    endif()
+    install(TARGETS remmina-qt-askpass RUNTIME DESTINATION "${FLPYLINK_HELPER_INSTALL_DIR}")
+    if(APPLE)
+        message(STATUS "FlpyLink Keychain askpass helper enabled")
+    else()
+        message(STATUS "Remmina libsecret askpass helper enabled")
+    endif()
 else()
     message(WARNING "libsecret development files missing; saved credential integration disabled")
 endif()
 
-if(BUILD_TESTING AND REMMINA_SECRET_ENABLED)
+if(BUILD_TESTING AND REMMINA_SECRET_ENABLED AND NOT APPLE)
     find_program(REMMINA_TEST_DBUS_RUN_SESSION dbus-run-session)
     if(REMMINA_TEST_DBUS_RUN_SESSION)
         add_executable(ssh-askpass-wallet-test tests/ssh_askpass_wallet_test.cpp)
@@ -573,16 +621,26 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND Python3_Interpreter_FOUND)
     endif()
 endif()
 
-install(TARGETS remmina-qt remmina-qt-mcp
-        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
-install(FILES uk.flpy.FlpyLink.desktop org.remmina.RemminaQt.desktop
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES branding/flpylink.svg
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
-        RENAME uk.flpy.FlpyLink.svg)
-install(FILES branding/flpylink.png
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
-        RENAME uk.flpy.FlpyLink.png)
+if(FLPYLINK_MACOS_DISTRIBUTION)
+    foreach(capability KIO QTERMWIDGET RDP VNC SECRET)
+        if(NOT REMMINA_${capability}_ENABLED)
+            message(FATAL_ERROR "Incomplete macOS distribution: ${capability} is unavailable")
+        endif()
+    endforeach()
+endif()
+install(TARGETS remmina-qt
+        RUNTIME DESTINATION "${FLPYLINK_HELPER_INSTALL_DIR}" BUNDLE DESTINATION .)
+install(TARGETS remmina-qt-mcp RUNTIME DESTINATION "${FLPYLINK_HELPER_INSTALL_DIR}")
+if(NOT APPLE)
+    install(FILES uk.flpy.FlpyLink.desktop org.remmina.RemminaQt.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES branding/flpylink.svg
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+            RENAME uk.flpy.FlpyLink.svg)
+    install(FILES branding/flpylink.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
+            RENAME uk.flpy.FlpyLink.png)
+endif()
 
 if(BUILD_TESTING)
     add_executable(profileconnection-test

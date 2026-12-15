@@ -12,11 +12,15 @@
 #include <QIcon>
 #include <QMetaObject>
 #include <QTimer>
+#if defined(Q_OS_MACOS) && defined(REMMINA_HAVE_KIO)
+#include <KProtocolInfo>
+#endif
 #include <QTextStream>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
+#include "macosruntime.h"
 
 namespace {
 constexpr auto kService = "org.remmina.RemminaQt";
@@ -27,7 +31,11 @@ int runMcp(char **argv)
 {
     // Resolve the installed symlink without starting Qt or searching PATH for
     // an unrelated helper. The GUI and its headless helper are siblings.
+#if defined(Q_OS_MACOS)
+    const QString executable = FlpyMacRuntime::realExecutable();
+#else
     const QString executable = QFileInfo(QStringLiteral("/proc/self/exe")).canonicalFilePath();
+#endif
     if (executable.isEmpty()) {
         std::fputs("flpylink mcp: could not locate the running executable\n", stderr);
         return 126;
@@ -51,6 +59,9 @@ int main(int argc, char **argv)
         return runMcp(argv);
 
     QApplication app(argc, argv);
+#if defined(Q_OS_MACOS)
+    FlpyMacRuntime::prepare();
+#endif
     // Keep the Qt settings identity: existing session, UI and wallet prefs migrate in place.
     QCoreApplication::setApplicationName(QStringLiteral("Remmina Qt"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("FlpyLink"));
@@ -85,10 +96,35 @@ int main(int argc, char **argv)
     parser.addOption(trayOption);
     QCommandLineOption managerOption(QStringLiteral("session-manager"), QStringLiteral("Host managed SSH sessions without showing a window"));
     parser.addOption(managerOption);
+#if defined(Q_OS_MACOS) && defined(REMMINA_HAVE_KIO)
+    const QCommandLineOption probeOption(QStringLiteral("verify-macos-bundle"),
+        QStringLiteral("Check availability of the deployed FTP and SFTP workers"));
+    parser.addOption(probeOption);
+#endif
     parser.addPositionalArgument(QStringLiteral("profile"),
                                  QStringLiteral("Connect to a .remmina profile"),
                                  QStringLiteral("[profile]"));
     parser.process(app);
+#if defined(Q_OS_MACOS) && defined(REMMINA_HAVE_KIO)
+    if (parser.isSet(probeOption)) {
+        const auto schemes = KProtocolInfo::protocols();
+        const bool file = schemes.contains(QStringLiteral("file"));
+        const bool ftp = schemes.contains(QStringLiteral("ftp"));
+        const bool sftp = schemes.contains(QStringLiteral("sftp"));
+#if defined(REMMINA_HAVE_QTERMWIDGET)
+        constexpr bool ssh = true;
+#else
+        constexpr bool ssh = false;
+#endif
+        const bool bus = QDBusConnection::sessionBus().isConnected();
+        QTextStream(stdout) << "bus=" << (bus ? "ready" : "missing")
+                            << " ssh=" << (ssh ? "ready" : "missing")
+                            << " file=" << (file ? "ready" : "missing")
+                            << " ftp=" << (ftp ? "ready" : "missing")
+                            << " sftp=" << (sftp ? "ready" : "missing") << Qt::endl;
+        return bus && ssh && file && ftp && sftp ? 0 : 1;
+    }
+#endif
     if (parser.isSet(versionOption)) {
         QTextStream(stdout) << QStringLiteral("FlpyLink ") << app.applicationVersion() << Qt::endl;
         return 0;
