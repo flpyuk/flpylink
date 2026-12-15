@@ -7,6 +7,10 @@ fail() { echo "FlpyLink: $*" >&2; exit 1; }
 action="${1:-metadata}"
 target="${2:-both}"
 out="$(realpath -m "${FLPYLINK_DIST:-dist}")"
+limits=()
+if [[ "${CMAKE_BUILD_PARALLEL_LEVEL:-}" =~ ^[1-9][0-9]*$ ]]; then
+    limits=(--cpus="$CMAKE_BUILD_PARALLEL_LEVEL")
+fi
 version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\) LANGUAGES CXX)$/\1/p' qt/CMakeLists.txt)"
 revision="$(sed -n 's/^pkgrel=//p' PKGBUILD)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$revision" =~ ^[1-9][0-9]*$ ]] || fail "invalid version"
@@ -29,7 +33,7 @@ esac
 build() {
     mkdir -p "$out"
     # No .git, checkout credentials, old packages, or chown on the host workspace.
-    local run=(docker run --rm -i -e CMAKE_BUILD_PARALLEL_LEVEL -v "$out:/out" -w /src)
+    local run=(docker run --rm "${limits[@]}" -i -e CMAKE_BUILD_PARALLEL_LEVEL -v "$out:/out" -w /src)
     if [[ "$1" == debian13 ]]; then
         git archive HEAD | "${run[@]}" debian:13 bash -euc '
             tar -xf -
@@ -53,12 +57,12 @@ build() {
 }
 
 smoke() {
-    local run=(docker run --rm -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro")
+    local run=(docker run --rm "${limits[@]}" -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro")
     if [[ "$1" == debian13 ]]; then
         "${run[@]}" debian:13 bash -euc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get -o Acquire::Retries=5 update >/dev/null
-            apt-get -o Acquire::Retries=5 install -y "/dist/$1" python3 >/dev/null
+            apt-get -o Acquire::Retries=5 install -y --no-install-recommends "/dist/$1" python3 >/dev/null
             version="$(dpkg-query -W -f="\${Version}" flpylink)"
             test "$1" = "flpylink_${version}_amd64.deb"
             bash /qt/tests/verify-linux-package.sh /

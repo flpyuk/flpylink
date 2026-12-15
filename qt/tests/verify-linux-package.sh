@@ -34,6 +34,7 @@ export XDG_CACHE_HOME="$state/cache" XDG_RUNTIME_DIR="$state/runtime"
 unset DISPLAY WAYLAND_DISPLAY QT_QPA_PLATFORM DBUS_SESSION_BUS_ADDRESS PYTHONOPTIMIZE
 actual="$(QT_QPA_PLATFORM=offscreen "$bin/flpylink" --version)"
 [[ -n "$version" && "$actual" == "FlpyLink $version" ]] || fail "unexpected version: $actual"
+export FLPYLINK_PACKAGE_VERSION="$version"
 python3 "$tests/mcp_stdio_test.py" "$bin/flpylink" mcp
 python3 "$tests/mcp_stdio_test.py" "$bin/remmina-qt-mcp"
 echo "$actual: package launchers, desktop icon, runtime dependencies and stdio tests passed"

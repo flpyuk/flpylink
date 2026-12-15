@@ -57,6 +57,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     assert set(by_id) == set(range(1, 11))
     assert by_id[1]["result"]["protocolVersion"] == "2025-06-18"
     assert by_id[1]["result"]["serverInfo"]["name"] == "FlpyLink"
+    if expected_version := os.environ.get("FLPYLINK_PACKAGE_VERSION"):
+        assert by_id[1]["result"]["serverInfo"]["version"] == expected_version
     names = {tool["name"] for tool in by_id[3]["result"]["tools"]}
     assert names == {"profile_list", "profile_show", "session_list", "session_view",
                      "session_send", "session_key", "session_close", "activity_list", "ssh_exec", "ssh_pty_start",
