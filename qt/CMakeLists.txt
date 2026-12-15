@@ -628,6 +628,11 @@ if(BUILD_TESTING)
         src/preferencesdocument.cpp src/preferencesdocument.h
         src/preferencesdialog.cpp src/preferencesdialog.h
     )
+    qt_add_resources(selection-regression-test "flpylink_test_brand"
+        PREFIX "/flpylink"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/branding"
+        FILES branding/flpylink.png
+    )
     target_include_directories(selection-regression-test PRIVATE src)
     target_link_libraries(selection-regression-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network)

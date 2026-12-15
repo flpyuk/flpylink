@@ -73,6 +73,7 @@
 #include <QStandardItemModel>
 #include <QTableView>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTimer>
 #include <QUrl>
@@ -262,7 +263,7 @@ protected:
             QString message;
             if (m_listingState == QStringLiteral("loading")) message = tr("正在读取文件夹…");
             else if (m_listingState == QStringLiteral("empty")) message = tr("此文件夹为空");
-            else if (m_listingState == QStringLiteral("error")) message = tr("无法读取文件夹，请重试");
+            // A failed listing already has a reason and retry action above the table.
             if (!message.isEmpty()) {
                 hint.setPen(palette().placeholderText().color());
                 hint.drawText(QRect(0, center.y() + 12, viewport()->width(), 28),
@@ -403,6 +404,8 @@ void SftpSessionPage::setupUi()
     auto *toolbar = new QToolBar(tr("%1 导航").arg(protocolLabel()), this);
     toolbar->setMovable(false);
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    toolbar->setIconSize(QSize(18, 18));
+    toolbar->setContentsMargins(6, 5, 6, 5);
     root->addWidget(toolbar);
 
     m_backAction = toolbar->addAction(QIcon::fromTheme("go-previous"), tr("后退"));
@@ -422,7 +425,9 @@ void SftpSessionPage::setupUi()
         m_address->selectAll();
     });
     m_address->setClearButtonEnabled(true);
-    m_address->setMinimumWidth(360);
+    m_address->setMinimumWidth(140);
+    m_address->setMinimumHeight(qMax(34, m_address->fontMetrics().height() + 10));
+    m_address->setTextMargins(6, 0, 6, 0);
     toolbar->addWidget(m_address);
     m_listingProgress = new QProgressBar(toolbar);
     m_listingProgress->setObjectName(QStringLiteral("sftpListingProgress"));
@@ -436,9 +441,14 @@ void SftpSessionPage::setupUi()
     m_listingProgress->hide();
     toolbar->addSeparator();
     m_uploadAction = toolbar->addAction(QIcon::fromTheme("document-send"), tr("上传文件…"));
+    m_uploadAction->setIconText(tr("上传"));
+    if (auto *upload = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_uploadAction)))
+        upload->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
     m_listingNotice = new QWidget(this);
     m_listingNotice->setObjectName(QStringLiteral("sftpListingNotice"));
+    m_listingNotice->setBackgroundRole(QPalette::AlternateBase);
+    m_listingNotice->setAutoFillBackground(true);
     auto *noticeLayout = new QHBoxLayout(m_listingNotice);
     noticeLayout->setContentsMargins(10, 4, 10, 4);
     m_listingNoticeText = new QLabel(m_listingNotice);
@@ -469,6 +479,7 @@ void SftpSessionPage::setupUi()
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_view->setShowGrid(false);
+    m_view->setFrameShape(QFrame::NoFrame);
     m_view->setSortingEnabled(true);
     m_view->setDragEnabled(false);
     // Item tooltips come from the directory model; do not repeat a generic
@@ -493,7 +504,8 @@ void SftpSessionPage::setupUi()
     m_view->addAction(m_pasteAction);
 
     m_view->verticalHeader()->hide();
-    m_view->verticalHeader()->setDefaultSectionSize(38);
+    m_view->verticalHeader()->setDefaultSectionSize(qMax(38, m_view->fontMetrics().height() + 14));
+    m_view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_view->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -513,6 +525,7 @@ void SftpSessionPage::setupUi()
     m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("大小"), tr("已传输"),
                                   tr("速度"), tr("ETA"), tr("进度"), tr("状态")});
     m_transfers->setRootIsDecorated(false);
+    m_transfers->setFrameShape(QFrame::NoFrame);
     m_transfers->setAlternatingRowColors(true);
     m_transfers->setMinimumHeight(70);
     m_transfers->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -528,6 +541,7 @@ void SftpSessionPage::setupUi()
     m_resumeTransfer = new QPushButton(QIcon::fromTheme("media-playback-start"), tr("继续"), this);
     m_cancelTransfer = new QPushButton(QIcon::fromTheme("process-stop"), tr("终止"), this);
     m_parallelDownloads = new QCheckBox(tr("并行下载"), this);
+    m_parallelDownloads->setObjectName(QStringLiteral("sftpParallelDownloads"));
     m_parallelDownloads->setToolTip(tr("启用后，兼容的单文件下载会使用多连接 SFTP；不兼容时自动回退普通 SFTP。"));
     m_parallelDownloads->setChecked(
         QSettings().value(QStringLiteral("sftp/parallelDownloadEnabled"), true).toBool());
@@ -536,7 +550,6 @@ void SftpSessionPage::setupUi()
     transferButtons->addWidget(m_pauseTransfer);
     transferButtons->addWidget(m_resumeTransfer);
     transferButtons->addWidget(m_cancelTransfer);
-    transferButtons->addWidget(m_parallelDownloads);
     transferButtons->addStretch(1);
     transferButtons->addWidget(m_clearTransfers);
     transferPaneLayout->addLayout(transferButtons);
@@ -556,6 +569,42 @@ void SftpSessionPage::setupUi()
         QSettings settings;
         settings.setValue(QStringLiteral("sftp/transferSplitterState"), splitter->saveState());
     });
+
+    // A compact footer is always available, including before the first transfer.
+    // Hide the pane rather than setting a zero splitter size: reopening should
+    // restore the user's divider position, not replace the saved proportions.
+    auto *queueFooter = new QHBoxLayout;
+    queueFooter->setContentsMargins(10, 5, 14, 5);
+    auto *queueToggle = new QToolButton(this);
+    queueToggle->setObjectName(QStringLiteral("sftpToggleQueue"));
+    queueToggle->setCheckable(true);
+    queueToggle->setAutoRaise(true);
+    queueToggle->setFocusPolicy(Qt::StrongFocus);
+    queueToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    queueToggle->setArrowType(Qt::UpArrow);
+    queueFooter->addWidget(queueToggle);
+    queueFooter->addStretch();
+    queueFooter->addWidget(m_parallelDownloads);
+    root->addLayout(queueFooter);
+    transferPane->hide();
+    connect(queueToggle, &QToolButton::toggled, transferPane, [queueToggle, transferPane](bool open) {
+        if (!open && transferPane->isAncestorOf(QApplication::focusWidget()))
+            queueToggle->setFocus();
+        queueToggle->setArrowType(open ? Qt::DownArrow : Qt::UpArrow);
+        transferPane->setVisible(open);
+    });
+    const auto refreshQueue = [this, queueToggle] {
+        const int count = m_transfers->topLevelItemCount();
+        queueToggle->setText(tr("传输队列 · %1").arg(count));
+        if (!count) queueToggle->setChecked(false);
+    };
+    connect(m_transfers->model(), &QAbstractItemModel::rowsInserted, queueToggle,
+            [refreshQueue, queueToggle](const QModelIndex &parent, int first, int) {
+                refreshQueue();
+                if (!parent.isValid() && first == 0) queueToggle->setChecked(true);
+            });
+    connect(m_transfers->model(), &QAbstractItemModel::rowsRemoved, queueToggle, refreshQueue);
+    refreshQueue();
 
     connect(m_transfers, &QTreeWidget::itemSelectionChanged, this, &SftpSessionPage::updateTransferControls);
     connect(m_transfers, &QTreeWidget::customContextMenuRequested,

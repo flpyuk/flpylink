@@ -16,6 +16,7 @@
 #include <QSplitter>
 #include <QTableView>
 #include <QTreeWidget>
+#include <QToolButton>
 #include <QLineEdit>
 #include <QLayout>
 #include <QLabel>
@@ -79,6 +80,9 @@ int main(int argc, char **argv)
     if (!view) return 7;
     auto *splitter = page.findChild<QSplitter *>(QStringLiteral("sftpContentTransferSplitter"));
     if (!splitter || splitter->orientation() != Qt::Vertical) return 21;
+    auto *toggle = page.findChild<QToolButton *>(QStringLiteral("sftpToggleQueue"));
+    if (!toggle || toggle->isChecked()) return 67;
+    toggle->click();
     page.resize(1000, 720);
     if (page.layout()) page.layout()->activate();
     splitter->setSizes({520, 120});

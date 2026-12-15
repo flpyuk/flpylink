@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
+#include <QMenu>
+#include <QMenuBar>
 #include <QListView>
 #include <QListWidget>
 #include <QLineEdit>
@@ -13,9 +15,12 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPushButton>
+#include <QSettings>
 #include <QStandardItemModel>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
+#include <QToolBar>
+#include <QToolButton>
 
 int main(int argc, char **argv)
 {
@@ -30,6 +35,16 @@ int main(int argc, char **argv)
         return 2;
 
     QApplication app(argc, argv);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, temp.path());
+    app.setWindowIcon(QIcon(QStringLiteral(":/flpylink/flpylink.png")));
+    bool hasWidth = false;
+    const int fixtureWidth = qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_WIDTH", &hasWidth);
+    const auto capture = [=](QWidget &widget, const QString &path) {
+        if (path.isEmpty()) return true;
+        widget.resize(hasWidth ? fixtureWidth : 900, 600);
+        QCoreApplication::processEvents();
+        return widget.grab().save(path);
+    };
     const QString screenshot = qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_SCREENSHOT");
     if (!screenshot.isEmpty()) {
         const int fontSize = qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_FONT_PT");
@@ -53,6 +68,7 @@ int main(int argc, char **argv)
         emptyWindow.show();
         auto *action = emptyWindow.findChild<QPushButton *>(QStringLiteral("connectionEmptyAction"));
         if (!action || !action->isVisible() || action->text() != QStringLiteral("新建连接…")) return 13;
+        if (!capture(emptyWindow, qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_EMPTY_SCREENSHOT"))) return 29;
     }
     QFile profile(QDir(profileDir).filePath("test.remmina"));
     if (!profile.open(QIODevice::WriteOnly | QIODevice::Text))
@@ -96,6 +112,7 @@ int main(int argc, char **argv)
     QCoreApplication::processEvents();
     if (!empty || !clearFilters || !empty->isVisible() || connections->isVisible() ||
         clearFilters->text() != QStringLiteral("清除筛选")) return 11;
+    if (!capture(window, qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_FILTERED_SCREENSHOT"))) return 30;
     clearFilters->click();
     QCoreApplication::processEvents();
     if (empty->isVisible() || !connections->isVisible() || !search->text().isEmpty()) return 12;
@@ -138,6 +155,12 @@ int main(int argc, char **argv)
     // At 480px the old split view painted a badge and an icon but lost the name.
     window.resize(480, 600);
     QCoreApplication::processEvents();
+    const auto *heading = window.findChild<QLabel *>(QStringLiteral("connectionHeading"));
+    if (!heading || heading->contentsRect().width() < heading->fontMetrics().horizontalAdvance(heading->text()))
+        return 36;
+    const auto *brand = window.findChild<QLabel *>(QStringLiteral("flpyLinkWordmark"));
+    if (!brand || brand->contentsRect().width() < brand->fontMetrics().horizontalAdvance(brand->text()))
+        return 38;
     const auto first = connections->model()->index(0, 0);
     if (!first.data(Qt::ToolTipRole).toString().contains(QStringLiteral("Regression"))
         || !first.data(Qt::AccessibleDescriptionRole).toString().contains(QStringLiteral("ARM")))
@@ -170,19 +193,34 @@ int main(int argc, char **argv)
     if (delegate->sizeHint(option, first).height() <= normalSize.height()) return 20;
 
     if (!screenshot.isEmpty()) {
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_DEMO")) {
+            // Presentation data is deliberately synthetic. Keep the long-name
+            // stress fixture above intact for regressions and comparisons.
+            const auto writeSample = [&profileDir](const QString &file, const QByteArray &fields) {
+                QFile output(QDir(profileDir).filePath(file));
+                const QByteArray data = "[remmina]\n" + fields;
+                return output.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                    && output.write(data) == data.size();
+            };
+            if (!writeSample(QStringLiteral("test.remmina"),
+                       "name=DevBox\ngroup=开发\nlabels=Linux,开发环境\nserver=dev.example.invalid\nprotocol=SSH\n")
+                || !writeSample(QStringLiteral("simple.remmina"),
+                       "name=Studio 工作站\ngroup=工作室\nlabels=Windows,渲染\nserver=studio.example.invalid\nprotocol=RDP\n")
+                || !writeSample(QStringLiteral("long.remmina"),
+                       "name=静态站点发布\ngroup=开发\nlabels=预发布,网页\nserver=assets.example.invalid\nprotocol=SFTP\n"))
+                return 37;
+            QMetaObject::invokeMethod(&window, "reloadProfiles");
+        }
         for (auto *filter : window.findChildren<QListWidget *>())
             filter->setCurrentRow(0);
-        bool hasWidth = false;
-        const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_WIDTH", &hasWidth);
-        window.resize(hasWidth ? width : 900, 600);
-        window.setWindowTitle(QStringLiteral("FlpyLink — UI fixture"));
+
         connections->setCurrentIndex(connections->model()->index(0, 0));
         if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_UNFOCUSED"))
             search->setFocus();
         else
             connections->setFocus();
         QCoreApplication::processEvents();
-        if (!window.grab().save(screenshot)) return 14;
+        if (!capture(window, screenshot)) return 14;
     }
 
     QItemSelectionModel *selection = connections->selectionModel();
@@ -206,7 +244,7 @@ int main(int argc, char **argv)
     qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
     QFile preferences(QDir(profileDir).filePath("remmina.pref"));
     if (!preferences.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 21;
-    preferences.write("[remmina_pref]\nhide_searchbar=true\n");
+    preferences.write("[remmina_pref]\nhide_searchbar=true\nhide_toolbar=true\n");
     preferences.close();
 
     MainWindow hidden(QStringLiteral("/bin/true"));
@@ -224,6 +262,29 @@ int main(int argc, char **argv)
         if (auto *target = QApplication::focusWidget()) QApplication::sendEvent(target, &up);
         QCoreApplication::processEvents();
     };
+    auto *toolbar = hidden.findChild<QToolBar *>(QStringLiteral("mainToolbar"));
+    auto *more = hidden.findChild<QToolButton *>(QStringLiteral("applicationMenuButton"));
+    auto *create = hidden.findChild<QToolButton *>(QStringLiteral("newConnectionButton"));
+    if (!toolbar || toolbar->isVisible() || !more || !more->isVisible() || !more->menu() ||
+        !create || !create->isVisible() || create->accessibleName().isEmpty()) return 31;
+    filters->setFocus();
+    press(Qt::Key_F10);
+    if (!more->menu()->isVisible()) return 32;
+    more->menu()->close();
+    if (!hidden.menuBar()->isNativeMenuBar() && !hidden.menuBar()->isVisible()) {
+        for (auto key : {Qt::Key_F, Qt::Key_C, Qt::Key_V, Qt::Key_H}) {
+            filters->setFocus();
+            press(key, Qt::AltModifier);
+            auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!popup || QKeySequence::mnemonic(popup->title()) != QKeySequence(Qt::ALT | key)) return 33;
+            popup->close();
+        }
+        filters->setFocus();
+        press(Qt::Key_M, Qt::ControlModifier);
+        if (!hidden.menuBar()->isVisible()) return 34;
+        press(Qt::Key_M, Qt::ControlModifier);
+        if (hidden.menuBar()->isVisible()) return 35;
+    }
     filters->setFocus();
     press(Qt::Key_F, Qt::ControlModifier);
     if (!field->isVisible() || !field->hasFocus()) return 23;

@@ -5,6 +5,8 @@
 #include <QHash>
 
 class QAction;
+class QHBoxLayout;
+class QVBoxLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -64,7 +66,7 @@ private slots:
     void showAbout();
 
 private:
-    void setupActions();
+    void setupActions(QHBoxLayout *heading, QVBoxLayout *navigation);
     void setupUi();
     void updateGroups();
     void updateStatus();
@@ -84,9 +86,11 @@ private:
     QLineEdit *m_search = nullptr;
     QStackedWidget *m_connectionStack = nullptr;
     QLabel *m_connectionCount = nullptr;
+    QLabel *m_emptyHeading = nullptr;
     QLabel *m_emptyConnections = nullptr;
     QPushButton *m_emptyConnectionAction = nullptr;
     bool m_searchHiddenByDefault = false;
+    bool m_toolbarEnabled = true;
     QToolBar *m_toolbar = nullptr;
     int m_defaultActionMode = 0;
     QSystemTrayIcon *m_tray = nullptr;

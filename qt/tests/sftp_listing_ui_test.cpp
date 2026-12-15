@@ -14,6 +14,10 @@
 #include <QPushButton>
 #include <QStandardItemModel>
 #include <QTableView>
+#include <QTreeWidget>
+#include <QToolButton>
+#include <QCheckBox>
+#include <QSplitter>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
@@ -402,6 +406,35 @@ int main(int argc, char **argv)
     const QString screenshot = qEnvironmentVariable("REMMINA_QT_TEST_SCREENSHOT_PATH");
     if (!screenshot.isEmpty() && !page.grab().save(screenshot)) return 11;
 
+    auto *queue = page.findChild<QTreeWidget *>(QStringLiteral("sftpTransferQueue"));
+    auto *toggle = page.findChild<QToolButton *>(QStringLiteral("sftpToggleQueue"));
+    auto *parallel = page.findChild<QCheckBox *>(QStringLiteral("sftpParallelDownloads"));
+    auto *splitter = page.findChild<QSplitter *>(QStringLiteral("sftpContentTransferSplitter"));
+    if (!queue || !toggle || !parallel || !splitter || queue->isVisible() ||
+        !parallel->isVisible() || !toggle->isVisible() || toggle->isChecked()) return 83;
+    // Simulate adding/removing queue rows, without a transfer or a real endpoint.
+    new QTreeWidgetItem(queue, QStringList{QStringLiteral("下载"), QStringLiteral("fixture.txt")});
+    app.processEvents();
+    if (!queue->isVisible() || !toggle->isChecked() || !parallel->isVisible()) return 84;
+    const QString queueScreenshot = qEnvironmentVariable("FLPYLINK_TEST_LISTING_QUEUE_SCREENSHOT");
+    if (!queueScreenshot.isEmpty() && !page.grab().save(queueScreenshot)) return 89;
+    splitter->setSizes({530, 130});
+    const int small = splitter->sizes().at(1);
+    splitter->setSizes({300, 360});
+    const int large = splitter->sizes().at(1);
+    if (large <= small) return 85;
+    toggle->click();
+    new QTreeWidgetItem(queue, QStringList{QStringLiteral("上传"), QStringLiteral("preview.html")});
+    app.processEvents();
+    if (queue->isVisible() || toggle->isChecked() || !parallel->isVisible()) return 86;
+    toggle->click();
+    app.processEvents();
+    if (!queue->isVisible() || splitter->sizes().at(1) <= small) return 87;
+    delete queue->takeTopLevelItem(1);
+    delete queue->takeTopLevelItem(0);
+    app.processEvents();
+    if (queue->isVisible() || toggle->isChecked() || !parallel->isVisible()) return 88;
+
     auto *notice = page.findChild<QWidget *>(QStringLiteral("sftpListingNotice"));
     auto *retry = page.findChild<QPushButton *>(QStringLiteral("sftpRetryListing"));
     if (!notice || !retry || !notice->isHidden()) return 70;
@@ -458,6 +491,8 @@ int main(int argc, char **argv)
     if (!QDir().mkpath(populated + QStringLiteral("/docs"))) return 19;
     SftpPageListingTest::navigate(page, populatedUrl);
     if (!waitFor(QStringLiteral("2 个项目"))) return 20;
+    const QString populatedScreenshot = qEnvironmentVariable("FLPYLINK_TEST_LISTING_POPULATED_SCREENSHOT");
+    if (!populatedScreenshot.isEmpty() && !page.grab().save(populatedScreenshot)) return 90;
     bool foundFolder = false;
     for (int row = 0; row < table->model()->rowCount(); ++row) {
         if (table->model()->index(row, 0).data(Qt::DisplayRole).toString() != QStringLiteral("docs"))
