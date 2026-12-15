@@ -15,6 +15,8 @@
 #include <QThread>
 #include <QJsonArray>
 #include <QProgressBar>
+#include <QPointer>
+#include <KJob>
 #include <QLabel>
 #include <QPushButton>
 #include <QStandardItemModel>
@@ -32,6 +34,77 @@ public:
     static void navigate(SftpSessionPage &page, const QUrl &url)
     {
         page.loadUrl(url, false);
+    }
+
+    static bool manualUploadCancellation(SftpSessionPage &page, QTreeWidget &queue,
+                                         const QDir &fixture)
+    {
+        const auto first = fixture.filePath(QStringLiteral("first/upload.txt"));
+        const auto second = fixture.filePath(QStringLiteral("retry/upload.txt"));
+        if (!QDir().mkpath(QFileInfo(first).path()) || !QDir().mkpath(QFileInfo(second).path()))
+            return false;
+        const QByteArray firstBytes = "must not appear after cancel\n";
+        const QByteArray retryBytes = "valid retry\n";
+        const auto put = [](const QString &path, const QByteArray &bytes) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly | QIODevice::NewOnly) && file.write(bytes) == bytes.size();
+        };
+        if (!put(first, firstBytes) || !put(second, retryBytes))
+            return false;
+
+        // Replay four queue lifecycles: cancel-only or immediate retry,
+        // with and without a pause/resume whose KIO startup is also pending.
+        for (int round = 0; round < 4; ++round) {
+            const auto directory = fixture.filePath(QStringLiteral("out-%1").arg(round));
+            if (!QDir().mkpath(directory)) return false;
+            const auto endpoint = QUrl::fromLocalFile(directory);
+            const auto destination = directory + QStringLiteral("/upload.txt");
+            page.uploadUrls({QUrl::fromLocalFile(first)}, endpoint);
+            const QPointer<KJob> cancelled = page.selectedTransferJob();
+            if (!cancelled || !page.m_cancelTransfer->isEnabled()) return false;
+            if (round & 1) {
+                page.m_pauseTransfer->click();
+                if (!page.m_resumeTransfer->isEnabled()) return false;
+                page.m_resumeTransfer->click();
+                if (cancelled->isSuspended()) return false;
+            }
+            page.m_cancelTransfer->click();
+            if (queue.topLevelItemCount() != 1 ||
+                queue.topLevelItem(0)->data(0, Qt::UserRole) != QStringLiteral("cancelled"))
+                return false;
+            page.m_clearTransfers->click();
+            if (queue.topLevelItemCount()) return false;
+            if (round >= 2) page.uploadUrls({QUrl::fromLocalFile(second)}, endpoint);
+
+            // Deliver the canceled job's already-posted startup callback even
+            // if DeferredDelete would normally run first on this platform.
+            if (cancelled) QCoreApplication::sendPostedEvents(cancelled, QEvent::MetaCall);
+            QEventLoop loop;
+            QTimer tick, deadline;
+            tick.setInterval(2);
+            deadline.setSingleShot(true);
+            const auto finished = [&] {
+                return queue.topLevelItemCount() == 1 &&
+                    queue.topLevelItem(0)->data(0, Qt::UserRole) != QStringLiteral("active");
+            };
+            QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
+                if (round >= 2 && finished()) loop.quit();
+            });
+            QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+            tick.start();
+            deadline.start(round < 2 ? 200 : 3500);
+            loop.exec();
+            if (round < 2) {
+                if (QFileInfo::exists(destination) || queue.topLevelItemCount()) return false;
+            } else {
+                if (!finished() || queue.topLevelItem(0)->data(0, Qt::UserRole) != QStringLiteral("finished"))
+                    return false;
+                QFile file(destination);
+                if (!file.open(QIODevice::ReadOnly) || file.readAll() != retryBytes) return false;
+            }
+            page.m_clearTransfers->click();
+        }
+        return !page.agentFileAccessAllowed();
     }
 
     static void enableFixturePassword(SftpSessionPage &page)
@@ -527,6 +600,9 @@ int main(int argc, char **argv)
         table->property("remminaListingState") != QStringLiteral("empty")) return 15;
     if (table->dragEnabled() || table->dragDropMode() != QAbstractItemView::DropOnly)
         return 16;
+
+    if (!SftpPageListingTest::manualUploadCancellation(page, *queue, QDir(scratch.filePath(QStringLiteral("upload-cancel")))))
+        return 119;
 
     // Directory tooltip shows its name and type, not the metadata size of
     // the directory inode (which would misrepresent the contents total).
