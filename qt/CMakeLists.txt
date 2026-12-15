@@ -136,6 +136,17 @@ if(WITH_KIO_SFTP)
 endif()
 
 if(REMMINA_KIO_ENABLED)
+    add_library(flpylink-text-editor STATIC src/remotetexteditor.cpp src/remotetexteditor.h)
+    target_link_libraries(flpylink-text-editor PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets)
+    target_link_libraries(remmina-qt PRIVATE flpylink-text-editor)
+    if(BUILD_TESTING)
+        add_executable(remotetexteditor-test tests/remotetexteditor_test.cpp)
+        target_include_directories(remotetexteditor-test PRIVATE src)
+        target_link_libraries(remotetexteditor-test PRIVATE flpylink-text-editor)
+        add_test(NAME remote-text-editor-draft COMMAND remotetexteditor-test)
+        set_tests_properties(remote-text-editor-draft PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+    endif()
     target_sources(remmina-qt PRIVATE
         src/sftpsessionpage.cpp src/sftpsessionpage.h
         src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h)
@@ -174,7 +185,7 @@ if(REMMINA_KIO_ENABLED)
         if(REMMINA_KIO_INCLUDES)
             target_include_directories(sftp-page-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
         endif()
-        target_link_libraries(sftp-page-smoke-test PRIVATE
+        target_link_libraries(sftp-page-smoke-test PRIVATE flpylink-text-editor
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
 
         add_executable(sftp-listing-ui-test
@@ -188,7 +199,7 @@ if(REMMINA_KIO_ENABLED)
         if(REMMINA_KIO_INCLUDES)
             target_include_directories(sftp-listing-ui-test PRIVATE ${REMMINA_KIO_INCLUDES})
         endif()
-        target_link_libraries(sftp-listing-ui-test PRIVATE
+        target_link_libraries(sftp-listing-ui-test PRIVATE flpylink-text-editor
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
         add_test(NAME sftp-listing-animation-empty-cache COMMAND sftp-listing-ui-test)
         set_tests_properties(sftp-listing-animation-empty-cache PROPERTIES
@@ -205,7 +216,7 @@ if(REMMINA_KIO_ENABLED)
         if(REMMINA_KIO_INCLUDES)
             target_include_directories(sftp-enter-smoke-test PRIVATE ${REMMINA_KIO_INCLUDES})
         endif()
-        target_link_libraries(sftp-enter-smoke-test PRIVATE
+        target_link_libraries(sftp-enter-smoke-test PRIVATE flpylink-text-editor
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
 
         add_executable(remote-file-protocol-test
@@ -219,7 +230,7 @@ if(REMMINA_KIO_ENABLED)
         if(REMMINA_KIO_INCLUDES)
             target_include_directories(remote-file-protocol-test PRIVATE ${REMMINA_KIO_INCLUDES})
         endif()
-        target_link_libraries(remote-file-protocol-test PRIVATE
+        target_link_libraries(remote-file-protocol-test PRIVATE flpylink-text-editor
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
         add_test(NAME remote-file-sftp-only-and-ftp-modes COMMAND remote-file-protocol-test)
         set_tests_properties(remote-file-sftp-only-and-ftp-modes PROPERTIES
@@ -315,7 +326,7 @@ if(REMMINA_QTERMWIDGET_ENABLED)
             target_include_directories(sessionworkspace-test PRIVATE src
                 ${REMMINA_QTERMWIDGET_INCLUDES} ${REMMINA_KIO_INCLUDES})
             target_compile_definitions(sessionworkspace-test PRIVATE REMMINA_HAVE_KIO=1)
-            target_link_libraries(sessionworkspace-test PRIVATE Qt6::Core Qt6::Gui
+            target_link_libraries(sessionworkspace-test PRIVATE flpylink-text-editor Qt6::Core Qt6::Gui
                 Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS} ${REMMINA_KIO_LIBS})
             add_test(NAME sessionworkspace-ssh-files COMMAND sessionworkspace-test)
             set_tests_properties(sessionworkspace-ssh-files PROPERTIES
@@ -499,7 +510,7 @@ if(BUILD_TESTING AND REMMINA_KIO_ENABLED AND REMMINA_SECRET_ENABLED)
         src/protocolhelpers.cpp src/protocolhelpers.h
         src/privateagent.cpp src/privateagent.h)
     target_include_directories(sftp-passphrase-loopback-test PRIVATE src ${REMMINA_KIO_INCLUDES})
-    target_link_libraries(sftp-passphrase-loopback-test PRIVATE
+    target_link_libraries(sftp-passphrase-loopback-test PRIVATE flpylink-text-editor
         Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::DBus ${REMMINA_KIO_LIBS})
     add_dependencies(sftp-passphrase-loopback-test remmina-qt-askpass)
 endif()
