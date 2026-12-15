@@ -8,6 +8,9 @@
 
 #include "profilemodel.h"
 
+class QAction;
+class QToolBar;
+class QSplitter;
 class QTabWidget;
 class QMenu;
 class QEvent;
@@ -48,6 +51,16 @@ protected:
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
+    void updateWorkspace();
+    QWidget *matchingPage(QWidget *source) const;
+    void rememberPair(QWidget *ssh, QWidget *files);
+    QWidget *tabPage(int index) const;
+    int tabIndex(QWidget *page) const;
+    int activePaneIndex() const;
+    void toggleSplit();
+    void endSplit();
+    void swapFileTab(QWidget *from, QWidget *to);
+    void focusSplitPane(bool files);
     void removeTab(int index);
     QString addSshSession(const RemminaProfile &profile, QStringList arguments = {},
                           QStringList environment = {}, QString executable = {}, bool select = true);
@@ -104,4 +117,20 @@ private:
     QString m_registryKey;
     QTabWidget *m_tabs = nullptr;
     QMenu *m_fileMenu = nullptr;
+    QToolBar *m_workspace = nullptr;
+    QAction *m_input = nullptr;
+    QAction *m_transfer = nullptr;
+    QAction *m_switchPane = nullptr;
+    QAction *m_find = nullptr;
+    QAction *m_reconnect = nullptr;
+    QAction *m_paste = nullptr;
+    QHash<QWidget *, QWidget *> m_companions;
+    QAction *m_splitAction = nullptr;
+    QSplitter *m_workspaceSplit = nullptr;
+    QWidget *m_splitTerminal = nullptr;
+    QWidget *m_splitFiles = nullptr;
+    QWidget *m_fileSlot = nullptr;
+    QList<int> m_splitSizes;
+    bool m_filesFocused = false;
+    bool m_changingSplit = false;
 };

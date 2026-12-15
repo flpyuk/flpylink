@@ -28,6 +28,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QPointer>
 #include <QProcessEnvironment>
 #include <QShowEvent>
 #include <QStandardPaths>
@@ -162,17 +163,38 @@ void SshSessionPage::readAskpassRequest(QLocalSocket *socket)
         keyPassphrase ? tr("FlpyLink · 解锁 SSH 私钥") : tr("FlpyLink · SSH 认证"));
     dialog.setMinimumWidth(430);
     auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(22, 18, 22, 18);
+    layout->setSpacing(12);
+    auto *title = new QLabel(hostConfirmation ? tr("核对服务器指纹")
+        : keyPassphrase ? tr("解锁 SSH 私钥") : tr("SSH 身份验证"), &dialog);
+    auto heading = title->font();
+    heading.setWeight(QFont::DemiBold);
+    if (heading.pointSizeF() > 0) heading.setPointSizeF(heading.pointSizeF() * 1.28);
+    title->setFont(heading);
+    layout->addWidget(title);
+    if (hostConfirmation) {
+        auto *hint = new QLabel(tr("请通过可信渠道核对下方指纹。无法确认时，请取消连接。"), &dialog);
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+    }
     auto *label = new QLabel(prompt, &dialog);
+    label->setObjectName(QStringLiteral("sshPrompt"));
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    if (hostConfirmation) label->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     label->setWordWrap(true);
     label->setTextFormat(Qt::PlainText);
     layout->addWidget(label);
-    auto *secret = new QLineEdit(&dialog);
-    secret->setObjectName(QStringLiteral("sshSecretInput"));
-    secret->setEchoMode(QLineEdit::Password);
-    secret->setPlaceholderText(tr("请输入口令"));
-    if (!hostConfirmation) layout->addWidget(secret);
+    QLineEdit *secret = nullptr;
+    if (!hostConfirmation) {
+        secret = new QLineEdit(&dialog);
+        secret->setObjectName(QStringLiteral("sshSecretInput"));
+        secret->setEchoMode(QLineEdit::Password);
+        secret->setPlaceholderText(keyPassphrase ? tr("请输入私钥口令") : tr("请输入认证信息"));
+        secret->setAccessibleName(secret->placeholderText());
+        layout->addWidget(secret);
+    }
     QCheckBox *remember = nullptr;
-    if (keyPassphrase && !m_profile.filePath.isEmpty()) {
+    if (secret && keyPassphrase && !m_profile.filePath.isEmpty()) {
         remember = new QCheckBox(tr("记住此私钥口令（KWallet / Secret Service）"), &dialog);
         remember->setObjectName(QStringLiteral("rememberKeyPassphrase"));
         layout->addWidget(remember);
@@ -183,24 +205,40 @@ void SshSessionPage::readAskpassRequest(QLocalSocket *socket)
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (!hostConfirmation)
-        connect(secret, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
+    QWidget *initialFocus = secret;
     if (hostConfirmation) {
-        connect(buttons->button(QDialogButtonBox::Yes), &QPushButton::clicked, &dialog, &QDialog::accept);
-        connect(buttons->button(QDialogButtonBox::No), &QPushButton::clicked, &dialog, &QDialog::reject);
+        auto *yes = buttons->button(QDialogButtonBox::Yes);
+        auto *no = buttons->button(QDialogButtonBox::No);
+        yes->setText(tr("指纹匹配，继续"));
+        yes->setAutoDefault(false);
+        no->setText(tr("取消连接"));
+        no->setDefault(true);
+        initialFocus = no;
+    } else {
+        buttons->button(QDialogButtonBox::Ok)->setText(tr("继续"));
+        buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+        connect(secret, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
     }
-    QTimer::singleShot(0, &dialog, [&dialog, secret] {
-        dialog.raise(); dialog.activateWindow(); secret->setFocus();
+    initialFocus->setFocus();
+    QTimer::singleShot(0, &dialog, [&dialog, initialFocus] {
+        dialog.raise();
+        dialog.activateWindow();
+        initialFocus->setFocus();
     });
+    const QPointer<QLocalSocket> channel(socket);
+    connect(socket, &QLocalSocket::disconnected, &dialog, &QDialog::reject);
     const bool accepted = dialog.exec() == QDialog::Accepted;
-    const QByteArray value = hostConfirmation ? QByteArrayLiteral("yes") : secret->text().toUtf8();
+    const QByteArray value = !accepted ? QByteArray{} :
+        (hostConfirmation ? QByteArrayLiteral("yes") : secret->text().toUtf8());
     QJsonObject response{{QStringLiteral("accepted"), accepted},
                          {QStringLiteral("value"), QString::fromLatin1(value.toBase64())},
                          {QStringLiteral("remember"), remember && remember->isChecked() && accepted}};
-    socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact));
-    socket->flush();
-    socket->disconnectFromServer();
-    secret->clear();
+    if (channel && channel->state() == QLocalSocket::ConnectedState) {
+        channel->write(QJsonDocument(response).toJson(QJsonDocument::Compact));
+        channel->flush();
+        channel->disconnectFromServer();
+    }
+    if (secret) secret->clear();
     m_askpassDialogOpen = false;
 }
 
@@ -233,7 +271,8 @@ void SshSessionPage::showTerminalContextMenu(QWidget *target, const QPoint &loca
     copyAction->setEnabled(!m_terminal->selectedText().isEmpty());
     connect(copyAction, &QAction::triggered, m_terminal, &QTermWidget::copyClipboard);
     auto *pasteAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), tr("粘贴"));
-    connect(pasteAction, &QAction::triggered, m_terminal, &QTermWidget::pasteClipboard);
+    pasteAction->setEnabled(m_inputOwner != QStringLiteral("mcp"));
+    connect(pasteAction, &QAction::triggered, this, &SshSessionPage::paste);
     auto *findAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-find")), tr("查找…"));
     connect(findAction, &QAction::triggered, m_terminal, &QTermWidget::toggleShowSearchBar);
     auto *clearAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("清屏"));
@@ -244,7 +283,7 @@ void SshSessionPage::showTerminalContextMenu(QWidget *target, const QPoint &loca
     connect(sftpAction, &QAction::triggered, this, &SshSessionPage::openSftp);
     auto *reconnectAction = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), tr("重新连接"));
     connect(reconnectAction, &QAction::triggered, this, &SshSessionPage::reconnect);
-    auto *duplicateAction = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")), tr("Duplicate Tab"));
+    auto *duplicateAction = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")), tr("克隆会话"));
     connect(duplicateAction, &QAction::triggered, this, [this] { emit duplicateRequested(m_profile); });
     menu.addSeparator();
     auto *agentId = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("复制 AI 会话 ID"));
