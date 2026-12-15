@@ -6,6 +6,7 @@
 #include <QIcon>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTextDocument>
 
 #include <algorithm>
 
@@ -32,6 +33,15 @@ QVariant ProfileModel::data(const QModelIndex &index, int role) const
     const auto &profile = m_profiles.at(index.row());
     if (role == Qt::UserRole)
         return profile.filePath;
+    if ((role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole)
+        && index.column() == NameColumn) {
+        QStringList details{profile.protocol, profile.group, profile.labels};
+        details.removeAll(QString());
+        if (role == Qt::AccessibleDescriptionRole)
+            return details.join(QStringLiteral(" · "));
+        details.prepend(profile.name);
+        return Qt::convertFromPlainText(details.join(QLatin1Char('\n')));
+    }
     if (role == Qt::DecorationRole && index.column() == NameColumn) {
         QString iconName = QStringLiteral("computer");
         if (profile.protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) == 0)

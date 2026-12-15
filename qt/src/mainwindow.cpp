@@ -15,6 +15,7 @@
 #include <QCloseEvent>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusServiceWatcher>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDateTime>
@@ -35,6 +36,8 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QShortcut>
+#include <QStackedWidget>
 #include <QSortFilterProxyModel>
 #include <QSettings>
 #include <QSize>
@@ -53,6 +56,7 @@
 #include <QTreeWidget>
 #include <QHBoxLayout>
 #include <QTimer>
+#include <QTextDocument>
 #include <QUuid>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -121,10 +125,32 @@ class ConnectionCardDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
+    // Layout and painting must agree when the desktop uses a larger font.
+    struct Metrics {
+        QFont title, detail, tag;
+        int headingHeight, detailHeight, tagHeight;
+
+        explicit Metrics(const QFont &font) : title(font), detail(font), tag(font)
+        {
+            title.setBold(true);
+            if (font.pointSizeF() > 0) {
+                title.setPointSizeF(font.pointSizeF() + 0.8);
+                detail.setPointSizeF(qMax(8.0, font.pointSizeF() - 0.5));
+                tag.setPointSizeF(qMax(7.5, font.pointSizeF() - 1.0));
+            }
+            headingHeight = qMax(24, QFontMetrics(title).height() + 4);
+            detailHeight = qMax(22, QFontMetrics(detail).height() + 2);
+            tagHeight = qMax(20, QFontMetrics(tag).height() + 6);
+        }
+    };
+
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         const QString labels = index.sibling(index.row(), ProfileModel::LabelsColumn).data().toString();
-        return QSize(option.rect.width(), labels.trimmed().isEmpty() ? 78 : 104);
+        const Metrics metrics(option.font);
+        const int rows = metrics.headingHeight + 4 + metrics.detailHeight
+            + (labels.trimmed().isEmpty() ? 0 : 4 + metrics.tagHeight);
+        return QSize(option.rect.width(), 6 + 2 * 11 + rows);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -134,22 +160,45 @@ public:
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         const bool selected = option.state & QStyle::State_Selected;
-        QRect card = option.rect.adjusted(6, 4, -6, -4);
-        QColor background = selected ? option.palette.highlight().color()
-                                     : option.palette.base().color();
-        if (selected)
-            background.setAlpha(42);
-        QColor border = selected ? option.palette.highlight().color()
-                                 : option.palette.mid().color();
-        painter->setPen(QPen(border, selected ? 1.5 : 1.0));
+        const bool hovered = option.state & QStyle::State_MouseOver;
+        const bool focused = option.state & QStyle::State_HasFocus;
+        const QRect card = option.rect.adjusted(5, 3, -5, -3);
+        const QColor base = option.palette.base().color();
+        const QColor highlight = option.palette.highlight().color();
+        const auto tinted = [](const QColor &under, const QColor &over, qreal weight) {
+            return QColor::fromRgbF(under.redF() + (over.redF() - under.redF()) * weight,
+                                    under.greenF() + (over.greenF() - under.greenF()) * weight,
+                                    under.blueF() + (over.blueF() - under.blueF()) * weight);
+        };
+        const QColor background = tinted(base, highlight, selected ? 0.13 : hovered ? 0.055 : 0.0);
+        const QColor lineColor = selected || focused ? highlight
+            : tinted(base, option.palette.text().color(), hovered ? 0.28 : 0.13);
+        painter->setPen(QPen(lineColor, selected || focused ? 1.5 : 1.0));
         painter->setBrush(background);
-        painter->drawRoundedRect(card, 8, 8);
+        painter->drawRoundedRect(card, 11, 11);
 
-        const int iconSize = 36;
-        const QRect iconRect(card.left() + 14, card.center().y() - iconSize / 2,
-                             iconSize, iconSize);
-        const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-        icon.paint(painter, iconRect);
+        if (selected) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(highlight);
+            painter->drawRoundedRect(QRect(card.left() + 1, card.center().y() - 13, 3, 26), 1.5, 1.5);
+        }
+        if (focused) {
+            painter->setBrush(Qt::NoBrush);
+            painter->setPen(QPen(highlight, 1, Qt::DotLine));
+            painter->drawRoundedRect(card.adjusted(5, 4, -5, -4), 8, 8);
+        }
+
+        // In a narrow split view, keep the name and endpoint, not the decorative tile.
+        const bool showIcon = card.width() >= 90 + 16 * option.fontMetrics.horizontalAdvance(QLatin1Char('M'));
+        if (showIcon) {
+            const QRect iconTile(card.left() + 13, card.center().y() - 22, 44, 44);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(tinted(base, highlight, selected ? 0.23 : 0.10));
+            painter->drawRoundedRect(iconTile, 10, 10);
+            QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+            if (icon.isNull()) icon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
+            icon.paint(painter, iconTile.adjusted(10, 10, -10, -10));
+        }
 
         const QString name = index.data(Qt::DisplayRole).toString();
         const QString group = index.sibling(index.row(), ProfileModel::GroupColumn).data().toString();
@@ -158,71 +207,73 @@ public:
         const QString protocol = index.sibling(index.row(), ProfileModel::ProtocolColumn).data().toString();
         const QString lastUsed = index.sibling(index.row(), ProfileModel::LastUsedColumn).data().toString();
 
-        const int textLeft = iconRect.right() + 14;
-        const int rightPadding = 14;
-        QFont titleFont = option.font;
-        titleFont.setBold(true);
-        titleFont.setPointSizeF(titleFont.pointSizeF() + 0.8);
-        painter->setFont(titleFont);
+        const Metrics metrics(option.font);
+        const int textLeft = card.left() + (showIcon ? 69 : 14);
+        const int right = card.right() - 14;
+        const int bodyWidth = right - textLeft;
+        const int protocolWidth = option.fontMetrics.horizontalAdvance(protocol);
+        const bool compactSftp = protocol == ProfileModel::tr("SFTP-Only")
+            && protocolWidth + 12 > bodyWidth * 2 / 5;
+        const QString badgeText = compactSftp ? QStringLiteral("SFTP") : protocol;
+        const int badgeWidth = qMin(bodyWidth / 2,
+                                    qMax(54, option.fontMetrics.horizontalAdvance(badgeText) + 20));
+        const QRect titleRect(textLeft, card.top() + 11, bodyWidth - badgeWidth - 10,
+                              metrics.headingHeight);
+        painter->setFont(metrics.title);
         painter->setPen(option.palette.text().color());
-        const QFontMetrics titleMetrics(titleFont);
-        const int badgeWidth = qMax(54, option.fontMetrics.horizontalAdvance(protocol) + 20);
-        QRect titleRect(textLeft, card.top() + 10,
-                        card.right() - textLeft - badgeWidth - 24, 24);
+        const QFontMetrics titleMetrics(metrics.title);
         painter->drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
                           titleMetrics.elidedText(name, Qt::ElideRight, titleRect.width()));
 
-        QFont detailFont = option.font;
-        detailFont.setPointSizeF(qMax(8.0, detailFont.pointSizeF() - 0.5));
-        painter->setFont(detailFont);
-        painter->setPen(option.palette.placeholderText().color());
+        painter->setFont(metrics.detail);
+        painter->setPen(tinted(background, option.palette.text().color(), 0.74));
         QString detail = server;
         if (!group.isEmpty())
             detail += QStringLiteral("  ·  ") + group;
         if (!lastUsed.isEmpty())
             detail += QStringLiteral("  ·  ") + lastUsed;
-        const QFontMetrics detailMetrics(detailFont);
-        QRect detailRect(textLeft, card.top() + 38, card.right() - textLeft - rightPadding, 22);
+        const QFontMetrics detailMetrics(metrics.detail);
+        const QRect detailRect(textLeft, titleRect.bottom() + 5, bodyWidth, metrics.detailHeight);
         painter->drawText(detailRect, Qt::AlignVCenter | Qt::AlignLeft,
                           detailMetrics.elidedText(detail, Qt::ElideRight, detailRect.width()));
 
         if (!labels.trimmed().isEmpty()) {
-            QFont tagFont = detailFont;
-            tagFont.setPointSizeF(qMax(7.5, tagFont.pointSizeF() - 0.5));
-            painter->setFont(tagFont);
-            const QFontMetrics tagMetrics(tagFont);
+            painter->setFont(metrics.tag);
+            const QFontMetrics tagMetrics(metrics.tag);
             int x = textLeft;
-            const int y = card.top() + 64;
-            const int height = 20;
-            const int right = card.right() - rightPadding;
             const QStringList tags = labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
             for (const QString &rawTag : tags) {
                 const QString tag = rawTag.trimmed();
                 if (tag.isEmpty()) continue;
-                const int width = tagMetrics.horizontalAdvance(tag) + 18;
-                if (x + width > right) break;
-                QRect tagRect(x, y, width, height);
-                QColor tagBackground = option.palette.alternateBase().color();
-                if (selected) tagBackground = option.palette.highlight().color().lighter(165);
+                const int available = right - x - 18;
+                if (available <= 0) break;
+                const int textWidth = tagMetrics.horizontalAdvance(tag);
+                const QString visibleTag = textWidth <= available ? tag
+                    : tagMetrics.elidedText(tag, Qt::ElideRight, available);
+                if (visibleTag.isEmpty() || visibleTag == QStringLiteral("…")) break;
+                const int width = qMin(textWidth, available) + 18;
+                const QRect tagRect(x, detailRect.bottom() + 5, width, metrics.tagHeight);
+                const QColor tagBackground = tinted(base, highlight, selected ? 0.17 : 0.075);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(tagBackground);
                 painter->drawRoundedRect(tagRect, 9, 9);
                 painter->setPen(option.palette.text().color());
-                painter->drawText(tagRect, Qt::AlignCenter, tag);
+                painter->drawText(tagRect, Qt::AlignCenter, visibleTag);
                 x += width + 6;
             }
         }
 
-        QRect badge(card.right() - badgeWidth - rightPadding, card.top() + 10, badgeWidth, 24);
+        const QRect badge(right - badgeWidth, titleRect.top(), badgeWidth, metrics.headingHeight);
         QColor badgeColor = option.palette.alternateBase().color();
         if (selected)
-            badgeColor = option.palette.highlight().color().lighter(145);
+            badgeColor = tinted(base, highlight, 0.25);
         painter->setPen(Qt::NoPen);
         painter->setBrush(badgeColor);
         painter->drawRoundedRect(badge, 12, 12);
         painter->setPen(option.palette.text().color());
         painter->setFont(option.font);
-        painter->drawText(badge, Qt::AlignCenter, protocol);
+        painter->drawText(badge, Qt::AlignCenter,
+                          option.fontMetrics.elidedText(badgeText, Qt::ElideRight, badgeWidth - 12));
         painter->restore();
     }
 };
@@ -292,7 +343,9 @@ void MainWindow::setupActions()
     auto *searchAction = new QAction(QIcon::fromTheme("edit-find"), tr("搜索"), this);
     searchAction->setShortcut(QKeySequence::Find);
     connect(searchAction, &QAction::triggered, this, [this] {
-        if (m_search) m_search->setFocus();
+        m_search->show();
+        m_search->setFocus(Qt::ShortcutFocusReason);
+        m_search->selectAll();
     });
 
     menuBar()->setNativeMenuBar(true);
@@ -366,31 +419,54 @@ void MainWindow::setupUi()
     groupsLayout->setContentsMargins(10, 10, 10, 10);
     groupsLayout->addWidget(new QLabel(tr("分组"), groupsPane));
     m_groups = new QListWidget(groupsPane);
+    m_groups->setAccessibleName(tr("连接分组"));
     m_groups->setFrameShape(QFrame::NoFrame);
+    m_groups->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_groups->setTextElideMode(Qt::ElideRight);
     groupsLayout->addWidget(m_groups, 1);
     groupsLayout->addWidget(new QLabel(tr("标签"), groupsPane));
     m_tags = new QListWidget(groupsPane);
+    m_tags->setAccessibleName(tr("连接标签"));
     m_tags->setFrameShape(QFrame::NoFrame);
+    m_tags->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tags->setTextElideMode(Qt::ElideRight);
     groupsLayout->addWidget(m_tags, 1);
 
     auto *contentPane = new QWidget(splitter);
+    contentPane->setMinimumWidth(276);
     auto *contentLayout = new QVBoxLayout(contentPane);
     contentLayout->setContentsMargins(12, 10, 12, 12);
     contentLayout->setSpacing(10);
 
+    auto *contentHeader = new QHBoxLayout;
+    auto *contentTitle = new QLabel(tr("连接"), contentPane);
+    QFont headingFont = contentTitle->font();
+    headingFont.setBold(true);
+    headingFont.setPointSizeF(qMax(12.0, headingFont.pointSizeF() * 1.42));
+    contentTitle->setFont(headingFont);
+    m_connectionCount = new QLabel(contentPane);
+    m_connectionCount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    contentHeader->addWidget(contentTitle);
+    contentHeader->addStretch();
+    contentHeader->addWidget(m_connectionCount);
+    contentLayout->addLayout(contentHeader);
+
     m_search = new QLineEdit(contentPane);
+    m_search->setAccessibleName(tr("搜索连接"));
     m_search->setClearButtonEnabled(true);
     m_search->setPlaceholderText(tr("搜索名称、服务器、协议、分组或标签…"));
     contentLayout->addWidget(m_search);
 
     m_list = new QListView(contentPane);
+    m_list->setAccessibleName(tr("连接列表"));
     m_list->setModel(m_proxy);
     m_list->setModelColumn(ProfileModel::NameColumn);
     m_list->setItemDelegate(new ConnectionCardDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setContextMenuPolicy(Qt::ActionsContextMenu);
-    m_list->setSpacing(2);
+    m_list->setSpacing(3);
+    m_list->setMouseTracking(true);
     m_list->setResizeMode(QListView::Adjust);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -399,15 +475,69 @@ void MainWindow::setupUi()
     m_list->addAction(m_editAction);
     m_list->addAction(m_duplicateAction);
     m_list->addAction(m_deleteAction);
-    contentLayout->addWidget(m_list, 1);
+    m_connectionStack = new QStackedWidget(contentPane);
+    m_connectionStack->addWidget(m_list);
+    auto *emptyPane = new QWidget(m_connectionStack);
+    emptyPane->setObjectName(QStringLiteral("connectionEmptyPane"));
+    auto *emptyLayout = new QVBoxLayout(emptyPane);
+    emptyLayout->addStretch();
+    m_emptyConnections = new QLabel(emptyPane);
+    m_emptyConnections->setObjectName(QStringLiteral("connectionEmptyMessage"));
+    m_emptyConnections->setAlignment(Qt::AlignCenter);
+    m_emptyConnections->setWordWrap(true);
+    emptyLayout->addWidget(m_emptyConnections);
+    m_emptyConnectionAction = new QPushButton(emptyPane);
+    m_emptyConnectionAction->setObjectName(QStringLiteral("connectionEmptyAction"));
+    emptyLayout->addWidget(m_emptyConnectionAction, 0, Qt::AlignHCenter);
+    emptyLayout->addStretch();
+    m_connectionStack->addWidget(emptyPane);
+    contentLayout->addWidget(m_connectionStack, 1);
+    connect(m_emptyConnectionAction, &QPushButton::clicked, this, [this] {
+        if (m_model->rowCount() == 0) {
+            createProfile();
+            return;
+        }
+        m_search->clear();
+        m_groups->setCurrentRow(0);
+        m_tags->setCurrentRow(0);
+        if (m_search->isVisible())
+            m_search->setFocus();
+        else
+            m_list->setFocus();
+    });
+    auto *dismissSearch = new QShortcut(QKeySequence(Qt::Key_Escape), m_search);
+    dismissSearch->setContext(Qt::WidgetShortcut);
+    connect(dismissSearch, &QShortcut::activated, this, [this] {
+        m_search->clear();
+        if (m_searchHiddenByDefault)
+            m_search->hide();
+        if (m_list->isVisible())
+            m_list->setFocus(Qt::ShortcutFocusReason);
+        else
+            m_emptyConnectionAction->setFocus(Qt::ShortcutFocusReason);
+    });
     splitter->addWidget(groupsPane);
     splitter->addWidget(contentPane);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
     setCentralWidget(splitter);
 
-    m_menuStatus = new QLabel(this);
-    statusBar()->addPermanentWidget(m_menuStatus);
+    // Query once, then track the registrar instead of blocking every selection
+    // and filter change on a session bus round trip.
+    auto *menuStatus = new QLabel(this);
+    statusBar()->addPermanentWidget(menuStatus);
+    const auto setMenuStatus = [menuStatus](bool active) {
+        menuStatus->setText(active ? tr("KDE 全局菜单：已连接") : tr("KDE 全局菜单：未启用"));
+    };
+    const QString registrar = QStringLiteral("com.canonical.AppMenu.Registrar");
+    const auto bus = QDBusConnection::sessionBus();
+    auto *watcher = new QDBusServiceWatcher(registrar, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, menuStatus,
+            [setMenuStatus](const QString &, const QString &, const QString &owner) {
+                setMenuStatus(!owner.isEmpty());
+            });
+    auto *iface = bus.interface();
+    setMenuStatus(iface && iface->isServiceRegistered(registrar).value());
 
     connect(m_search, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
     connect(m_groups, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
@@ -464,6 +594,7 @@ void MainWindow::updateGroups()
     for (const QString &group : m_model->groups()) {
         auto *item = new QListWidgetItem(QIcon::fromTheme("folder"), group);
         item->setData(Qt::UserRole, group);
+        item->setToolTip(Qt::convertFromPlainText(group));
         m_groups->addItem(item);
     }
     m_groups->setCurrentRow(0);
@@ -475,6 +606,7 @@ void MainWindow::updateGroups()
     for (const QString &label : m_model->labels()) {
         auto *item = new QListWidgetItem(QIcon::fromTheme("tag"), label);
         item->setData(Qt::UserRole, label);
+        item->setToolTip(Qt::convertFromPlainText(label));
         m_tags->addItem(item);
     }
     m_tags->setCurrentRow(0);
@@ -485,8 +617,10 @@ void MainWindow::applyPreferences()
     if (!preferences.load())
         return;
 
-    if (m_search)
-        m_search->setVisible(!preferences.booleanValue(QStringLiteral("hide_searchbar"), false));
+    m_searchHiddenByDefault = preferences.booleanValue(QStringLiteral("hide_searchbar"), false);
+    if (m_searchHiddenByDefault)
+        m_search->clear();
+    m_search->setVisible(!m_searchHiddenByDefault);
     if (m_toolbar)
         m_toolbar->setVisible(!preferences.booleanValue(QStringLiteral("hide_toolbar"), false));
 
@@ -576,16 +710,16 @@ void MainWindow::updateStatus()
     m_editAction->setEnabled(hasSelection);
     m_duplicateAction->setEnabled(hasSelection);
     m_deleteAction->setEnabled(hasSelection);
-    statusBar()->showMessage(tr("%1 个连接").arg(m_proxy->rowCount()));
-
-    bool globalMenu = false;
-    if (auto *iface = QDBusConnection::sessionBus().interface()) {
-        const auto reply = iface->isServiceRegistered(QStringLiteral("com.canonical.AppMenu.Registrar"));
-        globalMenu = reply.isValid() && reply.value();
-    }
-    m_menuStatus->setText(globalMenu
-        ? tr("KDE 全局菜单：已连接")
-        : tr("KDE 全局菜单：未启用"));
+    const bool noProfiles = m_model->rowCount() == 0;
+    const bool noMatches = m_proxy->rowCount() == 0;
+    m_emptyConnections->setText(noProfiles
+        ? tr("还没有保存的连接。新建连接后，它会显示在这里。")
+        : tr("没有符合当前搜索或筛选条件的连接。"));
+    m_emptyConnectionAction->setText(noProfiles ? tr("新建连接…") : tr("清除筛选"));
+    m_connectionStack->setCurrentIndex(noMatches ? 1 : 0);
+    const auto connectionCount = tr("%1 个连接").arg(m_proxy->rowCount());
+    m_connectionCount->setText(m_proxy->rowCount() == m_model->rowCount()
+        ? connectionCount : tr("%1 / %2 个连接").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
 }
 
 void MainWindow::selectProfilePath(const QString &path)
