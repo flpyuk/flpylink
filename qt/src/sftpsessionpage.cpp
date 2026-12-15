@@ -2443,10 +2443,15 @@ void SftpSessionPage::uploadUrls(const QList<QUrl> &urls, const QUrl &destinatio
     trackTransfer(job, tr("上传"), tr("%1 个项目").arg(sources.size()));
     setStatus(tr("正在上传 %1 个项目…").arg(sources.size()));
     connect(job, &KJob::percentChanged, this,
-            [this](KJob *, unsigned long percent) {
-        setStatus(tr("正在传输… %1%").arg(percent));
+            [this](KJob *sending, unsigned long percent) {
+        if (!sending->property("remminaCancelled").toBool())
+            setStatus(tr("正在传输… %1%").arg(percent));
     });
     connect(job, &KJob::result, this, [this](KJob *finished) {
+        if (finished->error() == KJob::KilledJobError) {
+            setStatus(tr("上传已终止"));
+            return;
+        }
         if (finished->error()) {
             setStatus(tr("传输失败：%1").arg(finished->errorText()));
             return;
@@ -2478,27 +2483,27 @@ QTreeWidgetItem *SftpSessionPage::trackTransfer(KJob *job, const QString &operat
     };
 
     connect(job, &KJob::totalAmountChanged, this,
-            [this, item, updateAmounts](KJob *, KJob::Unit unit, qulonglong) {
-        if (unit == KJob::Bytes && m_transferJobs.contains(item)) updateAmounts();
+            [this, item, updateAmounts](KJob *source, KJob::Unit unit, qulonglong) {
+        if (unit == KJob::Bytes && m_transferJobs.value(item) == source) updateAmounts();
     });
     connect(job, &KJob::processedAmountChanged, this,
-            [this, item, updateAmounts](KJob *, KJob::Unit unit, qulonglong) {
-        if (unit == KJob::Bytes && m_transferJobs.contains(item)) updateAmounts();
+            [this, item, updateAmounts](KJob *source, KJob::Unit unit, qulonglong) {
+        if (unit == KJob::Bytes && m_transferJobs.value(item) == source) updateAmounts();
     });
     connect(job, &KJob::speed, this,
             [this, item, job, updateAmounts](KJob *, unsigned long bytesPerSecond) {
-        if (!m_transferJobs.contains(item)) return;
+        if (m_transferJobs.value(item) != job) return;
         job->setProperty("remminaTransferSpeed", qulonglong(bytesPerSecond));
         item->setText(TransferSpeed, formatTransferSpeed(bytesPerSecond));
         updateAmounts();
     });
     connect(job, &KJob::percentChanged, this,
-            [this, item](KJob *, unsigned long percent) {
-        if (!m_transferJobs.contains(item)) return;
+            [this, item](KJob *source, unsigned long percent) {
+        if (m_transferJobs.value(item) != source) return;
         item->setText(TransferProgress, QStringLiteral("%1%").arg(percent));
     });
     connect(job, &KJob::result, this, [this, item](KJob *finished) {
-        if (!m_transferJobs.contains(item)) return;
+        if (m_transferJobs.value(item) != finished) return;
         const qulonglong total = finished->totalAmount(KJob::Bytes);
         const qulonglong done = finished->processedAmount(KJob::Bytes);
         if (total) item->setText(TransferSize, formatTransferBytes(total));
@@ -2581,7 +2586,17 @@ void SftpSessionPage::cancelSelectedTransfer()
     KJob *job = selectedTransferJob();
     if (!job) return;
     job->setProperty("remminaCancelled", true);
-    job->kill(KJob::EmitResult);
+    // CopyJob queues its startup on construction (also on an early resume),
+    // and kill() leaves that callback queued until deferred deletion.
+    // CopyJob checks isSuspended() before starting; suspend first so a
+    // cancelled upload cannot start after the user immediately re-submits.
+    const bool suspendedForCancel = qobject_cast<KIO::CopyJob *>(job) &&
+        !job->isSuspended() && job->suspend();
+    if (!job->kill(KJob::EmitResult)) {
+        job->setProperty("remminaCancelled", false);
+        if (suspendedForCancel) job->resume();
+        setStatus(tr("无法终止此任务"));
+    }
 }
 
 void SftpSessionPage::clearFinishedTransfers()
