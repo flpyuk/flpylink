@@ -72,6 +72,7 @@ ProfileEditor::ProfileEditor(const QString &filePath,
     }
     loadFields();
     loadAdvancedFields();
+    m_initiallyRememberedKey = m_rememberKeyPassphrase->isChecked();
     updateProtocolUi();
 }
 
@@ -607,10 +608,20 @@ void ProfileEditor::saveProfile()
         return showFieldError(m_server, tr("请填写服务器地址。"));
     if ((protocol == QStringLiteral("SSH") || protocol == QStringLiteral("SFTP"))
         && server != m_document.value(QStringLiteral("server"))) {
-        const QUrl endpoint(QStringLiteral("tcp://") + server);
-        if (!parseRemoteEndpoint(server, 22).valid || !endpoint.userInfo().isEmpty()
-            || !endpoint.path().isEmpty() || endpoint.hasQuery() || endpoint.hasFragment())
-            return showFieldError(m_server, tr("请只填主机名或 IP 和可选端口，例如 host:2222。用户名请单独填写。"));
+        // Both existing transports also accept IPv6 literals without a port.
+        const bool bareIpv6 = !server.startsWith('[') && server.count(':') > 1;
+        const QString address = bareIpv6 ? QStringLiteral("[%1]").arg(server) : server;
+        const QUrl endpoint(QStringLiteral("tcp://") + address);
+        if (server.contains('@') || !endpoint.path().isEmpty() || endpoint.hasQuery() || endpoint.hasFragment())
+            return showFieldError(m_server, tr("只填写服务器和端口，不含协议或路径。用户名请单独填写。"));
+        if (!bareIpv6 && (server.count(':') == 1 || server.contains(QStringLiteral("]:")))) {
+            bool validPort = false;
+            const auto port = server.mid(server.lastIndexOf(':') + 1).toUShort(&validPort);
+            if (!validPort || !port)
+                return showFieldError(m_server, tr("端口应为 1 至 65535 的整数，例如 host:2222。"));
+        }
+        if (!parseRemoteEndpoint(address, 22).valid)
+            return showFieldError(m_server, tr("请检查主机名或 IP。IPv6 带端口时请写成 [::1]:22。"));
     }
     if (name.isEmpty())
         return showFieldError(m_name, tr("请给连接取一个名称。"));
@@ -706,7 +717,8 @@ void ProfileEditor::saveProfile()
     if (usesPrivateKey()) {
         const bool remember = m_rememberKeyPassphrase->isChecked();
         if ((!newKeyPassphrase.isEmpty() && remember) ||
-            (!remember && !m_originalPath.isEmpty())) {
+            // A missing/timed-out credential lookup is not a request to forget.
+            (!remember && m_initiallyRememberedKey && !m_originalPath.isEmpty())) {
             QString secretError;
             bool updated = true;
             if (remember) {
