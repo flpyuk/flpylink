@@ -50,6 +50,12 @@ The SSH page embeds QTermWidget and launches the system OpenSSH client. FlpyLink
 
 Saved passwords are supplied through `SSH_ASKPASS` using `remmina-qt-askpass`, so credentials are not placed in the SSH command line.
 
+### Split-view directory preview
+
+“跟随预览” is opt-in and limited to the file tab created by that specific live GUI SSH session. With both panes visible, it reads framed OSC 7 reports (`file://host/absolute/path`) from that terminal alone. It never interprets shell prompts, typed commands, or QTermWidget’s local working directory as a remote path. Reconnecting, hiding the split workspace or changing input ownership stops the preview. Standalone file tabs are never opted in.
+
+OSC 7 is untrusted display input, **not** evidence of a shell’s actual working directory. The strip only displays in-memory SFTP snapshots from the last 15 seconds. The confirmed file directory is the preview root; if an AI transfer grant exists it must match that directory. Every descendant must be an unambiguous non-link directory from a fresh direct listing. Unknown or expired paths require manual browsing. This is not live directory synchronization or a canonical remote path check: no network request, PTY command, editable destination, model change or grant can result from a report.
+
 ## SFTP
 
 The SFTP page uses KDE KIO jobs for directory listing, upload, download, rename, delete and cached-open operations. Same-endpoint moves use KIO/SFTP remote rename. Same-endpoint copy cannot rely on generic KIO copy because the SFTP worker may fall back to a client-side get+put relay, so the GUI first executes remote `cp -a`; only an explicit user-approved fallback may use KIO copy. KJob byte counters and speed signals feed the in-window transfer queue. Cached files opened in local applications are watched with `QFileSystemWatcher`; content changes are confirmed by SHA-256 rather than timestamps alone. When the application becomes active again, the page can offer to upload the edited cache file, and performs a KIO stat check against the download-time remote size/mtime before overwriting.

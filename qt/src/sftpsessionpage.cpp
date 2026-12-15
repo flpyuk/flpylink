@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "sshdirectoryreport.h"
 #include "protocolhelpers.h"
 #include "profileconnection.h"
 #include "profiledocument.h"
@@ -916,6 +917,75 @@ QString SftpSessionPage::currentDirectoryPath() const
     return path.startsWith(QLatin1Char('/')) ? path : QString();
 }
 
+QUrl SftpSessionPage::directoryPreviewRoot() const
+{
+    const auto path = currentDirectoryPath();
+    if (m_address->isModified() || m_showingCachedDirectory || m_profile.username.isEmpty() ||
+        m_profile.protocol.compare(QStringLiteral("SSH"), Qt::CaseInsensitive) != 0 ||
+        m_currentUrl.adjusted(QUrl::RemovePath) != profileUrl(m_profile) ||
+        !SshDirectoryReport::validPath(path))
+        return {};
+    const auto root = m_currentUrl.adjusted(QUrl::StripTrailingSlash);
+    if (agentFileAccessAllowed() && root != m_agentRoot.adjusted(QUrl::StripTrailingSlash))
+        return {};
+    return root;
+}
+
+QString SftpSessionPage::directoryPreviewSummary(const QString &path) const
+{
+    // Do not turn terminal output into URL navigation, even after a prefix
+    // check: a component could be a symlink. Only read fresh successful
+    // listings from this tab and walk exact, unambiguous directory entries.
+    auto location = directoryPreviewRoot();
+    if (!location.isValid() || !SshDirectoryReport::validPath(path)) return {};
+    const auto root = location.path();
+    if (root.isEmpty() || (path != root && root != QStringLiteral("/") && !path.startsWith(root + u'/')))
+        return {};
+    const auto parts = path.mid(root.size()).split(u'/', Qt::SkipEmptyParts);
+    if (parts.size() > m_directoryCache.size()) return {};
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto freshListing = [&](QUrl url) -> const CachedDirectory * {
+        auto it = m_directoryCache.constFind(url.toString(QUrl::RemovePassword));
+        if (url.path() != QStringLiteral("/")) {
+            url.setPath(url.path() + u'/', QUrl::DecodedMode);
+            const auto withSlash = m_directoryCache.constFind(url.toString(QUrl::RemovePassword));
+            if (it == m_directoryCache.cend()) it = withSlash;
+            else if (withSlash != m_directoryCache.cend()) return nullptr; // ambiguous snapshots
+        }
+        if (it == m_directoryCache.cend() || !it->directListing ||
+            it->savedAtMs > now || now - it->savedAtMs >= 15000)
+            return nullptr;
+        return &it.value();
+    };
+    for (const auto &part : parts) {
+        const auto *parent = freshListing(location);
+        if (!parent) return {};
+        bool matched = false;
+        for (const auto &item : parent->items) {
+            if (item.name != part) continue;
+            if (matched || !item.verifiedName || item.link || !item.directory) return {};
+            matched = true;
+        }
+        if (!matched) return {};
+        auto next = location.path();
+        if (!next.endsWith(u'/')) next += u'/';
+        location.setPath(next + part, QUrl::DecodedMode);
+    }
+
+    const auto *snapshot = freshListing(location);
+    if (!snapshot) return {};
+    QStringList names;
+    for (const auto &item : snapshot->items) {
+        if (names.size() >= 4) break;
+        if (!item.verifiedName || item.link || item.name.startsWith(u'.') ||
+            item.name.contains(u'/') || !SshDirectoryReport::validPath(u'/' + item.name))
+            continue;
+        names << (item.directory ? item.name + u'/' : item.name);
+    }
+    const auto count = tr("%1 项").arg(snapshot->items.size());
+    return names.isEmpty() ? count : count + QStringLiteral("  ·  ") + names.join(QStringLiteral("   "));
+}
+
 void SftpSessionPage::updateFileDetails()
 {
     const auto selection = m_view->selectionModel()->selectedRows(0);
@@ -1049,7 +1119,8 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
     m_receivedDirectoryEntries.clear();
     m_showingCachedDirectory = false;
 
-    const auto found = m_directoryCache.constFind(m_currentUrl.toString(QUrl::RemovePassword));
+    auto found = m_directoryCache.find(m_currentUrl.toString(QUrl::RemovePassword));
+    if (found != m_directoryCache.end()) found->directListing = false;
     if (found != m_directoryCache.cend() &&
         QDateTime::currentMSecsSinceEpoch() - found->savedAtMs < 15000) {
         appendDirectoryEntries(found->items);
@@ -1461,7 +1532,11 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
             batch.append({name, entry.isDir(),
                           entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1),
                           entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, 0),
-                          entry.numberValue(KIO::UDSEntry::UDS_ACCESS, -1), entry.isLink()});
+                          entry.numberValue(KIO::UDSEntry::UDS_ACCESS, -1), entry.isLink(),
+                          name == entry.stringValue(KIO::UDSEntry::UDS_NAME)
+                              && entry.contains(KIO::UDSEntry::UDS_FILE_TYPE)
+                              && !entry.contains(KIO::UDSEntry::UDS_LINK_DEST)
+                              && !entry.contains(KIO::UDSEntry::UDS_URL)});
         }
         if (batch.isEmpty()) return;
         if (m_showingCachedDirectory) {
@@ -1492,6 +1567,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         m_verifiedListing = m_currentUrl;
         CachedDirectory saved{m_receivedDirectoryEntries, QDateTime::currentMSecsSinceEpoch()};
         const QString resolvedKey = m_currentUrl.toString(QUrl::RemovePassword);
+        saved.directListing = requestKey == resolvedKey && !job->redirectionUrl().isValid();
         if (m_directoryCache.size() >= 12 && !m_directoryCache.contains(resolvedKey))
             m_directoryCache.erase(m_directoryCache.begin());
         m_directoryCache.insert(resolvedKey, saved);

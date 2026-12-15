@@ -1,6 +1,11 @@
 #include "sessionwindow.h"
 #include "sshsessionpage.h"
 #include "sftpsessionpage.h"
+#include "sshdirectoryreport.h"
+
+#include <qtermwidget.h>
+#include <QDateTime>
+#include <QLabel>
 
 #include <QAction>
 #include <QApplication>
@@ -43,6 +48,8 @@ public:
         QCoreApplication::sendPostedEvents(page, QEvent::MetaCall);
         page->m_profile.server = host;
         page->m_currentUrl = QUrl(QStringLiteral("sftp://demo.invalid/www/"));
+        page->m_currentUrl.setHost(page->m_profile.server);
+        page->m_currentUrl.setUserName(page->m_profile.username);
         page->m_verifiedListing = page->m_currentUrl;
         page->m_address->setText(page->m_currentUrl.toString());
         page->appendDirectoryEntries({
@@ -55,7 +62,87 @@ public:
         page->setListingLoading(false);
         page->updateActions();
     }
+    static void snapshots(SftpSessionPage *page)
+    {
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        auto save = [&](const QString &path, const QVector<SftpSessionPage::DirectoryEntry> &entries,
+                        qint64 age = 0, bool direct = true) {
+            auto url = page->m_currentUrl;
+            url.setPath(path);
+            page->m_directoryCache.insert(url.toString(QUrl::RemovePassword),
+                                          {entries, now - age, direct});
+        };
+        save(QStringLiteral("/www/"), {
+            {QStringLiteral("assets"), true, 0, 0, 0, false, true},
+            {QStringLiteral("link"), true, 0, 0, 0, true, true},
+            {QStringLiteral("alias"), true, 0, 0, 0, false, false},
+            {QStringLiteral("old"), true, 0, 0, 0, false, true},
+            {QStringLiteral("redirect"), true, 0, 0, 0, false, true},
+            {QStringLiteral("duplicate"), true, 0, 0, 0, false, true},
+            {QStringLiteral("duplicate"), true, 0, 0, 0, false, true},
+        });
+        const QVector<SftpSessionPage::DirectoryEntry> files{
+            {QStringLiteral("logo.svg"), false, 1, 0, 0, false, true},
+            {QStringLiteral("主题.css"), false, 6, 0, 0, false, true},
+        };
+        for (const auto &folder : {"assets", "link", "alias", "duplicate"})
+            save(QStringLiteral("/www/") + QString::fromLatin1(folder), files);
+        save(QStringLiteral("/www/link/deeper"), files);
+        save(QStringLiteral("/www/old"), files, 16000);
+        save(QStringLiteral("/www/redirect"), files, 0, false);
+        save(QStringLiteral("/www2"), files);
+    }
+
+    static bool snapshotGuards(SftpSessionPage *page)
+    {
+        snapshots(page);
+        const auto child = QStringLiteral("/www/assets");
+        if (!page->directoryPreviewSummary(child).contains(QStringLiteral("logo.svg"))) return false;
+        for (const auto &path : {"/www2", "/www/link", "/www/link/deeper", "/www/alias",
+                                "/www/old", "/www/redirect", "/www/duplicate", "/www/../www/assets"})
+            if (!page->directoryPreviewSummary(QString::fromLatin1(path)).isEmpty()) return false;
+        page->m_address->setModified(true);
+        const bool draft = !page->directoryPreviewRoot().isValid();
+        page->m_address->setModified(false);
+        const auto original = page->m_currentUrl;
+        page->m_currentUrl.setHost(QStringLiteral("other.invalid"));
+        page->m_verifiedListing = page->m_currentUrl;
+        const bool wrongHost = !page->directoryPreviewRoot().isValid();
+        page->m_currentUrl = page->m_verifiedListing = original;
+        return draft && wrongHost;
+    }
+
+    static void expire(SftpSessionPage *page)
+    {
+        for (auto &entry : page->m_directoryCache) entry.savedAtMs -= 16000;
+    }
 };
+
+static bool validReports()
+{
+    SshDirectoryReport parser(QStringLiteral("demo.invalid"));
+    if (parser.feed(QStringLiteral("dev@demo.invalid:/www/assets $ \\033]7;file://demo.invalid/www/")))
+        return false;
+    if (parser.feed(QStringLiteral("\033]7;file://DEMO.invalid/www/%E8%B5%84%E6%BA%90%20files\033")))
+        return false;
+    if (parser.feed(QStringLiteral("\\")) != QStringLiteral("/www/资源 files")) return false;
+    if (parser.feed(QStringLiteral("\033]7;file://demo.invalid/\007")) != QStringLiteral("/")) return false;
+    for (const auto &uri : {
+             "file:///www", "file://evil.invalid/www", "file://demo.invalid:22/www",
+             "file://dev@demo.invalid/www", "file://demo.invalid/www?query", "file://demo.invalid/www#label",
+             "https://demo.invalid/www", "sftp://demo.invalid/www", "file://demo.invalid//www",
+             "file://demo.invalid/www/%2e%2E", "file://demo.invalid/www%2Fassets",
+             "file://demo.invalid/www/%0A", "file://demo.invalid/www/%00", "file://demo.invalid/www/%FF",
+             "file://demo.invalid/www/%E2%80%AE", "file://demo.invalid/www/%5c", "file://demo.invalid/www/%GG"}) {
+        const auto report = parser.feed(QStringLiteral("\033]7;") + QString::fromLatin1(uri) + u'\007');
+        if (!report || !report->isEmpty()) return false;
+    }
+    if (parser.feed(QStringLiteral("\033]0;\033]7;file://demo.invalid/www\007"))) return false;
+    const auto tooLong = parser.feed(QStringLiteral("\033]7;file://demo.invalid/") +
+                                     QString(14000, u'x') + u'\007');
+    return tooLong && tooLong->isEmpty() &&
+        parser.feed(QStringLiteral("\033]7;file://demo.invalid/www/assets\007")) == QStringLiteral("/www/assets");
+}
 
 static void settle(int delay = 30)
 {
@@ -81,6 +168,7 @@ static void shortcut(int key)
 
 int main(int argc, char **argv)
 {
+    if (!validReports()) return 44;
     QTemporaryDir scratch;
     if (!scratch.isValid()) return 1;
     qputenv("HOME", scratch.path().toUtf8());
@@ -97,7 +185,13 @@ int main(int argc, char **argv)
                 "printf '\\033[1;32mdev@demo\\033[0m:\\033[1;34m/www\\033[0m $ ls\\n'\n"
                 "printf '\\033[1;34massets  images\\033[0m  index.html  manifest.json  robots.txt\\n\\n'\n"
                 "printf '\\033[1;32mdev@demo\\033[0m:\\033[1;34m/www\\033[0m $ '\n"
-                "exec /bin/cat\n");
+                "while IFS= read -r line; do\n"
+                "  if [ \"$line\" = 'cd assets' ]; then\n"
+                "    printf '\\033]7;file://demo.invalid/www/assets\\007'\n"
+                "    printf '\\033[1;32mdev@demo\\033[0m:\\033[1;34m/www/assets\\033[0m $ '\n"
+                "  elif [ \"$line\" = 'fixture-end' ]; then exit 0\n"
+                "  else touch \"$HOME/unexpected-input\"; fi\n"
+                "done\n");
     local.close();
     if (!local.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) return 4;
     qputenv("REMMINA_QT_SSH", local.fileName().toUtf8());
@@ -253,6 +347,8 @@ int main(int argc, char **argv)
     if (!tabInfo(1).value(QStringLiteral("file_agent_allowed")).toBool()) return 18;
     auto *split = window->findChild<QAction *>(QStringLiteral("splitSession"));
     auto *area = window->findChild<QSplitter *>(QStringLiteral("sessionWorkspaceSplit"));
+    auto *follow = window->findChild<QAction *>(QStringLiteral("followDirectoryPreview"));
+    if (!follow || follow->isVisible() || follow->isChecked()) return 45;
     if (!split || !area || !split->isVisible() || split->isChecked()) return 24;
     split->trigger();
     if (!capture(QStringLiteral("-split")) || !split->isChecked()
@@ -260,6 +356,54 @@ int main(int argc, char **argv)
         || !files->isVisible() || tabs->count() != 2 || files->agentLocalScope().isEmpty()) return 25;
     auto *listing = files->findChild<QTableView *>();
     if (!listing || listing->viewport()->height() < listing->rowHeight(0)) return 43;
+    if (!follow->isVisible() || follow->isChecked() || !SftpPageListingTest::snapshotGuards(files))
+        return 46;
+    auto *term = ssh->findChild<QTermWidget *>();
+    if (!term) return 47;
+    const auto originalTarget = files->agentTransferCandidate();
+    const auto originalLocal = files->agentLocalScope();
+    auto *table = files->findChild<QTableView *>();
+    table->selectRow(2);
+    const auto originalRow = table->currentIndex();
+    follow->trigger();
+    auto *preview = ssh->findChild<QWidget *>(QStringLiteral("sshDirectoryPreview"));
+    if (!follow->isChecked() || !preview || !preview->isVisible()) return 48;
+    auto *path = preview->findChild<QLabel *>(QStringLiteral("sshPreviewPath"));
+    auto *summary = preview->findChild<QLabel *>(QStringLiteral("sshPreviewSummary"));
+    if (!path || !summary || path->textFormat() != Qt::PlainText || summary->textFormat() != Qt::PlainText)
+        return 49;
+    term->receivedData(QStringLiteral("cd /www/assets\n^[]7;file://demo.invalid/www/assets^G"));
+    settle(390);
+    if (!path->text().contains(QStringLiteral("OSC 7"))) return 50;
+    // Only the test writes this marker to the local fixture. No remote command.
+    term->sendText(QStringLiteral("cd assets\n"));
+    settle(470);
+    if (path->text() != QStringLiteral("/www/assets") ||
+        !summary->accessibleDescription().contains(QStringLiteral("logo.svg")) ||
+        !summary->text().contains(QStringLiteral("文件页不变")) ||
+        !capture(QStringLiteral("-preview"))) return 51;
+    if (table->currentIndex() != originalRow || files->agentTransferCandidate() != originalTarget ||
+        files->agentLocalScope() != originalLocal || files->agentFileScope() != originalTarget.path() ||
+        QFile::exists(scratch.filePath(QStringLiteral("unexpected-input")))) return 52;
+    SftpPageListingTest::expire(files);
+    settle(390);
+    if (path->text().contains(QStringLiteral("/www")) || summary->text().contains(QStringLiteral("logo.svg")) ||
+        !summary->accessibleDescription().isEmpty())
+        return 53;
+    SftpPageListingTest::snapshots(files);
+    term->receivedData(QStringLiteral("\033]7;file://demo.invalid/www/link\007"));
+    settle(380);
+    if (path->text().contains(QStringLiteral("/www"))) return 54;
+    ssh->setInputOwner(QStringLiteral("shared"));
+    if (follow->isChecked() || preview->isVisible()) return 63;
+    follow->trigger();
+    if (!follow->isChecked()) return 64;
+    ssh->setInputOwner(QStringLiteral("mcp"));
+    if (follow->isChecked() || follow->isVisible()) return 55;
+    ssh->setInputOwner(QStringLiteral("user"));
+    follow->trigger();
+    if (!follow->isChecked()) return 56;
+    table->clearSelection();
     if (tabInfo(1).value(QStringLiteral("tab_id")).toString() != fileId
         || tabInfo(0).value(QStringLiteral("tab_id")).toString() != sshId) return 26;
     tabs->tabBar()->moveTab(1, 0);
@@ -286,10 +430,11 @@ int main(int argc, char **argv)
     settle();
     if (!input->isVisible() || !ssh->isAncestorOf(app.focusWidget())) return 29;
     split->trigger();
-    if (area->count() != 1 || tabs->currentWidget() != ssh || tabs->widget(1) != files) return 30;
+    if (area->count() != 1 || tabs->currentWidget() != ssh || tabs->widget(1) != files ||
+        follow->isChecked() || follow->isVisible()) return 30;
     split->trigger();
     settle();
-    if (qAbs(area->sizes().value(0) - sizes.value(0)) > 4) return 31;
+    if (qAbs(area->sizes().value(0) - sizes.value(0)) > 4 || follow->isChecked()) return 31;
     if (!SessionWindow::attachTab(fileId) || tabs->currentWidget() != files || area->count() != 1
         || !files->agentFileAccessAllowed() || split->isChecked()) return 32;
     split->trigger();
@@ -303,7 +448,8 @@ int main(int argc, char **argv)
     second.server = QStringLiteral("other.invalid");
     second.name = QStringLiteral("独立环境");
     SessionWindow::openSshSession(second);
-    toggle->trigger();
+    // Even the exact same profile opened independently is never a preview source.
+    SessionWindow::openSftpSession(second);
     auto *other = qobject_cast<SftpSessionPage *>(tabs->currentWidget());
     if (!other || other == files || tabs->count() != 4 || other->agentFileAccessAllowed()) return 19;
     SftpPageListingTest::seed(other);
@@ -317,7 +463,7 @@ int main(int argc, char **argv)
     // Closing just the terminal leaves its paired file tab independent.
     tabs->setCurrentWidget(other);
     split->trigger();
-    if (!split->isChecked() || !other->isVisible()) return 38;
+    if (!split->isChecked() || !other->isVisible() || follow->isVisible() || follow->isChecked()) return 38;
     auto *pairedTerminal = qobject_cast<SshSessionPage *>(tabs->currentWidget());
     if (!pairedTerminal || !SessionWindow::closeTabById(pairedTerminal->agentSessionId())) return 39;
     if (tabs->indexOf(other) < 0 || split->isChecked() || other->agentFileAccessAllowed()) return 40;
@@ -330,6 +476,31 @@ int main(int argc, char **argv)
     auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
     if (!menu || menu->actions().isEmpty()) return 42;
     menu->hide();
+    // Fresh file tab without a transfer grant. Switching, disconnecting and
+    // reconnecting must not resurrect a preview or grant access.
+    split->trigger();
+    auto *ungranted = qobject_cast<SftpSessionPage *>(area->widget(1));
+    if (!ungranted || !follow->isVisible() || follow->isChecked()) return 57;
+    SftpPageListingTest::seed(ungranted);
+    SftpPageListingTest::snapshots(ungranted);
+    follow->trigger();
+    term->receivedData(QStringLiteral("\033]7;file://demo.invalid/www/assets\007"));
+    settle(390);
+    if (!follow->isChecked() || ungranted->agentFileAccessAllowed()) return 58;
+    tabs->setCurrentWidget(other);
+    if (follow->isChecked() || follow->isVisible()) return 59;
+    tabs->setCurrentWidget(ssh);
+    split->trigger();
+    follow->trigger();
+    if (!follow->isChecked()) return 60;
+    term->sendText(QStringLiteral("fixture-end\n"));
+    settle(660);
+    if (follow->isChecked() || follow->isVisible() || ungranted->agentFileAccessAllowed() ||
+        ssh->agentSessionRunning()) return 61;
+    ssh->reconnect();
+    settle(130);
+    if (follow->isVisible() || follow->isChecked() || ungranted->agentFileAccessAllowed() ||
+        QFile::exists(scratch.filePath(QStringLiteral("unexpected-input")))) return 62;
     window->close();
     settle(220);
     return SessionWindow::agentTabs().isEmpty() ? 0 : 23;

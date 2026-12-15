@@ -28,6 +28,8 @@ public:
     QString visibleTerminalText() const;
     bool sendAgentText(const QString &text);
     bool agentSessionRunning() const;
+    QString directorySourceId() const { return m_directorySourceId; }
+    void watchDirectoryReports(bool enabled);
     bool sendAgentKey(const QString &key);
     void closeSessionAsync();
 
@@ -45,6 +47,8 @@ signals:
     void displayTitleChanged(const QString &title);
     void statusChanged(const QString &status);
     void sessionEnded();
+    void directoryReported(const QString &path);
+    void directoryReportsStopped();
     void sftpRequested(const RemminaProfile &profile);
     void duplicateRequested(const RemminaProfile &profile);
 
@@ -70,6 +74,8 @@ private:
     QString m_askpassToken;
     bool m_askpassDialogOpen = false;
     bool m_running = false;
+    QString m_directorySourceId;
+    QMetaObject::Connection m_directoryReports;
     QString m_agentSessionId;
     QStringList m_agentArguments, m_agentEnvironment;
     QString m_agentExecutable;
