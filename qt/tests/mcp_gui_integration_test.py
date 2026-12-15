@@ -12,6 +12,7 @@ import tempfile
 import time
 
 app_path, mcp_path = sys.argv[1:3]
+mcp_command = [mcp_path, "mcp"] if "--mcp-subcommand" in sys.argv[3:] else [mcp_path]
 
 def rpc(method, params=None):
     requests = [
@@ -23,7 +24,7 @@ def rpc(method, params=None):
     ]
     if params is not None:
         requests[-1]["params"] = params
-    result = subprocess.run([mcp_path], input="".join(json.dumps(x) + "\n" for x in requests),
+    result = subprocess.run(mcp_command, input="".join(json.dumps(x) + "\n" for x in requests),
                             capture_output=True, text=True, check=True, timeout=8, env=env)
     output = [json.loads(line) for line in result.stdout.splitlines()]
     assert len(output) == 2, (output, result.stderr)

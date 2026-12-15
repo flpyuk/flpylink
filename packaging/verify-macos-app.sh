@@ -44,4 +44,5 @@ done
 "$python" "$repo/qt/tests/mcp_stdio_test.py" "$bin/flpylink" mcp
 "$python" "$repo/qt/tests/mcp_stdio_test.py" "$bin/remmina-qt-mcp"
 "$python" "$repo/qt/tests/mcp_gui_integration_test.py" "$bin/remmina-qt" "$bin/remmina-qt-mcp"
+"$python" "$repo/qt/tests/mcp_gui_integration_test.py" "$bin/remmina-qt" "$bin/flpylink" --mcp-subcommand
 echo "Verified relocated macOS app and both MCP launch modes"
