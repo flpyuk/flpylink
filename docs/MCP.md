@@ -86,7 +86,14 @@ an externally listening API. KIO can reuse or open a worker connection as
 needed; this is not a promise of reusing the TCP socket.
 
 1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
-   Use `tab_id` for file operations and check `file_agent_allowed`.
+   Use `tab_id` for file operations and check `file_agent_allowed` and
+   `file_agent_local_allowed`. The approved directories, when present, are
+   `file_agent_remote_root` and `file_agent_local_root`. They belong to that
+   tab and do not follow later navigation. An empty tab list with
+   `structuredContent.reason_code = desktop_unavailable` means the bridge
+   cannot see the running GUI in this desktop session, not that a grant is off.
+   If a tool is missing, compare the live `tools/list` and ensure the running
+   GUI and MCP helper are from the same release before changing any grants.
 2. `file_list` / `file_stat`: Read structured directory entries and metadata.
    Specify `remote_path` relative to the approved directory (`.` for the
    directory itself). Lists return up to 250 entries with a truncation flag.

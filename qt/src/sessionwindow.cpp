@@ -213,6 +213,11 @@ QStringList SessionWindow::agentTabs()
             if (const auto *files = qobject_cast<SftpSessionPage *>(page)) {
                 row.insert(QStringLiteral("file_agent_allowed"), files->agentFileAccessAllowed());
                 row.insert(QStringLiteral("file_agent_local_allowed"), !files->agentLocalScope().isEmpty());
+                if (files->agentFileAccessAllowed()) {
+                    row.insert(QStringLiteral("file_agent_remote_root"), files->agentFileScope());
+                    if (!files->agentLocalScope().isEmpty())
+                        row.insert(QStringLiteral("file_agent_local_root"), files->agentLocalScope());
+                }
             }
 #endif
             result << compact(row);
@@ -260,25 +265,26 @@ bool SessionWindow::closeTabById(const QString &id)
 
 QString SessionWindow::agentFileTabOperation(const QString &id, const QString &operation, const QString &argumentsJson)
 {
-    auto error = [](const QString &reason) {
-        return compact({{QStringLiteral("ok"), false}, {QStringLiteral("error"), reason}});
+    auto error = [](const QString &reason, const QString &code) {
+        return compact({{QStringLiteral("ok"), false}, {QStringLiteral("error"), reason},
+                        {QStringLiteral("reason_code"), code}});
     };
 #ifdef REMMINA_HAVE_KIO
     QWidget *page = nullptr;
-    if (!findTab(id, &page)) return error(QStringLiteral("Tab not found; call tab_list again"));
+    if (!findTab(id, &page)) return error(QStringLiteral("Tab not found; call tab_list again"), QStringLiteral("tab_not_found"));
     auto *files = qobject_cast<SftpSessionPage *>(page);
-    if (!files) return error(QStringLiteral("Tab is not an FTP/SFTP file browser"));
+    if (!files) return error(QStringLiteral("Tab is not an FTP/SFTP file browser"), QStringLiteral("not_file_tab"));
     if (!files->agentFileAccessAllowed())
-        return error(QStringLiteral("File access is off. Ask the user to open File → Allow AI file transfers… in this tab and confirm both directories once."));
-    if (argumentsJson.size() > 262144) return error(QStringLiteral("File operation arguments are too large"));
+        return error(QStringLiteral("File access is off. Ask the user to open File → Allow AI file transfers… in this tab and confirm both directories once."), QStringLiteral("file_access_off"));
+    if (argumentsJson.size() > 262144) return error(QStringLiteral("File operation arguments are too large"), QStringLiteral("invalid_arguments"));
     const auto doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
-    if (!doc.isObject()) return error(QStringLiteral("Invalid file operation arguments"));
+    if (!doc.isObject()) return error(QStringLiteral("Invalid file operation arguments"), QStringLiteral("invalid_arguments"));
     return compact(files->agentFileOperation(operation, doc.object()));
 #else
     Q_UNUSED(id)
     Q_UNUSED(operation)
     Q_UNUSED(argumentsJson)
-    return error(QStringLiteral("Native FTP/SFTP unavailable in this build"));
+    return error(QStringLiteral("Native FTP/SFTP unavailable in this build"), QStringLiteral("file_tabs_unsupported"));
 #endif
 }
 
