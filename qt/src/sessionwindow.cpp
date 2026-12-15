@@ -285,6 +285,10 @@ bool SessionWindow::closeTabById(const QString &id)
     QWidget *page = nullptr;
     auto *window = findTab(id, &page);
     if (!window) return false;
+#ifdef REMMINA_HAVE_KIO
+    if (auto *files = qobject_cast<SftpSessionPage *>(page); files && files->hasTextEditors())
+        return false;
+#endif
     window->closeTab(window->tabIndex(page));
     return true;
 }
@@ -1245,6 +1249,14 @@ void SessionWindow::closeCurrentTab()
 
 void SessionWindow::closeEvent(QCloseEvent *event)
 {
+#ifdef REMMINA_HAVE_KIO
+    for (int i = m_tabs->count() - 1; i >= 0; --i) {
+        if (auto *files = qobject_cast<SftpSessionPage *>(tabPage(i)); files && !files->closeTextEditors()) {
+            event->ignore();
+            return;
+        }
+    }
+#endif
     QMainWindow::closeEvent(event);
     if (!event->isAccepted()) return;
     endSplit();
@@ -1258,6 +1270,14 @@ void SessionWindow::closeEvent(QCloseEvent *event)
 
 void SessionWindow::closeTab(int index)
 {
+#ifdef REMMINA_HAVE_KIO
+    if (auto *files = qobject_cast<SftpSessionPage *>(tabPage(index))) {
+        QPointer<SftpSessionPage> target(files);
+        if (!files->closeTextEditors() || !target) return;
+        index = tabIndex(target);
+        if (index < 0) return;
+    }
+#endif
     removeTab(index);
     if (m_tabs->count() == 0) close();
 }

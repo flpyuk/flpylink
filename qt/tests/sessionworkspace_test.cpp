@@ -1,5 +1,8 @@
 #include "sessionwindow.h"
 #include "sshsessionpage.h"
+#include "remotetexteditor.h"
+#include <QMessageBox>
+#include <QPlainTextEdit>
 #include "sftpsessionpage.h"
 #include "sshdirectoryreport.h"
 
@@ -22,6 +25,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
+#include <QAbstractButton>
 #include <QStandardItemModel>
 #include <QSplitter>
 #include <QTabBar>
@@ -39,6 +43,12 @@ public:
     {
         page->m_currentUrl = url;
         page->m_verifiedListing = url;
+    }
+
+    static void openDraft(SftpSessionPage *page)
+    {
+        page->textFileReady(QUrl(QStringLiteral("sftp://demo.invalid/www/preview.txt")),
+                            nullptr, QByteArrayLiteral("fixture"), {});
     }
 
     static void seed(SftpSessionPage *page)
@@ -195,6 +205,7 @@ int main(int argc, char **argv)
     local.close();
     if (!local.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) return 4;
     qputenv("REMMINA_QT_SSH", local.fileName().toUtf8());
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     const int pointSize = qEnvironmentVariableIntValue("FLPYLINK_TEST_WORKSPACE_FONT_PT");
@@ -457,6 +468,28 @@ int main(int argc, char **argv)
     toggle->trigger();
     if (tabs->currentWidget() != ssh || split->isChecked()) return 21;
     split->trigger();
+    SftpPageListingTest::openDraft(files);
+    auto *draft = files->findChild<RemoteTextEditor *>();
+    if (!draft || !files->hasTextEditors()) return 70;
+    auto *text = draft->findChild<QPlainTextEdit *>(QStringLiteral("remoteText"));
+    if (!text) return 71;
+    text->insertPlainText(QStringLiteral("unsaved"));
+    if (!draft->pending() || SessionWindow::closeTabById(fileId)) return 72;
+    const auto answer = [](QMessageBox::ButtonRole role) {
+        QTimer::singleShot(0, [role] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box || box->objectName() != QStringLiteral("confirmDiscardRemoteText")) qFatal("missing prompt");
+            for (auto *button : box->buttons())
+                if (box->buttonRole(button) == role) return button->click();
+            qFatal("missing answer");
+        });
+    };
+    answer(QMessageBox::RejectRole);
+    if (window->close() || !files || !files->hasTextEditors() || !draft->pending()) return 73;
+    answer(QMessageBox::DestructiveRole);
+    if (!draft->close() || files->hasTextEditors()) return 74;
+    window->activateWindow();
+    settle();
     if (!split->isChecked() || !SessionWindow::closeTabById(fileId)
         || area->count() != 1 || tabs->currentWidget() != ssh || split->isChecked()) return 35;
     if (files && files->agentFileAccessAllowed()) return 22;

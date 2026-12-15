@@ -1,4 +1,7 @@
 #include "sftpsessionpage.h"
+#include "remotetexteditor.h"
+#include <QMessageBox>
+#include <QPlainTextEdit>
 
 #include <QApplication>
 #include <QAction>
@@ -105,6 +108,76 @@ public:
             page.m_clearTransfers->click();
         }
         return !page.agentFileAccessAllowed();
+    }
+
+    static bool editorWorkflow(SftpSessionPage &page, const QString &path)
+    {
+        const auto write = [&path](const QByteArray &data) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+        };
+        const auto contents = [&path] {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto wait = [&page] {
+            QElapsedTimer clock;
+            clock.start();
+            while (!page.m_textJobs.isEmpty() && clock.elapsed() < 5000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(5);
+            }
+            return page.m_textJobs.isEmpty();
+        };
+        if (!write("start")) return false;
+        const auto url = QUrl::fromLocalFile(path);
+        page.readTextFile(url);
+        if (!wait()) return false;
+        auto editor = page.m_textEditors.value(url);
+        if (!editor || !editor->isVisible()) return false;
+        auto *text = editor->findChild<QPlainTextEdit *>(QStringLiteral("remoteText"));
+        auto *save = editor->findChild<QAction *>(QStringLiteral("saveRemoteDraft"));
+        auto *upload = editor->findChild<QAction *>(QStringLiteral("uploadRemoteDraft"));
+        if (!text || !save || !upload || text->toPlainText() != QStringLiteral("start")) return false;
+        text->moveCursor(QTextCursor::End);
+        text->insertPlainText(QStringLiteral(" draft"));
+        save->trigger();
+        page.scanOpenedRemoteFiles();
+        if (!editor->pending() || contents() != "start" || !page.m_textJobs.isEmpty()) return false;
+        // A same-size edit with the same timestamp must still trigger a conflict.
+        if (!write("other")) return false;
+        int confirmed = 0, conflicts = 0;
+        QTimer responder;
+        QObject::connect(&responder, &QTimer::timeout, &page, [&] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box) return;
+            if (box->objectName() == QStringLiteral("confirmRemoteTextUpload")) {
+                ++confirmed;
+                for (auto *button : box->buttons())
+                    if (box->buttonRole(button) == QMessageBox::AcceptRole) return button->click();
+            } else if (box->standardButtons() & QMessageBox::No) {
+                ++conflicts;
+                if (conflicts == 2 && !write("third")) qFatal("fixture write failed");
+                return box->button(conflicts == 1 ? QMessageBox::No : QMessageBox::Yes)->click();
+            }
+            box->reject();
+        });
+        responder.start(5);
+        upload->trigger();
+        if (!wait() || confirmed != 1 || conflicts != 1 || contents() != "other" || !editor->pending()) return false;
+        upload->trigger();
+        if (!wait() || confirmed != 2 || conflicts != 2 || contents() != "third" || !editor->pending()) return false;
+        upload->trigger();
+        if (!wait() || confirmed != 3 || conflicts != 3 || contents() != "start draft" || editor->pending()) return false;
+        responder.stop();
+        if (!page.closeTextEditors() || page.hasTextEditors()) return false;
+        if (!write(QByteArray("bad\0",4))) return false;
+        page.readTextFile(url);
+        if (!wait() || page.hasTextEditors()) return false;
+        const auto link = path + QStringLiteral(".link");
+        if (!write("plain") || !QFile::link(path, link)) return false;
+        page.readTextFile(QUrl::fromLocalFile(link));
+        return wait() && !page.hasTextEditors() && contents() == "plain";
     }
 
     static void enableFixturePassword(SftpSessionPage &page)
@@ -373,6 +446,7 @@ static bool downloadWorkflow(QApplication &app, SftpSessionPage &page, const QSt
 
 int main(int argc, char **argv)
 {
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     QTemporaryDir scratch;
     if (!scratch.isValid()) return 1;
@@ -811,5 +885,6 @@ int main(int argc, char **argv)
     SftpPageListingTest::enableFixture(page, emptyUrl);
     const auto stale = page.agentFileOperation(QStringLiteral("file_status"), previous);
     if (stale.value(ok).toBool() || stale.contains(path) || stale.contains(local)) return 66;
+    if (!SftpPageListingTest::editorWorkflow(page, scratch.filePath(QStringLiteral("draft.txt")))) return 101;
     return 0;
 }

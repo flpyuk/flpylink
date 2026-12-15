@@ -1,5 +1,8 @@
 #include "sftpsessionpage.h"
 #include "sshdirectoryreport.h"
+#include "remotetexteditor.h"
+#include <QSharedPointer>
+#include <KIO/StoredTransferJob>
 #include "protocolhelpers.h"
 #include "profileconnection.h"
 #include "profiledocument.h"
@@ -359,6 +362,12 @@ SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
 
 SftpSessionPage::~SftpSessionPage()
 {
+    const auto textJobs = m_textJobs.values();
+    for (auto job : textJobs) {
+        if (!job) continue;
+        job->disconnect(this);
+        job->kill(KJob::Quietly);
+    }
     setAgentFileAccess(false);
     if (m_keyChoiceDialog) {
         m_keyChoiceDialog->disconnect(this);
@@ -770,6 +779,13 @@ void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
 void SftpSessionPage::setupFileDetails(QVBoxLayout *root)
 {
     // A selection inspector, not a second file open: use only the listing metadata.
+    m_editText = new QAction(QIcon::fromTheme(QStringLiteral("document-edit")), tr("编辑文本…"), this);
+    m_editText->setObjectName(QStringLiteral("sftpEditText"));
+    m_editText->setShortcut(QKeySequence(Qt::Key_F4));
+    m_editText->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_editText->setEnabled(false);
+    m_view->addAction(m_editText);
+    connect(m_editText, &QAction::triggered, this, &SftpSessionPage::editSelectedText);
     m_detailsAction = new QAction(QIcon::fromTheme("document-properties"), tr("属性"), this);
     m_detailsAction->setObjectName(QStringLiteral("sftpToggleDetails"));
     m_detailsAction->setToolTip(tr("查看所选项目的属性（Alt+Enter）"));
@@ -990,6 +1006,7 @@ void SftpSessionPage::updateFileDetails()
 {
     const auto selection = m_view->selectionModel()->selectedRows(0);
     const bool single = selection.size() == 1;
+    m_editText->setEnabled(editableTextUrl().isValid());
     m_detailsAction->setEnabled(single);
     if (!single || !m_detailsAction->isChecked()) {
         if (!single) m_detailsAction->setChecked(false);
@@ -1691,6 +1708,166 @@ void SftpSessionPage::openSelectedItem()
 {
     if (!m_view || !m_view->currentIndex().isValid()) return;
     openSelected(m_view->currentIndex());
+}
+
+QUrl SftpSessionPage::editableTextUrl() const
+{
+    const auto selected = m_view->selectionModel()->selectedRows(0);
+    if (selected.size() != 1 || currentDirectoryPath().isEmpty() || m_showingCachedDirectory) return {};
+    const auto &entry = selected.constFirst();
+    if (entry.data(DirectoryRole).toBool() || entry.data(LinkRole).toBool()) return {};
+    auto url = entry.data(UrlRole).toUrl();
+    url.setPassword({});
+    const auto name = entry.data().toString();
+    if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral("..")
+        || name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
+        || url.scheme() != remoteScheme() || url.host().isEmpty() || url.hasQuery() || url.hasFragment()
+        || url != childUrl(name) || url != url.adjusted(QUrl::NormalizePathSegments)) return {};
+    return url;
+}
+
+void SftpSessionPage::editSelectedText()
+{
+    const auto url = editableTextUrl();
+    if (!url.isValid()) return;
+    if (auto *existing = m_textEditors.value(url).data()) {
+        existing->showNormal();
+        existing->raise();
+        existing->activateWindow();
+        return;
+    }
+    if (m_textJobs.value(url)) return;
+    const auto entry = m_view->selectionModel()->selectedRows(0).constFirst();
+    if (entry.data(SizeRole).toLongLong() > RemoteTextEditor::MaxBytes) {
+        setStatus(tr("内置编辑器仅支持 1 MiB 以内的纯文本。"));
+        return;
+    }
+    setStatus(tr("正在读取文本…"));
+    readTextFile(url);
+}
+
+bool SftpSessionPage::closeTextEditors()
+{
+    const auto editors = m_textEditors.values();
+    for (auto editor : editors) {
+        if (editor && !editor->close()) {
+            editor->raise();
+            editor->activateWindow();
+            return false;
+        }
+    }
+    return m_textEditors.isEmpty();
+}
+
+// The URL is captured from a verified listing, never from the address bar.
+// Check both type and byte limit again on each read, including the read just
+// before upload. A test override for the external editor must not apply here.
+void SftpSessionPage::readTextFile(const QUrl &url, RemoteTextEditor *editor,
+                                   const QByteArray &confirmedHash)
+{
+    const auto fail = [this, editor](const QString &message) {
+        if (editor) editor->finishUpload(false, message);
+        setStatus(message);
+    };
+    auto *stat = KIO::stat(authenticatedUrl(url), KIO::StatJob::SourceSide,
+                           KIO::StatBasic, KIO::HideProgressInfo);
+    stat->setRedirectionHandlingEnabled(false);
+    m_textJobs.insert(url, stat);
+    connect(stat, &KIO::StatJob::redirection, this, [stat] { stat->kill(KJob::EmitResult); });
+    connect(stat, &KJob::result, this, [this, stat, url, editor, confirmedHash, fail](KJob *) {
+        m_textJobs.remove(url);
+        if (stat->error()) return fail(tr("无法确认远端文件，未作更改。"));
+        const auto &entry = stat->statResult();
+        if (entry.isDir() || entry.isLink() || !S_ISREG(entry.numberValue(KIO::UDSEntry::UDS_FILE_TYPE, 0)))
+            return fail(tr("只能编辑普通文件，不支持目录、符号链接或特殊文件。"));
+        if (entry.numberValue(KIO::UDSEntry::UDS_SIZE, -1) > RemoteTextEditor::MaxBytes)
+            return fail(tr("内置编辑器仅支持 1 MiB 以内的纯文本。"));
+
+        auto *get = KIO::get(authenticatedUrl(url), KIO::Reload, KIO::HideProgressInfo);
+        get->setRedirectionHandlingEnabled(false);
+        m_textJobs.insert(url, get);
+        const auto bytes = QSharedPointer<QByteArray>::create();
+        connect(get, &KIO::TransferJob::redirection, this, [get] { get->kill(KJob::EmitResult); });
+        connect(get, &KIO::TransferJob::data, this, [get, bytes](KIO::Job *, const QByteArray &chunk) {
+            if (chunk.size() > RemoteTextEditor::MaxBytes - bytes->size()) {
+                get->kill(KJob::EmitResult);
+                return;
+            }
+            bytes->append(chunk);
+        });
+        connect(get, &KJob::result, this, [this, url, editor, bytes, confirmedHash, fail](KJob *job) {
+            m_textJobs.remove(url);
+            if (job->error()) return fail(tr("读取失败、被取消或文件超过 1 MiB，未作更改。"));
+            textFileReady(url, editor, *bytes, confirmedHash);
+        });
+    });
+}
+
+void SftpSessionPage::textFileReady(const QUrl &url, RemoteTextEditor *editor, const QByteArray &bytes,
+                                    const QByteArray &confirmedHash)
+{
+    const QString name = QFileInfo(url.path()).fileName();
+    if (!editor) {
+        if (m_textEditors.value(url)) return;
+        auto *draft = new RemoteTextEditor(this);
+        QString error;
+        if (!draft->load(name, url.toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment),
+                         bytes, &error)) {
+            draft->deleteLater();
+            setStatus(error);
+            return;
+        }
+        m_textEditors.insert(url, draft);
+        draft->setAttribute(Qt::WA_DeleteOnClose);
+        connect(draft, &QDialog::finished, this, [this, url] { m_textEditors.remove(url); });
+        connect(draft, &RemoteTextEditor::uploadRequested, this, [this, url, draft] {
+            readTextFile(url, draft);
+        });
+        draft->show();
+        setStatus(tr("已打开内置编辑器；保存草稿不会上传。"));
+        return;
+    }
+
+    const auto actual = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    if (!confirmedHash.isEmpty() && confirmedHash != actual) {
+        editor->finishUpload(false, tr("远端再次变化，已停止上传。"));
+        return;
+    }
+    if (confirmedHash.isEmpty() && editor->remoteHash() != actual) {
+        QMessageBox conflict(QMessageBox::Warning, tr("远端文件已改变"),
+            tr("远端的 %1 已不是打开时的版本。仍要覆盖该文件吗？").arg(name),
+            QMessageBox::Yes | QMessageBox::No, editor);
+        conflict.setTextFormat(Qt::PlainText);
+        conflict.setDefaultButton(QMessageBox::No);
+        if (conflict.exec() != QMessageBox::Yes) {
+            editor->finishUpload(false, tr("已取消覆盖，草稿仍保留。"));
+            return;
+        }
+        readTextFile(url, editor, actual);
+        return;
+    }
+
+    // Do not reopen a filesystem path from a queued transfer after confirmation.
+    // Send only the exact byte snapshot confirmed in this editor.
+    QByteArray payload;
+    if (!editor->confirmedBytes(&payload)) {
+        editor->finishUpload(false, tr("本地草稿已改变或无法读取，未上传。"));
+        return;
+    }
+    auto *put = KIO::storedPut(payload, authenticatedUrl(url), -1, KIO::Overwrite | KIO::HideProgressInfo);
+    put->setRedirectionHandlingEnabled(false);
+    m_textJobs.insert(url, put);
+    trackTransfer(put, tr("同步文本"), name);
+    connect(put, &KIO::TransferJob::redirection, this, [put] { put->kill(KJob::EmitResult); });
+    connect(put, &KJob::result, this, [this, url, editor](KJob *job) {
+        m_textJobs.remove(url);
+        if (job->error()) {
+            editor->finishUpload(false, tr("上传失败或已取消，请核对远端内容；草稿仍保留。"));
+            return;
+        }
+        editor->finishUpload(true);
+        setStatus(tr("已上传确认过的文本。"));
+    });
 }
 
 void SftpSessionPage::openRemoteFile(const QUrl &url)
@@ -2474,6 +2651,7 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     QAction *open = menu.addAction(QIcon::fromTheme("document-open"), tr("打开"));
     open->setEnabled(singleSelection);
     connect(open, &QAction::triggered, this, &SftpSessionPage::openSelectedItem);
+    menu.addAction(m_editText);
     QAction *download = menu.addAction(QIcon::fromTheme("document-save"), tr("下载到…"));
     download->setEnabled(hasSelection);
     connect(download, &QAction::triggered, this, &SftpSessionPage::downloadSelected);
