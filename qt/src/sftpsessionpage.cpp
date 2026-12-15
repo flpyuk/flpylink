@@ -8,6 +8,7 @@
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
 #include <KIO/FileCopyJob>
+#include <KIO/Global>
 #include <KIO/MkdirJob>
 #include <KIO/ListJob>
 #include <KIO/StatJob>
@@ -104,6 +105,35 @@ enum TransferColumn {
     TransferState,
     TransferColumnCount
 };
+
+// KIO's raw error text can be just a path or an authenticated URL. The
+// address bar already identifies the directory; give the user a safe next step.
+QString listingErrorHint(int error)
+{
+    switch (error) {
+    case KIO::ERR_DOES_NOT_EXIST:
+        return SftpSessionPage::tr("目录不存在，请检查路径");
+    case KIO::ERR_IS_FILE:
+        return SftpSessionPage::tr("该路径指向文件，请选择目录");
+    case KIO::ERR_ACCESS_DENIED:
+        return SftpSessionPage::tr("没有读取权限，请检查账号能否访问此目录");
+    case KIO::ERR_CANNOT_ENTER_DIRECTORY:
+        return SftpSessionPage::tr("无法进入目录，请检查路径和访问权限");
+    case KIO::ERR_UNKNOWN_HOST:
+        return SftpSessionPage::tr("找不到服务器，请检查主机名和网络");
+    case KIO::ERR_CANNOT_CONNECT:
+        return SftpSessionPage::tr("无法连接服务器，请检查地址、端口和网络");
+    case KIO::ERR_CANNOT_LOGIN:
+    case KIO::ERR_CANNOT_AUTHENTICATE:
+        return SftpSessionPage::tr("登录失败，请检查账号和认证方式");
+    case KIO::ERR_CONNECTION_BROKEN:
+        return SftpSessionPage::tr("连接已断开，请检查网络后重试");
+    case KIO::ERR_SERVER_TIMEOUT:
+        return SftpSessionPage::tr("服务器响应超时，请稍后重试");
+    default:
+        return SftpSessionPage::tr("无法读取目录，请重试（错误代码 %1）").arg(error);
+    }
+}
 
 QString formatTransferBytes(qulonglong bytes)
 {
@@ -1202,9 +1232,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         if (generation != m_listingGeneration || m_listingJob != job) return;
         m_listingJob.clear();
         if (finished->error()) {
-            QString detail = finished->errorText().trimmed();
-            if (detail.isEmpty()) detail = tr("连接失败或权限不足（错误代码 %1）").arg(finished->error());
-            showListingFailure(tr("读取失败：%1").arg(detail));
+            showListingFailure(tr("读取失败：%1").arg(listingErrorHint(finished->error())));
             return;
         }
         if (m_showingCachedDirectory) {

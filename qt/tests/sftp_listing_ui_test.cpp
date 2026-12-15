@@ -393,11 +393,15 @@ int main(int argc, char **argv)
     auto *notice = page.findChild<QWidget *>(QStringLiteral("sftpListingNotice"));
     auto *retry = page.findChild<QPushButton *>(QStringLiteral("sftpRetryListing"));
     if (!notice || !retry || !notice->isHidden()) return 70;
+    auto *reason = notice->findChild<QLabel *>();
+    if (!reason || reason->textFormat() != Qt::PlainText) return 80;
     const QString missingDir = scratch.filePath(QStringLiteral("not-yet-created"));
     SftpPageListingTest::navigate(page, QUrl::fromLocalFile(missingDir));
     if (!waitFor(QStringLiteral("读取失败")) || notice->isHidden() ||
         retry->focusPolicy() == Qt::NoFocus ||
         table->property("remminaListingState") != QStringLiteral("error")) return 71;
+    if (!reason->text().contains(QStringLiteral("目录不存在")) ||
+        reason->text().contains(missingDir)) return 81;
     const auto errorScreenshot = qEnvironmentVariable("FLPYLINK_TEST_LISTING_ERROR_SCREENSHOT");
     if (!errorScreenshot.isEmpty() && !page.grab().save(errorScreenshot)) return 73;
     if (!QDir().mkpath(missingDir)) return 74;
@@ -405,10 +409,15 @@ int main(int argc, char **argv)
     if (!waitFor(QStringLiteral("此文件夹为空")) || !notice->isHidden() ||
         table->property("remminaListingState") != QStringLiteral("empty")) return 75;
 
+    SftpPageListingTest::navigate(page, QUrl::fromLocalFile(file.fileName()));
+    if (!waitFor(QStringLiteral("读取失败")) || notice->isHidden() ||
+        !reason->text().contains(QStringLiteral("指向文件")) ||
+        reason->text().contains(file.fileName())) return 82;
+
     if (!QDir().rename(populated, populated + QStringLiteral("-parked"))) return 76;
     SftpPageListingTest::navigate(page, populatedUrl);
     if (!waitFor(QStringLiteral("读取失败")) || notice->isHidden() ||
-        !notice->findChild<QLabel *>()->text().contains(QStringLiteral("上次缓存")) ||
+        !reason->text().contains(QStringLiteral("上次缓存")) ||
         table->model()->rowCount() != 1) return 77;
     if (!QDir().rename(populated + QStringLiteral("-parked"), populated)) return 78;
     retry->setFocus();
