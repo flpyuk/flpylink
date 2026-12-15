@@ -439,13 +439,21 @@ void ParallelSftpDownloadJob::startChecksums()
     m_localHashDone = false;
     m_remoteHashDone = false;
 
-    const QString sha256sum = QStandardPaths::findExecutable(QStringLiteral("sha256sum"));
-    if (sha256sum.isEmpty()) {
+    QString hasher = QStandardPaths::findExecutable(QStringLiteral("sha256sum"));
+    QStringList hashArguments{QStringLiteral("--"), m_state.tempPath};
+#if defined(Q_OS_MACOS)
+    if (hasher.isEmpty()) {
+        hasher = QStandardPaths::findExecutable(QStringLiteral("shasum"));
+        hashArguments.prepend(QStringLiteral("256"));
+        hashArguments.prepend(QStringLiteral("-a"));
+    }
+#endif
+    if (hasher.isEmpty()) {
         m_localHashDone = true;
     } else {
         m_localHash = new QProcess(this);
-        m_localHash->setProgram(sha256sum);
-        m_localHash->setArguments({QStringLiteral("--"), m_state.tempPath});
+        m_localHash->setProgram(hasher);
+        m_localHash->setArguments(hashArguments);
         connect(m_localHash, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) {
                 m_localHashDone = true;

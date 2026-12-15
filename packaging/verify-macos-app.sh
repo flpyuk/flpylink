@@ -14,7 +14,7 @@ trap cleanup EXIT
 mkdir -p "$state"/{home,cache,config,data}
 export HOME="$state/home" XDG_CONFIG_HOME="$state/config" XDG_DATA_HOME="$state/data" XDG_CACHE_HOME="$state/cache"
 export QT_QPA_PLATFORM=offscreen
-unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY SSH_AUTH_SOCK QT_PLUGIN_PATH \
+unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY SSH_AUTH_SOCK QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH \
       DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FALLBACK_FRAMEWORK_PATH
 export PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin"
 python="$(/usr/bin/xcrun --find python3)"

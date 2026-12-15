@@ -62,8 +62,12 @@ mv "$state/stage/remmina-qt.app" "$app"
 bin="$app/Contents/MacOS"
 plugins="$app/Contents/PlugIns/kf6/kio"
 resources="$app/Contents/Resources"
-mkdir -p "$resources" "$plugins"
+platforms="$app/Contents/PlugIns/platforms"
+mkdir -p "$resources" "$plugins" "$platforms"
 ln -s remmina-qt "$bin/flpylink"
+offscreen="$(find "$prefix" \( -type f -o -type l \) -path "*/platforms/libqoffscreen.dylib" -print -quit)"
+[[ -n "$offscreen" ]] || fail "Qt offscreen plugin needed for the internal test"
+cp -L "$offscreen" "$platforms/"
 cp -L "$daemon" "$bin/dbus-daemon"
 cp -L "$worker" "$bin/kioworker"
 cp -L "$lftp" "$bin/lftp"
@@ -94,7 +98,7 @@ done
 # Ask Qt to deploy dependency closure for the main process, helpers and KIO
 # plugins. The independent Mach-O audit below refuses unresolved dev paths.
 flags=()
-for f in "$bin/"{dbus-daemon,kioworker,lftp,remmina-qt-mcp,remmina-qt-askpass} "$plugins/"*; do
+for f in "$bin/"{dbus-daemon,kioworker,lftp,remmina-qt-mcp,remmina-qt-askpass} "$plugins/"* "$platforms/libqoffscreen.dylib"; do
     flags+=("-executable=$f")
 done
 "$macdeploy" "$app" -always-overwrite -no-strip -libpath="$prefix/lib" "${flags[@]}"
