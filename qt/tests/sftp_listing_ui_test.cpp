@@ -79,21 +79,21 @@ public:
             // Deliver the canceled job's already-posted startup callback even
             // if DeferredDelete would normally run first on this platform.
             if (cancelled) QCoreApplication::sendPostedEvents(cancelled, QEvent::MetaCall);
-            QEventLoop loop;
-            QTimer tick, deadline;
-            tick.setInterval(2);
-            deadline.setSingleShot(true);
             const auto finished = [&] {
                 return queue.topLevelItemCount() == 1 &&
                     queue.topLevelItem(0)->data(0, Qt::UserRole) != QStringLiteral("active");
             };
-            QObject::connect(&tick, &QTimer::timeout, &loop, [&] {
-                if (round >= 2 && finished()) loop.quit();
-            });
-            QObject::connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
-            tick.start();
-            deadline.start(round < 2 ? 200 : 3500);
-            loop.exec();
+            // Exercise the posted start while the canceled CopyJob is still
+            // alive. processEvents(), unlike a nested exec(), does not drain
+            // the DeferredDelete posted by kill(); the result must not rely
+            // on a particular ordering between dispatch and deletion.
+            QElapsedTimer wait;
+            wait.start();
+            while (wait.elapsed() < (round < 2 ? 200 : 3500) && (round < 2 || !finished())) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                QThread::msleep(2);
+            }
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             if (round < 2) {
                 if (QFileInfo::exists(destination) || queue.topLevelItemCount()) return false;
             } else {
