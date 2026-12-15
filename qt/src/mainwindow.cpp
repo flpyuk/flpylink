@@ -11,6 +11,7 @@
 #endif
 
 #include <QAction>
+#include <cmath>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDBusConnection>
@@ -37,13 +38,14 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QShortcut>
+#include <QResizeEvent>
 #include <QStackedWidget>
 #include <QSortFilterProxyModel>
 #include <QSettings>
 #include <QSize>
 #include <QSplitter>
 #include <QStandardPaths>
-#include <QStatusBar>
+#include <QToolButton>
 #include <QSystemTrayIcon>
 #include <QListView>
 #include <QPainter>
@@ -121,6 +123,161 @@ private:
     QString m_label;
 };
 
+// The navigation rail is one surface. Its two QListWidgets retain native
+// keyboard navigation and accessibility, without two competing selection bars.
+class FilterDelegate final : public QStyledItemDelegate {
+public:
+    explicit FilterDelegate(QListWidget *list, bool neutralFirst)
+        : QStyledItemDelegate(list), m_neutralFirst(neutralFirst) {}
+
+    QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &) const override
+    {
+        return QSize(140, qMax(34, opt.fontMetrics.height() + 14));
+    }
+
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
+    {
+        const bool active = (opt.state & QStyle::State_Selected) && (index.row() || !m_neutralFirst);
+        const bool focus = opt.state & QStyle::State_HasFocus;
+        const QRect row = opt.rect.adjusted(1, 2, -1, -2);
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        if (active || focus || (opt.state & QStyle::State_MouseOver)) {
+            QColor fill = opt.palette.highlight().color();
+            fill.setAlphaF(active ? 0.18 : 0.08);
+            p->setBrush(fill);
+            p->setPen(focus ? QPen(opt.palette.highlight(), 1.5) : QPen(Qt::NoPen));
+            p->drawRoundedRect(row, 8, 8);
+        }
+        QRect text = row.adjusted(10, 0, -8, 0);
+        const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+        if (!icon.isNull()) {
+            icon.paint(p, QRect(text.left(), row.center().y() - 8, 16, 16));
+            text.adjust(24, 0, 0, 0);
+        }
+        QFont font = opt.font;
+        font.setBold(active);
+        p->setFont(font);
+        p->setPen(opt.palette.windowText().color());
+        p->drawText(text, Qt::AlignVCenter | Qt::AlignLeading,
+                    QFontMetrics(font).elidedText(index.data().toString(), Qt::ElideRight, text.width()));
+        p->restore();
+    }
+private:
+    bool m_neutralFirst;
+};
+
+// A single accent action, driven by the system palette and the same QAction
+// as File / New. Compact widths retain the plus, tooltip and accessible name.
+class NewConnectionButton final : public QToolButton {
+public:
+    using QToolButton::QToolButton;
+    QSize minimumSizeHint() const override
+    {
+        const int edge = qMax(36, fontMetrics().height() + 14);
+        return QSize(edge, edge);
+    }
+    QSize sizeHint() const override
+    {
+        return minimumSizeHint() + QSize(fontMetrics().horizontalAdvance(text()) + 8, 0);
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF box = QRectF(rect()).adjusted(1, 1, -1, -1);
+        p.setPen(hasFocus() ? QPen(palette().text(), 2) : QPen(Qt::NoPen));
+        // Some system accents (e.g. Breeze light blue) are designed for
+        // selection, not for a solid text button. Preserve the accent hue.
+        QColor accent = palette().highlight().color();
+        const QColor ink = palette().highlightedText().color();
+        const auto luminance = [](const QColor &c) {
+            const auto linear = [](double n) {
+                return n <= 0.04045 ? n / 12.92 : std::pow((n + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
+        };
+        const double foreground = luminance(ink) + 0.05;
+        const bool lightInk = foreground > 0.23;
+        for (int i = 0; i < 16; ++i) {
+            const double background = luminance(accent) + 0.05;
+            if (lightInk ? foreground >= 4.5 * background : background >= 4.5 * foreground)
+                break;
+            accent = lightInk ? accent.darker(110) : accent.lighter(110);
+        }
+        if (isDown() || underMouse())
+            accent = lightInk ? accent.darker(isDown() ? 128 : 111) : accent.lighter(isDown() ? 128 : 111);
+        p.setBrush(accent);
+        p.drawRoundedRect(box, 9, 9);
+        p.setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap));
+        const int textWidth = fontMetrics().horizontalAdvance(text());
+        const bool compact = width() < textWidth + 32;
+        const QPointF center(compact ? width() / 2.0 : (width() - textWidth - 8) / 2.0, height() / 2.0);
+        p.drawLine(center - QPointF(5, 0), center + QPointF(5, 0));
+        p.drawLine(center - QPointF(0, 5), center + QPointF(0, 5));
+        if (!compact)
+            p.drawText(rect().adjusted(19, 0, 0, 0), Qt::AlignCenter, text());
+    }
+};
+
+class CountBadge final : public QLabel {
+public:
+    using QLabel::QLabel;
+    void paintEvent(QPaintEvent *event) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QColor fill = palette().text().color();
+        fill.setAlphaF(0.08);
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        p.drawRoundedRect(rect(), height() / 2.0, height() / 2.0);
+        p.end();
+        QLabel::paintEvent(event);
+    }
+};
+
+class ConnectionActions final : public QToolBar {
+public:
+    explicit ConnectionActions(QWidget *parent) : QToolBar(parent)
+    {
+        setContentsMargins(8, 5, 8, 5);
+        auto *space = new QWidget(this);
+        space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        m_spaceAction = addWidget(space);
+        m_space = space;
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        const auto style = event->size().width() < qMax(310, 15 * fontMetrics().height())
+            ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon;
+        if (style != toolButtonStyle()) setToolButtonStyle(style);
+        m_spaceAction->setVisible(style != Qt::ToolButtonTextOnly);
+        QToolBar::resizeEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QColor surface = palette().text().color();
+        surface.setAlphaF(0.045);
+        p.setPen(Qt::NoPen);
+        p.setBrush(surface);
+        p.drawRoundedRect(rect(), 10, 10);
+        if (!m_space->isVisible() || m_space->width() < 70) return;
+        p.setPen(palette().text().color());
+        const QRect label = m_space->geometry().adjusted(6, 0, -6, 0);
+        p.drawText(label, Qt::AlignVCenter | Qt::AlignLeading,
+                   fontMetrics().elidedText(accessibleDescription(), Qt::ElideRight, label.width()));
+    }
+
+private:
+    QWidget *m_space;
+    QAction *m_spaceAction;
+};
+
 class ConnectionCardDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -150,7 +307,7 @@ public:
         const Metrics metrics(option.font);
         const int rows = metrics.headingHeight + 4 + metrics.detailHeight
             + (labels.trimmed().isEmpty() ? 0 : 4 + metrics.tagHeight);
-        return QSize(option.rect.width(), 6 + 2 * 11 + rows);
+        return QSize(option.rect.width(), 10 + 2 * 11 + rows);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -162,7 +319,7 @@ public:
         const bool selected = option.state & QStyle::State_Selected;
         const bool hovered = option.state & QStyle::State_MouseOver;
         const bool focused = option.state & QStyle::State_HasFocus;
-        const QRect card = option.rect.adjusted(5, 3, -5, -3);
+        const QRect card = option.rect.adjusted(2, 5, -2, -5);
         const QColor base = option.palette.base().color();
         const QColor highlight = option.palette.highlight().color();
         const auto tinted = [](const QColor &under, const QColor &over, qreal weight) {
@@ -171,9 +328,9 @@ public:
                                     under.blueF() + (over.blueF() - under.blueF()) * weight);
         };
         const QColor background = tinted(base, highlight, selected ? 0.13 : hovered ? 0.055 : 0.0);
-        const QColor lineColor = selected || focused ? highlight
+        const QColor lineColor = focused ? highlight : selected ? tinted(base, highlight, 0.50)
             : tinted(base, option.palette.text().color(), hovered ? 0.28 : 0.13);
-        painter->setPen(QPen(lineColor, selected || focused ? 1.5 : 1.0));
+        painter->setPen(QPen(lineColor, focused ? 2.0 : 1.0));
         painter->setBrush(background);
         painter->drawRoundedRect(card, 11, 11);
 
@@ -181,11 +338,6 @@ public:
             painter->setPen(Qt::NoPen);
             painter->setBrush(highlight);
             painter->drawRoundedRect(QRect(card.left() + 1, card.center().y() - 13, 3, 26), 1.5, 1.5);
-        }
-        if (focused) {
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(highlight, 1, Qt::DotLine));
-            painter->drawRoundedRect(card.adjusted(5, 4, -5, -4), 8, 8);
         }
 
         // In a narrow split view, keep the name and endpoint, not the decorative tile.
@@ -281,7 +433,6 @@ public:
 MainWindow::MainWindow(QString backend, QWidget *parent)
     : QMainWindow(parent), m_backend(std::move(backend))
 {
-    setupActions();
     setupUi();
     applyPreferences();
     reloadProfiles();
@@ -291,7 +442,7 @@ bool MainWindow::trayActive() const
 {
     return m_tray && m_tray->isVisible();
 }
-void MainWindow::setupActions()
+void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
 {
     auto *newAction = new QAction(QIcon::fromTheme("document-new"), tr("新建连接"), this);
     newAction->setShortcut(QKeySequence::New);
@@ -316,7 +467,9 @@ void MainWindow::setupActions()
     m_deleteAction->setShortcut(QKeySequence::Delete);
     connect(m_deleteAction, &QAction::triggered, this, &MainWindow::deleteSelected);
 
-    auto *refreshAction = new QAction(QIcon::fromTheme("view-refresh"), tr("刷新"), this);
+    auto *refreshAction = new QAction(
+        QIcon::fromTheme(QStringLiteral("view-refresh"), style()->standardIcon(QStyle::SP_BrowserReload)),
+        tr("刷新"), this);
     refreshAction->setShortcut(QKeySequence::Refresh);
     connect(refreshAction, &QAction::triggered, this, &MainWindow::reloadProfiles);
 
@@ -383,18 +536,111 @@ void MainWindow::setupActions()
     auto *helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
     helpMenu->addAction(aboutAction);
 
-    m_toolbar = addToolBar(tr("主要操作"));
+    // The local menu is compact by default. Keep the desktop's native menus
+    // and register actions on the window too, so no shortcut depends on a bar.
+    addActions({newAction, restoreAction, folderAction, m_connectAction, m_sftpAction,
+                m_editAction, m_duplicateAction, m_deleteAction, sessionsAction,
+                refreshAction, searchAction, settingsAction, aboutAction, quitAction});
+    auto *refresh = new QToolButton(this);
+    refresh->setDefaultAction(refreshAction);
+    refresh->setAccessibleName(refreshAction->text());
+    refresh->setToolButtonStyle(refresh->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    refresh->setAutoRaise(true);
+    refresh->setFocusPolicy(Qt::StrongFocus);
+    refresh->setIconSize(QSize(18, 18));
+    heading->addWidget(refresh);
+    auto *create = new NewConnectionButton(this);
+    create->setObjectName(QStringLiteral("newConnectionButton"));
+    create->setDefaultAction(newAction);
+    create->setAccessibleName(newAction->text());
+    create->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    create->setFocusPolicy(Qt::StrongFocus);
+    heading->addWidget(create);
+
+    auto *menuButton = new QToolButton(this);
+    menuButton->setObjectName(QStringLiteral("applicationMenuButton"));
+    menuButton->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
+    menuButton->setText(tr("菜单"));
+    menuButton->setAccessibleName(tr("主菜单"));
+    menuButton->setToolTip(tr("主菜单 (F10)"));
+    menuButton->setToolButtonStyle(menuButton->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    menuButton->setIconSize(QSize(20, 20));
+    menuButton->setFocusPolicy(Qt::StrongFocus);
+    menuButton->setAutoRaise(true);
+    menuButton->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(menuButton);
+    menu->addAction(refreshAction);
+    menu->addAction(searchAction);
+    menu->addAction(sessionsAction);
+    menu->addSeparator();
+    for (auto *section : {fileMenu, connectionMenu, viewMenu, helpMenu})
+        menu->addMenu(section);
+    menu->addSeparator();
+    menu->addAction(settingsAction);
+    menu->addAction(quitAction);
+    menuButton->setMenu(menu);
+    menuButton->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    heading->addWidget(menuButton);
+
+    const auto popup = [menuButton](QMenu *target) {
+        target->popup(menuButton->mapToGlobal(QPoint(0, menuButton->height())));
+        target->setActiveAction(target->actions().constFirst());
+    };
+    auto *openMenu = new QShortcut(QKeySequence(Qt::Key_F10), this);
+    connect(openMenu, &QShortcut::activated, this, [popup, menu] { popup(menu); });
+    if (!menuBar()->isNativeMenuBar()) {
+        auto *showBar = viewMenu->addAction(tr("显示菜单栏"));
+        showBar->setShortcut(QKeySequence(QStringLiteral("Ctrl+M")));
+        showBar->setCheckable(true);
+        showBar->setChecked(QSettings().value(QStringLiteral("frontend/showMenuBar"), false).toBool());
+        addAction(showBar);
+        menuBar()->setVisible(showBar->isChecked());
+        connect(showBar, &QAction::toggled, this, [this](bool visible) {
+            menuBar()->setVisible(visible);
+            QSettings().setValue(QStringLiteral("frontend/showMenuBar"), visible);
+        });
+        for (auto *section : {fileMenu, connectionMenu, viewMenu, helpMenu}) {
+            auto *key = new QShortcut(QKeySequence::mnemonic(section->title()), this);
+            key->setEnabled(!showBar->isChecked());
+            connect(showBar, &QAction::toggled, key, [key](bool visible) { key->setEnabled(!visible); });
+            connect(key, &QShortcut::activated, this, [section, popup] { popup(section); });
+        }
+    }
+
+    auto *settings = new QToolButton(this);
+    settings->setDefaultAction(settingsAction);
+    settings->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    settings->setAutoRaise(true);
+    settings->setMinimumHeight(34);
+    settings->setFocusPolicy(Qt::StrongFocus);
+    navigation->addWidget(settings, 0, Qt::AlignLeft);
+
+    m_toolbar = new ConnectionActions(this);
+    m_toolbar->setWindowTitle(tr("选中连接的操作"));
+    m_toolbar->setAccessibleName(m_toolbar->windowTitle());
     m_toolbar->setObjectName(QStringLiteral("mainToolbar"));
     m_toolbar->setMovable(false);
     m_toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_toolbar->setIconSize(QSize(18, 18));
-    m_toolbar->addAction(newAction);
+    m_toolbar->setIconSize(QSize(17, 17));
     m_toolbar->addAction(m_connectAction);
     m_toolbar->addAction(m_sftpAction);
     m_toolbar->addAction(m_editAction);
-    m_toolbar->addSeparator();
-    m_toolbar->addAction(refreshAction);
-    m_toolbar->addAction(sessionsAction);
+
+    // Keep diagnostics under Help, rather than a permanent status strip.
+    auto *menuStatus = helpMenu->addAction(QString());
+    menuStatus->setEnabled(false);
+    const auto setMenuStatus = [menuStatus](bool active) {
+        menuStatus->setText(active ? tr("KDE 全局菜单：已连接") : tr("KDE 全局菜单：未启用"));
+    };
+    const QString registrar = QStringLiteral("com.canonical.AppMenu.Registrar");
+    const auto bus = QDBusConnection::sessionBus();
+    auto *watcher = new QDBusServiceWatcher(registrar, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, menuStatus,
+            [setMenuStatus](const QString &, const QString &, const QString &owner) {
+                setMenuStatus(!owner.isEmpty());
+            });
+    auto *iface = bus.interface();
+    setMenuStatus(iface && iface->isServiceRegistered(registrar).value());
 }
 void MainWindow::setupUi()
 {
@@ -413,59 +659,103 @@ void MainWindow::setupUi()
     splitter->setChildrenCollapsible(false);
 
     auto *groupsPane = new QWidget(splitter);
-    groupsPane->setMinimumWidth(170);
+    groupsPane->setMinimumWidth(152);
     groupsPane->setMaximumWidth(260);
     auto *groupsLayout = new QVBoxLayout(groupsPane);
-    groupsLayout->setContentsMargins(10, 10, 10, 10);
-    groupsLayout->addWidget(new QLabel(tr("分组"), groupsPane));
-    m_groups = new QListWidget(groupsPane);
-    m_groups->setAccessibleName(tr("连接分组"));
-    m_groups->setFrameShape(QFrame::NoFrame);
-    m_groups->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_groups->setTextElideMode(Qt::ElideRight);
-    groupsLayout->addWidget(m_groups, 1);
-    groupsLayout->addWidget(new QLabel(tr("标签"), groupsPane));
-    m_tags = new QListWidget(groupsPane);
-    m_tags->setAccessibleName(tr("连接标签"));
-    m_tags->setFrameShape(QFrame::NoFrame);
-    m_tags->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_tags->setTextElideMode(Qt::ElideRight);
-    groupsLayout->addWidget(m_tags, 1);
+    groupsLayout->setContentsMargins(14, 18, 14, 14);
+    groupsLayout->setSpacing(6);
+
+    auto *brand = new QHBoxLayout;
+    brand->setContentsMargins(6, 0, 0, 0);
+    if (!windowIcon().isNull()) {
+        auto *mark = new QLabel(groupsPane);
+        mark->setPixmap(windowIcon().pixmap(QSize(32, 32), devicePixelRatioF()));
+        brand->addWidget(mark);
+    }
+    auto *brandTitle = new QLabel(tr("FlpyLink"), groupsPane);
+    QFont brandFont = brandTitle->font();
+    brandFont.setBold(true);
+    // The wordmark is decorative. Bound its width, not the user's list font.
+    brandFont.setPointSizeF(qBound(12.0, brandFont.pointSizeF() * 1.33, 13.0));
+    brandTitle->setFont(brandFont);
+    brandTitle->setObjectName(QStringLiteral("flpyLinkWordmark"));
+    brand->addWidget(brandTitle);
+    brand->addStretch();
+    groupsLayout->addLayout(brand);
+    groupsPane->setMinimumWidth(qMax(152, brand->minimumSize().width() + 28));
+    groupsLayout->addSpacing(14);
+
+    const auto addFilters = [groupsPane, groupsLayout](const QString &heading,
+                                                       const QString &name, bool tags) {
+        auto *label = new QLabel(heading, groupsPane);
+        label->setIndent(10);
+        QFont font = label->font();
+        font.setBold(true);
+        label->setFont(font);
+        groupsLayout->addWidget(label);
+        auto *list = new QListWidget(groupsPane);
+        list->setAccessibleName(name);
+        list->setFrameShape(QFrame::NoFrame);
+        list->viewport()->setAutoFillBackground(false);
+        list->setItemDelegate(new FilterDelegate(list, tags));
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        list->setMouseTracking(true);
+        groupsLayout->addWidget(list, tags ? 1 : 0);
+        return list;
+    };
+    m_groups = addFilters(tr("分组"), tr("连接分组"), false);
+    groupsLayout->addSpacing(10);
+    m_tags = addFilters(tr("标签"), tr("连接标签"), true);
 
     auto *contentPane = new QWidget(splitter);
-    contentPane->setMinimumWidth(276);
+    contentPane->setAutoFillBackground(true);
+    contentPane->setBackgroundRole(QPalette::Base);
+    contentPane->setForegroundRole(QPalette::Text);
     auto *contentLayout = new QVBoxLayout(contentPane);
-    contentLayout->setContentsMargins(12, 10, 12, 12);
-    contentLayout->setSpacing(10);
+    contentLayout->setContentsMargins(20, 17, 20, 12);
+    contentLayout->setSpacing(12);
 
     auto *contentHeader = new QHBoxLayout;
+    contentHeader->setSpacing(8);
     auto *contentTitle = new QLabel(tr("连接"), contentPane);
     QFont headingFont = contentTitle->font();
     headingFont.setBold(true);
-    headingFont.setPointSizeF(qMax(12.0, headingFont.pointSizeF() * 1.42));
+    headingFont.setPointSizeF(qMax(14.0, headingFont.pointSizeF() * 1.58));
     contentTitle->setFont(headingFont);
-    m_connectionCount = new QLabel(contentPane);
-    m_connectionCount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    contentTitle->setObjectName(QStringLiteral("connectionHeading"));
+    contentTitle->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_connectionCount = new CountBadge(contentPane);
+    m_connectionCount->setAccessibleName(tr("连接数量"));
+    m_connectionCount->setContentsMargins(8, 3, 8, 3);
+    m_connectionCount->setAlignment(Qt::AlignCenter);
+    m_connectionCount->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     contentHeader->addWidget(contentTitle);
-    contentHeader->addStretch();
     contentHeader->addWidget(m_connectionCount);
+    contentHeader->addStretch();
+    setupActions(contentHeader, groupsLayout);
     contentLayout->addLayout(contentHeader);
 
     m_search = new QLineEdit(contentPane);
     m_search->setAccessibleName(tr("搜索连接"));
     m_search->setClearButtonEnabled(true);
+    m_search->setTextMargins(6, 0, 6, 0);
+    m_search->setMinimumHeight(qMax(38, m_search->fontMetrics().height() + 16));
+    m_search->addAction(QIcon::fromTheme(QStringLiteral("edit-find")), QLineEdit::LeadingPosition);
     m_search->setPlaceholderText(tr("搜索名称、服务器、协议、分组或标签…"));
     contentLayout->addWidget(m_search);
 
     m_list = new QListView(contentPane);
     m_list->setAccessibleName(tr("连接列表"));
+    m_list->setMinimumWidth(236);
     m_list->setModel(m_proxy);
     m_list->setModelColumn(ProfileModel::NameColumn);
     m_list->setItemDelegate(new ConnectionCardDelegate(m_list));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setContextMenuPolicy(Qt::ActionsContextMenu);
-    m_list->setSpacing(3);
+    m_list->setFrameShape(QFrame::NoFrame);
+    m_list->setSpacing(0);
     m_list->setMouseTracking(true);
     m_list->setResizeMode(QListView::Adjust);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -481,17 +771,24 @@ void MainWindow::setupUi()
     emptyPane->setObjectName(QStringLiteral("connectionEmptyPane"));
     auto *emptyLayout = new QVBoxLayout(emptyPane);
     emptyLayout->addStretch();
+    m_emptyHeading = new QLabel(emptyPane);
+    m_emptyHeading->setFont(headingFont);
+    m_emptyHeading->setAlignment(Qt::AlignCenter);
+    m_emptyHeading->setWordWrap(true);
+    emptyLayout->addWidget(m_emptyHeading);
     m_emptyConnections = new QLabel(emptyPane);
     m_emptyConnections->setObjectName(QStringLiteral("connectionEmptyMessage"));
     m_emptyConnections->setAlignment(Qt::AlignCenter);
     m_emptyConnections->setWordWrap(true);
     emptyLayout->addWidget(m_emptyConnections);
+    emptyLayout->addSpacing(10);
     m_emptyConnectionAction = new QPushButton(emptyPane);
     m_emptyConnectionAction->setObjectName(QStringLiteral("connectionEmptyAction"));
     emptyLayout->addWidget(m_emptyConnectionAction, 0, Qt::AlignHCenter);
     emptyLayout->addStretch();
     m_connectionStack->addWidget(emptyPane);
     contentLayout->addWidget(m_connectionStack, 1);
+    contentLayout->addWidget(m_toolbar);
     connect(m_emptyConnectionAction, &QPushButton::clicked, this, [this] {
         if (m_model->rowCount() == 0) {
             createProfile();
@@ -520,24 +817,8 @@ void MainWindow::setupUi()
     splitter->addWidget(contentPane);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
+    splitter->setSizes({218, width() - 218});
     setCentralWidget(splitter);
-
-    // Query once, then track the registrar instead of blocking every selection
-    // and filter change on a session bus round trip.
-    auto *menuStatus = new QLabel(this);
-    statusBar()->addPermanentWidget(menuStatus);
-    const auto setMenuStatus = [menuStatus](bool active) {
-        menuStatus->setText(active ? tr("KDE 全局菜单：已连接") : tr("KDE 全局菜单：未启用"));
-    };
-    const QString registrar = QStringLiteral("com.canonical.AppMenu.Registrar");
-    const auto bus = QDBusConnection::sessionBus();
-    auto *watcher = new QDBusServiceWatcher(registrar, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
-    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, menuStatus,
-            [setMenuStatus](const QString &, const QString &, const QString &owner) {
-                setMenuStatus(!owner.isEmpty());
-            });
-    auto *iface = bus.interface();
-    setMenuStatus(iface && iface->isServiceRegistered(registrar).value());
 
     connect(m_search, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
     connect(m_groups, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
@@ -598,6 +879,7 @@ void MainWindow::updateGroups()
         m_groups->addItem(item);
     }
     m_groups->setCurrentRow(0);
+    m_groups->setMaximumHeight(qMin(5, m_groups->count()) * m_groups->sizeHintForRow(0));
 
     m_tags->clear();
     auto *allTags = new QListWidgetItem(QIcon::fromTheme("tag"), tr("全部标签"));
@@ -621,8 +903,8 @@ void MainWindow::applyPreferences()
     if (m_searchHiddenByDefault)
         m_search->clear();
     m_search->setVisible(!m_searchHiddenByDefault);
-    if (m_toolbar)
-        m_toolbar->setVisible(!preferences.booleanValue(QStringLiteral("hide_toolbar"), false));
+    m_toolbarEnabled = !preferences.booleanValue(QStringLiteral("hide_toolbar"), false);
+    m_toolbar->setVisible(m_toolbarEnabled && m_proxy->rowCount() > 0);
 
     m_defaultActionMode = preferences.integerValue(QStringLiteral("default_action"), 0);
 
@@ -712,14 +994,18 @@ void MainWindow::updateStatus()
     m_deleteAction->setEnabled(hasSelection);
     const bool noProfiles = m_model->rowCount() == 0;
     const bool noMatches = m_proxy->rowCount() == 0;
+    m_toolbar->setVisible(m_toolbarEnabled && !noMatches);
+    m_toolbar->setAccessibleDescription(profile ? profile->name : tr("选择一个连接"));
+    m_toolbar->update();
+    m_emptyHeading->setText(noProfiles ? tr("添加第一个连接") : tr("没有匹配的连接"));
     m_emptyConnections->setText(noProfiles
-        ? tr("还没有保存的连接。新建连接后，它会显示在这里。")
-        : tr("没有符合当前搜索或筛选条件的连接。"));
+        ? tr("保存后，就可以从这里打开终端、传输文件或连接远程桌面。")
+        : tr("换个关键词，或清除分组和标签筛选。"));
     m_emptyConnectionAction->setText(noProfiles ? tr("新建连接…") : tr("清除筛选"));
     m_connectionStack->setCurrentIndex(noMatches ? 1 : 0);
-    const auto connectionCount = tr("%1 个连接").arg(m_proxy->rowCount());
     m_connectionCount->setText(m_proxy->rowCount() == m_model->rowCount()
-        ? connectionCount : tr("%1 / %2 个连接").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
+        ? QString::number(m_proxy->rowCount())
+        : tr("%1 / %2").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
 }
 
 void MainWindow::selectProfilePath(const QString &path)
