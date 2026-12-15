@@ -495,8 +495,18 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
             target_link_libraries(ssh-askpass-gui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets
                 Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
             add_dependencies(ssh-askpass-gui-test remmina-qt-askpass)
-            add_test(NAME ssh-askpass-in-window-dialog
-                COMMAND ssh-askpass-gui-test $<TARGET_FILE:remmina-qt-askpass>)
+            # This tests the no-saved-secret dialog, not the user's desktop wallet.
+            # Don't let an installed wallet auto-activate and block the fake SSH child.
+            if(DBUS_RUN_SESSION_EXECUTABLE)
+                add_test(NAME ssh-askpass-in-window-dialog
+                    COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+                        --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                        -- $<TARGET_FILE:ssh-askpass-gui-test> $<TARGET_FILE:remmina-qt-askpass>)
+            else()
+                add_test(NAME ssh-askpass-in-window-dialog
+                    COMMAND ${CMAKE_COMMAND} -E env DBUS_SESSION_BUS_ADDRESS=disabled:
+                        $<TARGET_FILE:ssh-askpass-gui-test> $<TARGET_FILE:remmina-qt-askpass>)
+            endif()
             set_tests_properties(ssh-askpass-in-window-dialog PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;REMMINA_CREDENTIAL_BACKEND=kwallet" TIMEOUT 12)
 endif()
