@@ -4,6 +4,9 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPushButton>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLineEdit>
@@ -32,6 +35,12 @@ int main(int argc, char **argv)
                "  echo 'BRIDGE_ENV_MISSING' >> \"$REMMINA_QT_TEST_STATUS\"\n"
                "  exit 3\n"
                "fi\n"
+               "if \"$SSH_ASKPASS\" 'The authenticity of host test.invalid cannot be established.\n"
+               "ED25519 key fingerprint is SHA256:SYNTHETIC-DEMO-NOT-A-REAL-KEY.\n"
+               "Are you sure you want to continue connecting (yes/no)?' >/dev/null; then\n"
+               "  echo 'UNEXPECTED_HOST_ACCEPTANCE' >> \"$REMMINA_QT_TEST_STATUS\"\n"
+               "  exit 4\n"
+               "fi\n"
                "echo 'ABOUT_TO_ASKPASS' >> \"$REMMINA_QT_TEST_STATUS\"\n"
                "secret=$(\"$SSH_ASKPASS\" 'Enter passphrase for key test:')\n"
                "if [ \"$secret\" = 'not-a-real-secret' ]; then\n"
@@ -56,6 +65,7 @@ int main(int argc, char **argv)
     SshSessionPage page(profile);
     page.show();
     int dialogCount = 0;
+    bool hostPromptSafe = false;
     QTimer pump;
     QObject::connect(&pump, &QTimer::timeout, &app, [&] {
         for (QWidget *widget : QApplication::topLevelWidgets()) {
@@ -64,7 +74,20 @@ int main(int argc, char **argv)
             ++dialogCount;
             QLineEdit *input = dialog->findChild<QLineEdit *>(QStringLiteral("sshSecretInput"));
             QCheckBox *remember = dialog->findChild<QCheckBox *>(QStringLiteral("rememberKeyPassphrase"));
-            if (!input || !remember || remember->isChecked()) { app.exit(5); return; }
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            if (buttons && buttons->button(QDialogButtonBox::No)) {
+                auto *prompt = dialog->findChild<QLabel *>(QStringLiteral("sshPrompt"));
+                auto *reject = buttons->button(QDialogButtonBox::No);
+                hostPromptSafe = !input && !remember && reject->isDefault()
+                    && reject == dialog->focusWidget() && prompt
+                    && prompt->textFormat() == Qt::PlainText
+                    && prompt->textInteractionFlags().testFlag(Qt::TextSelectableByMouse);
+                const auto shot = qEnvironmentVariable("FLPYLINK_TEST_HOST_PROMPT_SHOT");
+                if (!shot.isEmpty() && !dialog->grab().save(shot)) hostPromptSafe = false;
+                reject->click();
+                return;
+            }
+            if (!input || !remember || remember->isChecked()) { dialog->reject(); return; }
             input->setText(QStringLiteral("not-a-real-secret"));
             dialog->accept();
         }
@@ -94,7 +117,7 @@ int main(int argc, char **argv)
     if (const int code = check(milestones.contains("BRIDGE_SECRET_DELIVERED"), 6, "bridge delivery")) return code;
     if (const int code = check(milestones.contains("PRIVATE_AGENT_OPTION_PRESENT"), 10, "SSH arguments")) return code;
     if (const int code = check(milestones.contains("PRIVATE_AGENT_SOCKET_PRESENT"), 11, "agent socket")) return code;
-    if (const int code = check(dialogCount == 1, 7, "exactly one dialog")) return code;
+    if (const int code = check(dialogCount == 2 && hostPromptSafe && !milestones.contains("UNEXPECTED_HOST_ACCEPTANCE"), 7, "host prompt defaults to reject, then separate passphrase dialog")) return code;
     if (const int code = check(!milestones.contains("not-a-real-secret"), 8, "no plaintext in status")) return code;
     return 0;
 }

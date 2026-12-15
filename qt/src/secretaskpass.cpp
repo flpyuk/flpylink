@@ -557,9 +557,12 @@ int main(int argc, char **argv)
     const QByteArray promptKey = secretKeyForPrompt(prompt);
 
     if (isHostConfirmation(prompt)) {
-        const auto result = QMessageBox::question(nullptr, QObject::tr("确认 SSH 主机"), prompt,
-                                                   QMessageBox::Yes | QMessageBox::No,
-                                                   QMessageBox::No);
+        QMessageBox confirm(QMessageBox::Question, QObject::tr("确认 SSH 主机"), prompt,
+                            QMessageBox::Yes | QMessageBox::No);
+        confirm.setTextFormat(Qt::PlainText);
+        confirm.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        confirm.setDefaultButton(QMessageBox::No);
+        const auto result = confirm.exec();
         answer(result == QMessageBox::Yes ? QByteArrayLiteral("yes") : QByteArrayLiteral("no"));
         return result == QMessageBox::Yes ? 0 : 1;
     }
@@ -582,6 +585,7 @@ int main(int argc, char **argv)
     title->setFont(titleFont);
     layout->addWidget(title);
     auto *promptLabel = new QLabel(prompt, &dialog);
+    promptLabel->setTextFormat(Qt::PlainText);
     promptLabel->setWordWrap(true);
     promptLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(promptLabel);
