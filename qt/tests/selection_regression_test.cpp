@@ -30,7 +30,9 @@ int main(int argc, char **argv)
 
     qputenv("HOME", temp.path().toUtf8());
     qputenv("XDG_DATA_HOME", temp.path().toUtf8());
-    const QString profileDir = QDir(temp.path()).filePath("remmina");
+    // The production fallback is cross-platform; macOS GenericDataLocation
+    // uses Application Support and does not consult XDG_DATA_HOME.
+    const QString profileDir = QDir(temp.path()).filePath(".local/share/remmina");
     if (!QDir().mkpath(profileDir))
         return 2;
 
