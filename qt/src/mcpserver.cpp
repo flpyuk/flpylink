@@ -12,6 +12,7 @@
 #include <QProcess>
 #include <QThread>
 #include <QDir>
+#include <QDBusError>
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QJsonArray>
@@ -89,14 +90,14 @@ QJsonArray tools()
                                                              {QStringLiteral("default"), false}}}}), true)
     };
     const auto tab = stringProperty(QStringLiteral("ID of the file tab from tab_list; AI file access must be enabled in that exact GUI tab."));
-    const auto path = stringProperty(QStringLiteral("Remote path relative to the directory authorized in this tab, never an absolute path or URL."));
+    const auto path = stringProperty(QStringLiteral("Remote path relative to file_agent_remote_root from this tab in tab_list. Use \".\" only when this operation supports the approved directory itself. Never pass an absolute path or URL."));
     const auto localFile = stringProperty(QStringLiteral("Absolute file path inside the local directory explicitly approved by the desktop user for this tab."));
     const auto flag = QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}, {QStringLiteral("default"), false}};
     result.append(tool(QStringLiteral("tab_list"),
-        QStringLiteral("List the actual visible remote tab model, including GUI order, protocol, active and AI activity; discovery does not grant file access."),
+        QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
     result.append(tool(QStringLiteral("file_list"),
-        QStringLiteral("Start an FTP/SFTP listing in an authorized tab. Returns job_id; use file_status for entries. Defaults to the authorized directory."),
+        QStringLiteral("List an approved FTP/SFTP directory (default: its root). Poll file_status with job_id for up to 250 entries. If truncated=true, omitted names may still exist; check a known path with file_stat."),
         schema({QStringLiteral("tab_id")}, {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}}), true));
     result.append(tool(QStringLiteral("file_stat"),
         QStringLiteral("Start a metadata query on a path in an authorized FTP/SFTP tab; use file_status for the result."),
@@ -116,13 +117,13 @@ QJsonArray tools()
                  {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
     }
     result.append(tool(QStringLiteral("file_upload_tree"),
-        QStringLiteral("Recursively upload the contents of an approved local directory to a directory in this authorized FTP/SFTP tab. One job_id; poll file_status or use file_cancel. Preserves empty folders, never deletes extras, skips existing files unless overwrite is true. Set preview=true for read-only preflight. Symlinks are not followed. Latest GUI required."),
+        QStringLiteral("Upload an approved local directory's contents into this FTP/SFTP tab. Use preview=true first; poll file_status with job_id and check local_path, resolved_remote_path and conflicts before applying. Cancel with file_cancel. Preserves empty folders, never deletes extras or follows symlinks, skips existing files unless overwrite=true."),
         schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
             {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
              {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute local directory within the directory approved in this tab. The selected folder's contents are uploaded."))},
              {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
     result.append(tool(QStringLiteral("file_download_tree"),
-        QStringLiteral("Recursively download a directory from an authorized live FTP/SFTP tab to an approved local directory. One job_id; poll file_status or use file_cancel. Preserves empty folders, never deletes extras, skips existing files unless overwrite is true. Set preview=true for read-only preflight. Symlinks are not followed. Latest GUI required."),
+        QStringLiteral("Download this FTP/SFTP directory's contents into an approved local directory. Use preview=true first; poll file_status with job_id and check local_path, resolved_remote_path and conflicts before applying. Cancel with file_cancel. Preserves empty folders, never deletes extras or follows symlinks, skips existing files unless overwrite=true."),
         schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
             {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
              {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute destination directory inside the directory approved in this tab. The selected remote directory's contents are downloaded into it."))},
@@ -130,7 +131,7 @@ QJsonArray tools()
     for (const auto &name : {QStringLiteral("file_status"), QStringLiteral("file_cancel")}) {
         result.append(tool(name,
             name == QStringLiteral("file_status")
-                ? QStringLiteral("Inspect the state, result or error of one file job in the same tab.")
+                ? QStringLiteral("Inspect a transfer, directory query or preview using the same tab_id and job_id. Poll while state is running; inspect the terminal result before applying changes. A partial result is not full success: inspect files_skipped_existing and errors_total.")
                 : QStringLiteral("Cancel a file job in the same tab. Cancellation may leave partial remote or local data; check the destination."),
             schema({QStringLiteral("tab_id"), QStringLiteral("job_id")},
                 {{QStringLiteral("tab_id"), tab}, {QStringLiteral("job_id"), stringProperty(QStringLiteral("Asynchronous job_id returned by a file tool."))}}),
@@ -402,22 +403,47 @@ private:
     QJsonObject callTool(const QString &name, const QJsonObject &args)
     {
         if (name == QStringLiteral("tab_list") || name.startsWith(QStringLiteral("file_"))) {
+            const bool listingTabs = name == QStringLiteral("tab_list");
+            const auto diagnosed = [](const QString &message, const QString &code) {
+                auto result = resultText(message, true);
+                result.insert(QStringLiteral("structuredContent"),
+                              QJsonObject{{QStringLiteral("ok"), false},
+                                          {QStringLiteral("error"), message},
+                                          {QStringLiteral("reason_code"), code}});
+                return result;
+            };
+            const auto dbusFailure = [&](const QDBusError &err) {
+                if (err.type() == QDBusError::UnknownMethod)
+                    return diagnosed(QStringLiteral("The running GUI does not expose this file-tab API. Check that the GUI and MCP helper are from the same release; reopen the GUI if just updated."),
+                                     QStringLiteral("file_tab_api_unavailable"));
+                return diagnosed(QStringLiteral("The GUI did not respond to the file-tab request. Check that FlpyLink is open in this desktop session before retrying."),
+                                 QStringLiteral("desktop_unreachable"));
+            };
             if (!desktopHostPresent()) {
-                if (name == QStringLiteral("tab_list")) return resultText(QStringLiteral("[]"));
-                return resultText(QStringLiteral("FlpyLink GUI is not available on the current desktop session."), true);
+                if (listingTabs) {
+                    auto result = resultText(QStringLiteral("[]"));
+                    result.insert(QStringLiteral("structuredContent"),
+                                  QJsonObject{{QStringLiteral("tabs"), QJsonArray{}},
+                                              {QStringLiteral("reason_code"), QStringLiteral("desktop_unavailable")}});
+                    return result;
+                }
+                return diagnosed(QStringLiteral("FlpyLink GUI is not available on the current desktop session. Open FlpyLink in the same desktop account and call tab_list again."),
+                                 QStringLiteral("desktop_unavailable"));
             }
             QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
                                QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
             gui.setTimeout(5000);
             if (name == QStringLiteral("tab_list")) {
                 const QDBusReply<QStringList> reply = gui.call(QStringLiteral("agentTabList"));
-                if (!reply.isValid()) return resultText(QStringLiteral("The desktop host does not support tab discovery. Upgrade the GUI and MCP helper together."), true);
+                if (!reply.isValid()) return dbusFailure(reply.error());
                 QJsonArray rows;
                 for (const QString &row : reply.value()) {
                     const auto entry = QJsonDocument::fromJson(row.toUtf8());
                     if (entry.isObject()) rows.append(entry.object());
                 }
-                return resultText(QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Compact)));
+                auto result = resultText(QString::fromUtf8(QJsonDocument(rows).toJson(QJsonDocument::Compact)));
+                result.insert(QStringLiteral("structuredContent"), QJsonObject{{QStringLiteral("tabs"), rows}});
+                return result;
             }
             const auto tabId = args.value(QStringLiteral("tab_id")).toString();
             if (tabId.isEmpty() || tabId.size() > 200)
@@ -428,15 +454,30 @@ private:
                 if (!args.contains(key)) continue;
                 if ((key == QStringLiteral("preview") || key == QStringLiteral("overwrite")) && !args.value(key).isBool())
                     return resultText(QStringLiteral("preview and overwrite flags must be booleans."), true);
+                if ((key == QStringLiteral("remote_path") || key == QStringLiteral("local_path")) && !args.value(key).isString())
+                    return diagnosed(QStringLiteral("Use a string for %1. Omit remote_path only when the approved directory is intended.").arg(key),
+                                     key == QStringLiteral("remote_path") ? QStringLiteral("invalid_remote_path") : QStringLiteral("invalid_local_path"));
                 clean.insert(key, args.value(key));
             }
             const QDBusReply<QString> reply = gui.call(QStringLiteral("agentFileTabOperation"), tabId, name,
                 QString::fromUtf8(QJsonDocument(clean).toJson(QJsonDocument::Compact)));
-            if (!reply.isValid()) return resultText(QStringLiteral("File tab could not be contacted or the installed GUI is too old."), true);
+            if (!reply.isValid()) return dbusFailure(reply.error());
             const auto parsed = QJsonDocument::fromJson(reply.value().toUtf8());
             if (!parsed.isObject()) return resultText(QStringLiteral("Invalid response from the file tab."), true);
-            auto result = resultText(reply.value(), !parsed.object().value(QStringLiteral("ok")).toBool());
-            result.insert(QStringLiteral("structuredContent"), parsed.object());
+            auto payload = parsed.object();
+            QString body = reply.value();
+            if ((name == QStringLiteral("file_upload_tree") || name == QStringLiteral("file_download_tree")) &&
+                payload.value(QStringLiteral("ok")).isBool() &&
+                !payload.value(QStringLiteral("ok")).toBool() &&
+                payload.value(QStringLiteral("error")).toString() == QStringLiteral("Unknown file operation.") &&
+                !payload.contains(QStringLiteral("reason_code"))) {
+                const auto message = QStringLiteral("The running GUI does not support this file operation. Check that the GUI and MCP helper are from the same release; reopen the GUI if just updated.");
+                payload.insert(QStringLiteral("reason_code"), QStringLiteral("file_tab_operation_unavailable"));
+                payload.insert(QStringLiteral("error"), message);
+                body = QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
+            }
+            auto result = resultText(body, !payload.value(QStringLiteral("ok")).toBool());
+            result.insert(QStringLiteral("structuredContent"), payload);
             return result;
         }
         if (name == QStringLiteral("ssh_pty_start")) {
@@ -552,7 +593,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list then file_* for authorized live FTP/SFTP tabs; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… in the matching tab. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not live tab operations. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list to select the matching FTP/SFTP tab and check its file_agent_allowed and approved root fields; use file_* only for that tab. For invalid_remote_path or invalid_local_path, check paths against those roots; do not request new grants for typos. desktop_unavailable is not a missing file grant. If a tool is missing, check tools/list and match GUI/helper releases; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in the matching tab. If already granted, use Review or change (AI 传输已授权 · 查看或更改…) to review the scope. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not a way to continue after a live-tab grant is denied. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("FlpyLink")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {

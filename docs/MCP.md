@@ -4,7 +4,7 @@ FlpyLink is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not t
 
 ## Approving live FTP/SFTP transfers
 
-Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review, change or revoke the grant, use the same File menu; closing the tab also revokes it.
+Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review or change the grant, use **File → AI access granted · Review or change…** (文件 → AI 传输已授权 · 查看或更改…). To revoke it, choose **File → Revoke AI file transfer access** (文件 → 撤销 AI 文件传输权限) or close that tab.
 
 ## Connecting an AI client
 
@@ -72,21 +72,28 @@ Hermetic tests use fake SSH/SCP executables, exercise authentication failure, ti
 ## FlpyLink file tabs
 
 Prefer these tools to the legacy profile-based shell/SCP tools when someone
-already has a GUI FTP/SFTP tab open. In the exact tab, navigate to the desired
-remote directory and enable **允许 AI 在此文件标签操作** once. This authorizes
-that tab and directory only; the user can revoke it or close the tab. A new
-tab, profile discovery or an existing login does not itself grant AI access.
-Choose a local directory in the same file tab before uploading or downloading.
-Without a local grant, listing, stat and remote directory creation remain
-available but transfers are denied. Local grants are canonical, reject
-symbolic-link traversal, and clear with remote revocation or tab close.
+already has a GUI FTP/SFTP tab open. Follow [the one-step approval](#approving-live-ftpsftp-transfers)
+in that exact tab. A new tab, profile discovery or an existing login does not
+itself grant AI access. Local grants are canonical, reject symbolic-link
+traversal, and clear with remote revocation or tab close.
 File jobs use the same Qt/KIO file transport and tab authentication as the
 GUI, without shell access, mouse control, credentials in arguments, or
 an externally listening API. KIO can reuse or open a worker connection as
 needed; this is not a promise of reusing the TCP socket.
 
 1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
-   Use `tab_id` for file operations and check `file_agent_allowed`.
+   Use `tab_id` for file operations and check `file_agent_allowed` and
+   `file_agent_local_allowed`. The approved directories, when present, are
+   `file_agent_remote_root` and `file_agent_local_root`. They belong to that
+   tab and do not follow later navigation. An empty tab list with
+   `structuredContent.reason_code = desktop_unavailable` means the bridge
+   cannot see the running GUI in this desktop session, not that a grant is off.
+   If a tool is missing, compare the live `tools/list` and ensure the running
+   GUI and MCP helper are from the same release before changing any grants.
+   On `invalid_remote_path` or `invalid_local_path`, check the path syntax and
+   scope against the selected tab’s roots first. A bad path is not a request
+   for another grant. `file_access_off` and `local_access_off` mean the
+   corresponding permission is missing.
 2. `file_list` / `file_stat`: Read structured directory entries and metadata.
    Specify `remote_path` relative to the approved directory (`.` for the
    directory itself). Lists return up to 250 entries with a truncation flag.
@@ -108,6 +115,8 @@ pre-existing symbolic-link traversal are accepted by these tools. Server-side
 concurrent changes are not a security sandbox; use a jailed SFTP/FTP account
 when the remote OS must enforce filesystem restrictions independently.
 The old `sftp_*` remain for compatibility, but are not attached to GUI tabs.
+Do not switch to those tools after a GUI grant denial; check the selected tab
+and ask the user to confirm the intended scope instead.
 
 ### Deploy a directory with one batch job
 
@@ -141,6 +150,10 @@ one MCP operation per file.
   Other file operations in that tab can start again after the job ends.
 - The result shows phase, planned/completed files and folders, aggregate
   bytes, number of directory listings and bounded path/reason samples.
+  For both tree directions, a preview includes `local_path` and the resolved
+  `resolved_remote_path` (path only, no connection details). Keep using the
+  original relative `remote_path` for the actual call. Check
+  `files_skipped_existing` and `errors_total`; `partial` is not full success.
   Preview performs no writes; a preview followed by a real upload is two
   independent snapshots, not a reservation or an atomic transaction.
 - Hidden static files are included. Symbolic links are never intentionally

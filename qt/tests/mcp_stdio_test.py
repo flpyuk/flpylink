@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
         encoding="utf-8",
     )
     env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(home / "data"),
-               XDG_CONFIG_HOME=str(home / "config"))
+               XDG_CONFIG_HOME=str(home / "config"),
+               DBUS_SESSION_BUS_ADDRESS=f"unix:path={home / 'no-dbus.sock'}")
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
         env.pop(key, None)
     requests = [
@@ -41,15 +42,19 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
         {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
          "params": {"name": "session_send", "arguments": {}}},
         {"jsonrpc": "2.0", "id": 8, "method": "unknown"},
+        {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+         "params": {"name": "tab_list", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+         "params": {"name": "file_list", "arguments": {"tab_id": "unavailable"}}},
     ]
     wire = "".join(json.dumps(msg) + "\n" for msg in requests)
     process = subprocess.run(command, input=wire, capture_output=True, text=True,
                              env=env, timeout=12, check=True)
     assert "NEVER_LEAK_THIS_SECRET" not in process.stdout
     responses = [json.loads(line) for line in process.stdout.splitlines()]
-    assert len(responses) == 8, responses
+    assert len(responses) == 10, responses
     by_id = {obj["id"]: obj for obj in responses}
-    assert set(by_id) == set(range(1, 9))
+    assert set(by_id) == set(range(1, 11))
     assert by_id[1]["result"]["protocolVersion"] == "2025-06-18"
     assert by_id[1]["result"]["serverInfo"]["name"] == "FlpyLink"
     names = {tool["name"] for tool in by_id[3]["result"]["tools"]}
@@ -66,4 +71,16 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     assert by_id[6]["result"]["isError"] is True
     assert by_id[7]["result"]["isError"] is True
     assert by_id[8]["error"]["code"] == -32601
+    tabs = by_id[9]["result"]
+    assert json.loads(tabs["content"][0]["text"]) == []
+    assert tabs["structuredContent"] == {"tabs": [], "reason_code": "desktop_unavailable"}
+    no_host = by_id[10]["result"]
+    assert no_host["isError"] and not no_host["structuredContent"]["ok"]
+    assert no_host["structuredContent"]["reason_code"] == "desktop_unavailable"
+    descriptions = {tool["name"]: tool["description"] for tool in by_id[3]["result"]["tools"]}
+    assert all(field in descriptions["tab_list"] for field in
+               ("file_agent_allowed", "file_agent_local_allowed", "file_agent_remote_root", "file_agent_local_root"))
+    assert all(hint in descriptions["file_list"] for hint in ("250", "truncated", "file_stat"))
+    for name in ("file_upload_tree", "file_download_tree"):
+        assert all(hint in descriptions[name] for hint in ("preview", "file_status", "local_path", "resolved_remote_path"))
 print("FlpyLink MCP stdio smoke test passed")

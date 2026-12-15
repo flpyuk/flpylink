@@ -66,6 +66,17 @@ target_include_directories(remmina-qt-mcp PRIVATE src)
 target_link_libraries(remmina-qt-mcp PRIVATE Qt6::Core Qt6::DBus)
 target_compile_definitions(remmina-qt-mcp PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
 if(BUILD_TESTING)
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_executable(mcp-file-tabs-test tests/mcp_file_tabs_test.cpp)
+        target_link_libraries(mcp-file-tabs-test PRIVATE Qt6::Core Qt6::DBus)
+        add_dependencies(mcp-file-tabs-test remmina-qt remmina-qt-mcp)
+        add_test(NAME flpylink-mcp-live-file-tabs
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+                --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                -- $<TARGET_FILE:mcp-file-tabs-test> --isolated-session $<TARGET_FILE:remmina-qt>)
+        set_tests_properties(flpylink-mcp-live-file-tabs PROPERTIES TIMEOUT 20)
+    endif()
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(NAME remmina-mcp-stdio
@@ -484,8 +495,18 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
             target_link_libraries(ssh-askpass-gui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets
                 Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
             add_dependencies(ssh-askpass-gui-test remmina-qt-askpass)
-            add_test(NAME ssh-askpass-in-window-dialog
-                COMMAND ssh-askpass-gui-test $<TARGET_FILE:remmina-qt-askpass>)
+            # This tests the no-saved-secret dialog, not the user's desktop wallet.
+            # Don't let an installed wallet auto-activate and block the fake SSH child.
+            if(DBUS_RUN_SESSION_EXECUTABLE)
+                add_test(NAME ssh-askpass-in-window-dialog
+                    COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+                        --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                        -- $<TARGET_FILE:ssh-askpass-gui-test> $<TARGET_FILE:remmina-qt-askpass>)
+            else()
+                add_test(NAME ssh-askpass-in-window-dialog
+                    COMMAND ${CMAKE_COMMAND} -E env DBUS_SESSION_BUS_ADDRESS=disabled:
+                        $<TARGET_FILE:ssh-askpass-gui-test> $<TARGET_FILE:remmina-qt-askpass>)
+            endif()
             set_tests_properties(ssh-askpass-in-window-dialog PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;REMMINA_CREDENTIAL_BACKEND=kwallet" TIMEOUT 12)
 endif()
@@ -519,7 +540,6 @@ if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
 endif()
 
 if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND Python3_Interpreter_FOUND)
-    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_test(NAME remmina-mcp-shared-gui-session
             COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- ${Python3_EXECUTABLE}

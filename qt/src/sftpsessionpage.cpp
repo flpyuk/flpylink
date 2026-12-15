@@ -2426,9 +2426,11 @@ void SftpSessionPage::updateActions()
 }
 
 namespace {
-QJsonObject agentFileError(const QString &message)
+QJsonObject agentFileError(const QString &message, const QString &code = {})
 {
-    return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), message}};
+    QJsonObject result{{QStringLiteral("ok"), false}, {QStringLiteral("error"), message}};
+    if (!code.isEmpty()) result.insert(QStringLiteral("reason_code"), code);
+    return result;
 }
 
 QJsonObject agentFileEntry(const KIO::UDSEntry &entry)
@@ -2563,31 +2565,30 @@ void SftpSessionPage::updateAgentTreeProgress(const QString &id)
         result.insert(it.key(), it.value());
 }
 
-QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, const QString &path, bool download)
+QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, const QString &path,
+                                                    const QString &resolvedRemotePath, bool download)
 {
     const QString source = args.value(QStringLiteral("local_path")).toString();
     const QString prefix = m_agentLocalRoot + QLatin1Char('/');
     const QFileInfo dir(source);
-    if (m_agentLocalRoot.isEmpty())
-        return agentFileError(QStringLiteral("Confirm the tab's local and remote directories first."));
     if (source.size() > 3500 || source.contains(QChar::Null) || !dir.isAbsolute() ||
         QDir::cleanPath(source) != source ||
         QFileInfo(m_agentLocalRoot).canonicalFilePath() != m_agentLocalRoot ||
         (source != m_agentLocalRoot && !source.startsWith(prefix)))
-        return agentFileError(QStringLiteral("Select a literal directory inside the approved local scope."));
+        return agentFileError(QStringLiteral("Use an absolute local_path inside file_agent_local_root from tab_list."), QStringLiteral("invalid_local_path"));
     if (!download && (!dir.isDir() || !dir.isReadable() || !dir.isExecutable() ||
                       dir.canonicalFilePath() != source))
-        return agentFileError(QStringLiteral("Select an existing, readable local source directory."));
+        return agentFileError(QStringLiteral("Select an existing, readable local source directory."), QStringLiteral("invalid_local_path"));
     const auto localRelative = source == m_agentLocalRoot ? QString() : source.mid(prefix.size());
     if (download) {
         for (const auto &part : localRelative.split(QLatin1Char('/'), Qt::SkipEmptyParts))
             if (!AgentTreeJob::validSegment(part))
-                return agentFileError(QStringLiteral("Unsupported local destination path segment."));
+                return agentFileError(QStringLiteral("Unsupported local destination path segment."), QStringLiteral("invalid_local_path"));
     }
     const auto parts = path == QStringLiteral(".") ? QStringList{} : path.split(QLatin1Char('/'));
     for (const auto &part : parts) {
         if (!AgentUploadTreeJob::validSegment(part))
-            return agentFileError(QStringLiteral("Unsupported target path segment."));
+            return agentFileError(QStringLiteral("Unsupported target path segment."), QStringLiteral("invalid_remote_path"));
     }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (m_agentFileResults.size() >= 64) m_agentFileResults.erase(m_agentFileResults.begin());
@@ -2600,6 +2601,11 @@ QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, con
     AgentTreeJob *job = nullptr;
     const bool preview = args.value(QStringLiteral("preview")).toBool();
     const bool overwrite = args.value(QStringLiteral("overwrite")).toBool();
+    if (preview) {
+        auto &result = m_agentFileResults[id];
+        result.insert(QStringLiteral("resolved_remote_path"), resolvedRemotePath);
+        result.insert(QStringLiteral("local_path"), source);
+    }
     const auto authenticate = [this](const QUrl &url) { return authenticatedUrl(url); };
     if (download) {
         job = new AgentDownloadTreeJob(m_agentLocalRoot, localRelative, m_agentRoot, parts,
@@ -2630,7 +2636,7 @@ QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, con
 QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const QJsonObject &args)
 {
     if (!agentFileAccessAllowed())
-        return agentFileError(QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once."));
+        return agentFileError(QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once."), QStringLiteral("file_access_off"));
     const auto idKey = QStringLiteral("job_id");
     const auto okKey = QStringLiteral("ok");
     if (operation == QStringLiteral("file_status") || operation == QStringLiteral("file_cancel")) {
@@ -2659,35 +2665,40 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
     }
     if (m_agentFileJobs.size() >= 4)
         return agentFileError(QStringLiteral("This tab already has four active file jobs."));
-    const QString path = args.value(QStringLiteral("remote_path")).toString((list || tree) ? QStringLiteral(".") : QString());
+    // Only omission may target the approved directory, never a mistyped JSON value.
+    const auto remote = args.value(QStringLiteral("remote_path"));
+    const QString path = remote.isUndefined() && (list || tree) ? QStringLiteral(".") : remote.toString();
     if (path.isEmpty() || path.size() > 1024 || path.startsWith(QLatin1Char('/')) ||
         path.contains(QLatin1Char('\\')) || path.contains(QStringLiteral("://")))
-        return agentFileError(QStringLiteral("Provide a relative path inside the approved remote directory."));
+        return agentFileError(QStringLiteral("Use a relative remote_path under file_agent_remote_root from tab_list, not an absolute path or URL."), QStringLiteral("invalid_remote_path"));
     for (const QChar ch : path)
         if (ch.category() == QChar::Other_Control)
-            return agentFileError(QStringLiteral("Control characters are not valid in remote paths."));
+            return agentFileError(QStringLiteral("Control characters are not valid in remote paths."), QStringLiteral("invalid_remote_path"));
     if ((upload || download || mkdir) && path == QStringLiteral("."))
-        return agentFileError(QStringLiteral("A specific file or directory name is required."));
+        return agentFileError(QStringLiteral("A specific file or directory name is required."), QStringLiteral("invalid_remote_path"));
     QUrl target = m_agentRoot;
     QList<QUrl> checkpoints;
     if (path != QStringLiteral(".")) {
         const auto parts = path.split(QLatin1Char('/'));
-        if (parts.size() > 32) return agentFileError(QStringLiteral("Remote path is too deep."));
+        if (parts.size() > 32) return agentFileError(QStringLiteral("Remote path is too deep."), QStringLiteral("invalid_remote_path"));
         QString targetPath = m_agentRoot.path();
         for (const auto &part : parts) {
             if (part.isEmpty() || part == QStringLiteral(".") || part == QStringLiteral("..") || part.size() > 255)
-                return agentFileError(QStringLiteral("Empty, dot and parent path segments are not allowed."));
+                return agentFileError(QStringLiteral("Empty, dot and parent path segments are not allowed."), QStringLiteral("invalid_remote_path"));
             if (!targetPath.endsWith(QLatin1Char('/'))) targetPath += QLatin1Char('/');
             targetPath += part;
             target.setPath(targetPath, QUrl::DecodedMode);
             checkpoints.append(target);
         }
     }
-    if (tree) return startAgentTreeTransfer(args, path, treeDownload);
+    if ((tree || upload || download) && m_agentLocalRoot.isEmpty())
+        return agentFileError(QStringLiteral("This tab has no local transfer grant. Ask the user to confirm both directories in this tab."),
+                              QStringLiteral("local_access_off"));
+    if (tree) return startAgentTreeTransfer(args, path, target.path(), treeDownload);
     if (upload || download) {
         const QString local = args.value(QStringLiteral("local_path")).toString();
         const QString invalid = validateAgentLocalPath(local, upload);
-        if (!invalid.isEmpty()) return agentFileError(invalid);
+        if (!invalid.isEmpty()) return agentFileError(invalid, QStringLiteral("invalid_local_path"));
         const QFileInfo f(local);
         if (download && f.exists() && !args.value(QStringLiteral("preview")).toBool() &&
             !args.value(QStringLiteral("overwrite")).toBool())
