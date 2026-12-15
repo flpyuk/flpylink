@@ -27,7 +27,9 @@ python="$(/usr/bin/xcrun --find python3)"
 "$bin/remmina-qt-askpass" --backend-status | grep -Fx 'active=keychain'
 version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$repo/qt/CMakeLists.txt")"
 [[ "$("$bin/flpylink" --version)" == "FlpyLink $version" ]]
-"$bin/flpylink" --verify-macos-bundle | grep -Fx 'ssh=ready ftp=ready sftp=ready'
+# No inherited D-Bus address here: smoke the app's own bootstrap before
+# switching the synthetic shared-GUI fixture to its separate clean bus.
+"$bin/flpylink" --verify-macos-bundle | grep -Fx 'bus=ready ssh=ready file=ready ftp=ready sftp=ready'
 
 # Both names from the moved DMG must work over stdio on a private session bus.
 export FLPYLINK_PACKAGE_VERSION="$version"

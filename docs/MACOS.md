@@ -32,7 +32,7 @@ and notices before public publication.
 
 The CMake distribution flag refuses to build if KIO, QTermWidget, RDP, VNC or
 Keychain credential support is missing. Packaging also requires the actual
-FTP and SFTP plugin files, Cocoa plugin, lftp, the KIO subprocess and the
+local-file, FTP and SFTP plugin files, Cocoa plugin, lftp, the KIO subprocess and the
 private D-Bus helper. It checks every Mach-O architecture and link path,
 moves the app to a path with spaces, and tests both stdio launches from it.
 It never falls back to a build with SSH or SFTP disabled.

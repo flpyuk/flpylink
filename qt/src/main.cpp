@@ -108,6 +108,7 @@ int main(int argc, char **argv)
 #if defined(Q_OS_MACOS) && defined(REMMINA_HAVE_KIO)
     if (parser.isSet(probeOption)) {
         const auto schemes = KProtocolInfo::protocols();
+        const bool file = schemes.contains(QStringLiteral("file"));
         const bool ftp = schemes.contains(QStringLiteral("ftp"));
         const bool sftp = schemes.contains(QStringLiteral("sftp"));
 #if defined(REMMINA_HAVE_QTERMWIDGET)
@@ -115,10 +116,13 @@ int main(int argc, char **argv)
 #else
         constexpr bool ssh = false;
 #endif
-        QTextStream(stdout) << "ssh=" << (ssh ? "ready" : "missing")
+        const bool bus = QDBusConnection::sessionBus().isConnected();
+        QTextStream(stdout) << "bus=" << (bus ? "ready" : "missing")
+                            << " ssh=" << (ssh ? "ready" : "missing")
+                            << " file=" << (file ? "ready" : "missing")
                             << " ftp=" << (ftp ? "ready" : "missing")
                             << " sftp=" << (sftp ? "ready" : "missing") << Qt::endl;
-        return ssh && ftp && sftp ? 0 : 1;
+        return bus && ssh && file && ftp && sftp ? 0 : 1;
     }
 #endif
     if (parser.isSet(versionOption)) {

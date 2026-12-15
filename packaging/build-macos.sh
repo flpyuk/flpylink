@@ -30,6 +30,24 @@ tool() {
     fail "missing $1 under $prefix"
 }
 macdeploy="$(tool macdeployqt)"
+if [[ -x "$prefix/bin/qtpaths6" ]]; then qtpaths="$prefix/bin/qtpaths6"; else qtpaths="$(tool qtpaths)"; fi
+qt_plugins="$("$qtpaths" --query QT_INSTALL_PLUGINS)"
+plugin_roots=("$qt_plugins" "$prefix/plugins" "$prefix/lib/plugins" "$prefix/libexec/qt6/plugins")
+plugin() {
+    local relative="$1" root
+    shift
+    for root in "${plugin_roots[@]}"; do
+        [[ "$root" == "$prefix/"* && -d "$root/$relative" ]] || continue
+        local name extension file
+        for name in "$@"; do
+            for extension in dylib so; do
+                file="$root/$relative/$name.$extension"
+                if [[ -f "$file" ]]; then printf '%s\n' "$file"; return; fi
+            done
+        done
+    done
+    fail "missing installed Qt/KIO plugin $relative: $*"
+}
 daemon="$(tool dbus-daemon)"
 worker="$(tool kioworker)"
 lftp="${FLPYLINK_MACOS_LFTP:-$(command -v lftp || true)}"
@@ -65,9 +83,8 @@ resources="$app/Contents/Resources"
 platforms="$app/Contents/PlugIns/platforms"
 mkdir -p "$resources" "$plugins" "$platforms"
 ln -s remmina-qt "$bin/flpylink"
-offscreen="$(find "$prefix" \( -type f -o -type l \) -path "*/platforms/libqoffscreen.dylib" -print -quit)"
-[[ -n "$offscreen" ]] || fail "Qt offscreen plugin needed for the internal test"
-cp -L "$offscreen" "$platforms/"
+offscreen="$(plugin platforms libqoffscreen qoffscreen)"
+cp -L "$offscreen" "$platforms/libqoffscreen.dylib"
 cp -L "$daemon" "$bin/dbus-daemon"
 cp -L "$worker" "$bin/kioworker"
 cp -L "$lftp" "$bin/lftp"
@@ -83,10 +100,11 @@ for n in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$resources/FlpyLink.icns"
 /usr/libexec/PlistBuddy -c 'Add :LSMinimumSystemVersion string 15.0' "$app/Contents/Info.plist"
-for name in ftp sftp; do
-    source="$(find "$prefix" \( -type f -o -type l \) -path "*/kf6/kio/$name.*" -print -quit)"
-    [[ -n "$source" ]] || fail "build and install KIO worker $name (KIO / kio-extras with libssh)"
-    cp -L "$source" "$plugins/"
+for name in file ftp sftp; do
+    # Frameworks installs kio_ftp; kio-extras currently gives kio_sftp the
+    # OUTPUT_NAME sftp. Select only from the installed Qt plugin directories.
+    worker_plugin="$(plugin kf6/kio "kio_$name" "libkio_$name" "$name" "lib$name")"
+    cp -L "$worker_plugin" "$plugins/"
 done
 for name in kb-layouts color-schemes; do
     source="$prefix/share/qtermwidget6/$name"
