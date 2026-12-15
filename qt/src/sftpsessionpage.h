@@ -11,6 +11,7 @@
 
 class QAction;
 class QCheckBox;
+class QLabel;
 class QLineEdit;
 class QFileSystemWatcher;
 class QStandardItemModel;
@@ -91,6 +92,7 @@ private:
 
     void beginDirectoryListing(quint64 generation);
     void setListingLoading(bool loading);
+    void showListingFailure(const QString &message);
     void appendDirectoryEntries(const QVector<DirectoryEntry> &entries);
     void goBack();
     void goUp();
@@ -166,6 +168,8 @@ private:
     QVector<QUrl> m_history;
     QVector<QUrl> m_forwardHistory;
     QUrl m_homeUrl;
+    QWidget *m_listingNotice = nullptr;
+    QLabel *m_listingNoticeText = nullptr;
     QLineEdit *m_address = nullptr;
     QTableView *m_view = nullptr;
     QStandardItemModel *m_model = nullptr;

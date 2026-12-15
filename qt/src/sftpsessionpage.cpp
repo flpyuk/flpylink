@@ -398,6 +398,23 @@ void SftpSessionPage::setupUi()
     toolbar->addSeparator();
     m_uploadAction = toolbar->addAction(QIcon::fromTheme("document-send"), tr("上传文件…"));
 
+    m_listingNotice = new QWidget(this);
+    m_listingNotice->setObjectName(QStringLiteral("sftpListingNotice"));
+    auto *noticeLayout = new QHBoxLayout(m_listingNotice);
+    noticeLayout->setContentsMargins(10, 4, 10, 4);
+    m_listingNoticeText = new QLabel(m_listingNotice);
+    m_listingNoticeText->setTextFormat(Qt::PlainText);
+    m_listingNoticeText->setWordWrap(true);
+    m_listingNoticeText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    noticeLayout->addWidget(m_listingNoticeText, 1);
+    auto *retryListing = new QPushButton(tr("重试"), m_listingNotice);
+    retryListing->setObjectName(QStringLiteral("sftpRetryListing"));
+    retryListing->setAccessibleName(tr("重试读取远程目录"));
+    noticeLayout->addWidget(retryListing);
+    connect(retryListing, &QPushButton::clicked, this, [this] { loadUrl(m_currentUrl, false); });
+    root->addWidget(m_listingNotice);
+    m_listingNotice->hide();
+
     m_model = new QStandardItemModel(this);
     m_model->setHorizontalHeaderLabels({tr("名称"), tr("大小"), tr("修改时间")});
 
@@ -647,11 +664,33 @@ void SftpSessionPage::setListingLoading(bool loading)
     m_listingProgressAction->setVisible(loading);
     m_listingProgress->setVisible(loading);
     auto *view = static_cast<DropTableView *>(m_view);
-    if (loading)
+    if (loading) {
+        m_listingNotice->hide();
         view->setListingState(QStringLiteral("loading"));
+    }
     else
         view->setListingState(m_model->rowCount() == 0 ? QStringLiteral("empty")
                                                        : QStringLiteral("ready"));
+}
+
+void SftpSessionPage::showListingFailure(const QString &message)
+{
+    m_listingProgressAction->setVisible(false);
+    m_listingProgress->hide();
+    m_view->setSortingEnabled(true);
+    m_view->sortByColumn(0, Qt::AscendingOrder);
+    static_cast<DropTableView *>(m_view)->setListingState(
+        m_model->rowCount() ? QStringLiteral("ready") : QStringLiteral("error"));
+    QString note = message;
+    if (m_model->rowCount()) {
+        note += m_showingCachedDirectory
+            ? tr("。当前显示上次缓存，可能已过时。")
+            : tr("。当前仅显示已收到的项目，列表可能不完整。");
+    }
+    m_listingNoticeText->setText(note);
+    m_listingNotice->show();
+    setStatus(note);
+    updateActions();
 }
 
 void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entries)
@@ -1102,16 +1141,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         if (generation != m_listingGeneration || m_listingJob != job) return;
         m_listingJob.clear();
         job->kill(KJob::Quietly);
-        m_view->setSortingEnabled(true);
-        m_view->sortByColumn(0, Qt::AscendingOrder);
-        m_listingProgressAction->setVisible(false);
-        m_listingProgress->hide();
-        static_cast<DropTableView *>(m_view)->setListingState(
-            m_model->rowCount() ? QStringLiteral("ready") : QStringLiteral("error"));
-        setStatus(m_model->rowCount()
-            ? tr("已显示 %1 个项目；远程目录刷新超时").arg(m_model->rowCount())
-            : tr("远程目录加载超时，请重试"));
-        updateActions();
+        showListingFailure(tr("远程目录刷新超时"));
     });
     connect(job, &KIO::ListJob::redirection, this,
             [this, job, generation](KIO::Job *, const QUrl &redirected) {
@@ -1160,16 +1190,9 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         if (generation != m_listingGeneration || m_listingJob != job) return;
         m_listingJob.clear();
         if (finished->error()) {
-            m_listingProgressAction->setVisible(false);
-            m_listingProgress->hide();
-            static_cast<DropTableView *>(m_view)->setListingState(
-                m_model->rowCount() ? QStringLiteral("ready") : QStringLiteral("error"));
-            m_view->setSortingEnabled(true);
             QString detail = finished->errorText().trimmed();
             if (detail.isEmpty()) detail = tr("连接失败或权限不足（错误代码 %1）").arg(finished->error());
-            setStatus(m_model->rowCount() > 0
-                ? tr("读取失败：%1（仍显示上次缓存）").arg(detail)
-                : tr("读取失败：%1").arg(detail));
+            showListingFailure(tr("读取失败：%1").arg(detail));
             return;
         }
         if (m_showingCachedDirectory) {

@@ -10,6 +10,7 @@
 #include <QThread>
 #include <QJsonArray>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QStandardItemModel>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -387,6 +388,21 @@ int main(int argc, char **argv)
         !progress->isHidden()) return 10;
     const QString screenshot = qEnvironmentVariable("REMMINA_QT_TEST_SCREENSHOT_PATH");
     if (!screenshot.isEmpty() && !page.grab().save(screenshot)) return 11;
+
+    auto *notice = page.findChild<QWidget *>(QStringLiteral("sftpListingNotice"));
+    auto *retry = page.findChild<QPushButton *>(QStringLiteral("sftpRetryListing"));
+    if (!notice || !retry || !notice->isHidden()) return 70;
+    const QString missingDir = scratch.filePath(QStringLiteral("not-yet-created"));
+    SftpPageListingTest::navigate(page, QUrl::fromLocalFile(missingDir));
+    if (!waitFor(QStringLiteral("读取失败")) || notice->isHidden() ||
+        retry->focusPolicy() == Qt::NoFocus ||
+        table->property("remminaListingState") != QStringLiteral("error")) return 71;
+    const auto errorScreenshot = qEnvironmentVariable("FLPYLINK_TEST_LISTING_ERROR_SCREENSHOT");
+    if (!errorScreenshot.isEmpty() && !page.grab().save(errorScreenshot)) return 73;
+    if (!QDir().mkpath(missingDir)) return 74;
+    retry->click();
+    if (!waitFor(QStringLiteral("此文件夹为空")) || !notice->isHidden() ||
+        table->property("remminaListingState") != QStringLiteral("empty")) return 75;
 
     // Revisiting a recent directory must show entries immediately, before
     // the asynchronous revalidation job has had time to finish.
