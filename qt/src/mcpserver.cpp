@@ -131,7 +131,7 @@ QJsonArray tools()
     for (const auto &name : {QStringLiteral("file_status"), QStringLiteral("file_cancel")}) {
         result.append(tool(name,
             name == QStringLiteral("file_status")
-                ? QStringLiteral("Inspect a transfer, directory query or preview using the same tab_id and job_id. Poll while state is running; inspect the terminal result before reporting success or applying a previewed transfer.")
+                ? QStringLiteral("Inspect a transfer, directory query or preview using the same tab_id and job_id. Poll while state is running; inspect the terminal result before applying changes. A partial result is not full success: inspect files_skipped_existing and errors_total.")
                 : QStringLiteral("Cancel a file job in the same tab. Cancellation may leave partial remote or local data; check the destination."),
             schema({QStringLiteral("tab_id"), QStringLiteral("job_id")},
                 {{QStringLiteral("tab_id"), tab}, {QStringLiteral("job_id"), stringProperty(QStringLiteral("Asynchronous job_id returned by a file tool."))}}),
@@ -454,6 +454,9 @@ private:
                 if (!args.contains(key)) continue;
                 if ((key == QStringLiteral("preview") || key == QStringLiteral("overwrite")) && !args.value(key).isBool())
                     return resultText(QStringLiteral("preview and overwrite flags must be booleans."), true);
+                if ((key == QStringLiteral("remote_path") || key == QStringLiteral("local_path")) && !args.value(key).isString())
+                    return diagnosed(QStringLiteral("Use a string for %1. Omit remote_path only when the approved directory is intended.").arg(key),
+                                     key == QStringLiteral("remote_path") ? QStringLiteral("invalid_remote_path") : QStringLiteral("invalid_local_path"));
                 clean.insert(key, args.value(key));
             }
             const QDBusReply<QString> reply = gui.call(QStringLiteral("agentFileTabOperation"), tabId, name,
@@ -463,7 +466,7 @@ private:
             if (!parsed.isObject()) return resultText(QStringLiteral("Invalid response from the file tab."), true);
             auto payload = parsed.object();
             QString body = reply.value();
-            if (name == QStringLiteral("file_download_tree") &&
+            if ((name == QStringLiteral("file_upload_tree") || name == QStringLiteral("file_download_tree")) &&
                 payload.value(QStringLiteral("ok")).isBool() &&
                 !payload.value(QStringLiteral("ok")).toBool() &&
                 payload.value(QStringLiteral("error")).toString() == QStringLiteral("Unknown file operation.") &&
@@ -590,7 +593,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list to select the matching FTP/SFTP tab and check its file_agent_allowed and approved root fields; use file_* only for that tab. A desktop_unavailable reason is not a missing file grant. If a tool is missing, check tools/list and match GUI/helper releases; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in the matching tab. If already granted, use Review or change (AI 传输已授权 · 查看或更改…) to review the scope. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not a way to continue after a live-tab grant is denied. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list to select the matching FTP/SFTP tab and check its file_agent_allowed and approved root fields; use file_* only for that tab. For invalid_remote_path or invalid_local_path, check paths against those roots; do not request new grants for typos. desktop_unavailable is not a missing file grant. If a tool is missing, check tools/list and match GUI/helper releases; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in the matching tab. If already granted, use Review or change (AI 传输已授权 · 查看或更改…) to review the scope. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not a way to continue after a live-tab grant is denied. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("FlpyLink")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {

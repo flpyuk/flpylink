@@ -87,7 +87,10 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
         auto previewArgs = args;
         previewArgs.insert(QStringLiteral("preview"), true);
         const auto preview = call(tool, previewArgs);
-        if (!preview.value(ok).toBool() || preview.value(QStringLiteral("files_total")).toInt() != count + 2 ||
+        if (!preview.value(ok).toBool() || preview.value(path).toString() != remoteParent ||
+            preview.value(local).toString() != tree ||
+            preview.value(QStringLiteral("resolved_remote_path")).toString() != QDir(page.agentFileScope()).filePath(remoteParent) ||
+            preview.value(QStringLiteral("files_total")).toInt() != count + 2 ||
             preview.value(QStringLiteral("files_uploaded")).toInt() || preview.value(QStringLiteral("folders_created")).toInt() ||
             call(QStringLiteral("file_stat"), {{path, remoteParent}}).value(ok).toBool()) return false;
         const auto result = call(tool, args, true);
@@ -136,7 +139,8 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
         page.setAgentLocalScope({});
         // Remote authorization stays, but transfer work and its badge stopped.
         app.processEvents();
-        if (page.agentFileOperation(tool, revokedArgs).value(ok).toBool() ||
+        const auto denied = page.agentFileOperation(tool, revokedArgs);
+        if (denied.value(ok).toBool() || denied.value(QStringLiteral("reason_code")) != QStringLiteral("local_access_off") ||
             call(QStringLiteral("file_stat"), {{path, QStringLiteral("revoked-tree")}}).value(ok).toBool()) return false;
         return validToken && start == finish;
     }();
@@ -170,7 +174,10 @@ static bool downloadWorkflow(QApplication &app, SftpSessionPage &page, const QSt
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
     };
     const auto preview = call({{path, remoteParent}, {local, target}, {QStringLiteral("preview"), true}});
-    if (!preview.value(ok).toBool() || preview.value(QStringLiteral("files_total")).toInt() != count + 4 ||
+    if (!preview.value(ok).toBool() || preview.value(path).toString() != remoteParent ||
+        preview.value(local).toString() != target ||
+        preview.value(QStringLiteral("resolved_remote_path")).toString() != QDir(page.agentFileScope()).filePath(remoteParent) ||
+        preview.value(QStringLiteral("files_total")).toInt() != count + 4 ||
         QFileInfo::exists(target)) return false;
     const auto first = call({{path, remoteParent}, {local, target}});
     if (!first.value(ok).toBool() || first.value(QStringLiteral("files_downloaded")).toInt() != count + 4 ||
@@ -206,7 +213,12 @@ static bool downloadWorkflow(QApplication &app, SftpSessionPage &page, const QSt
 
     const auto badPath = call({{path, QStringLiteral("../escape")}, {local, target}});
     const auto badLocal = call({{path, remoteParent}, {local, QStringLiteral("/tmp")}});
-    if (badPath.value(ok).toBool() || badLocal.value(ok).toBool()) return false;
+    const auto badType = call({{path, QJsonValue::Null}, {local, target}, {QStringLiteral("preview"), true}});
+    const auto reason = QStringLiteral("reason_code");
+    if (badPath.value(ok).toBool() || badLocal.value(ok).toBool() || badType.contains(token) ||
+        badPath.value(reason) != QStringLiteral("invalid_remote_path") ||
+        badType.value(reason) != QStringLiteral("invalid_remote_path") ||
+        badLocal.value(reason) != QStringLiteral("invalid_local_path")) return false;
     const auto cancelledTarget = localRoot + QStringLiteral("/cancelled-download");
     const auto start = page.agentFileOperation(tool, {{path, remoteParent}, {local, cancelledTarget}});
     const auto cancelled = page.agentFileOperation(QStringLiteral("file_cancel"), {{token, start.value(token)}});
@@ -455,10 +467,11 @@ int main(int argc, char **argv)
     if (!QDir().mkpath(localRoot)) return 45;
     const auto out = localRoot + QStringLiteral("/received file.txt");
     const auto get = QStringLiteral("file_download");
-    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, out}}).value(ok).toBool()) return 46;
+    const auto reason = QStringLiteral("reason_code");
+    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, out}}).value(reason) != QStringLiteral("local_access_off")) return 46;
     if (page.setAgentLocalScope(QStringLiteral("/")) || !page.setAgentLocalScope(localRoot)) return 47;
     const auto outside = scratch.filePath(QStringLiteral("outside-local.txt"));
-    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, outside}}).value(ok).toBool()) return 48;
+    if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, outside}}).value(reason) != QStringLiteral("invalid_local_path")) return 48;
     const auto linkedParent = localRoot + QStringLiteral("/escape");
     if (!QFile::link(scratch.path(), linkedParent)) return 49;
     if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, linkedParent + QStringLiteral("/bad")}}).value(ok).toBool()) return 50;
@@ -504,7 +517,13 @@ int main(int argc, char **argv)
         !external.open(QIODevice::ReadOnly) || external.readAll() != "outside") return 63;
     external.close();
     page.setAgentFileAccess(false);
-    if (page.agentFileAccessAllowed() || !page.agentLocalScope().isEmpty() ||
-        page.agentFileOperation(QStringLiteral("file_list"), {}).value(ok).toBool()) return 37;
+    const auto previous = QJsonObject{{job, preview.value(job)}};
+    if (page.agentFileAccessAllowed() || !page.agentFileScope().isEmpty() || !page.agentLocalScope().isEmpty() ||
+        page.agentFileOperation(QStringLiteral("file_list"), {}).value(ok).toBool() ||
+        page.agentFileOperation(QStringLiteral("file_status"), previous).value(reason) != QStringLiteral("file_access_off")) return 37;
+    // A grant on the same tab cannot restore results from the previous scope.
+    SftpPageListingTest::enableFixture(page, emptyUrl);
+    const auto stale = page.agentFileOperation(QStringLiteral("file_status"), previous);
+    if (stale.value(ok).toBool() || stale.contains(path) || stale.contains(local)) return 66;
     return 0;
 }

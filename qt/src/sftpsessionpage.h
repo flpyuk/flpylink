@@ -154,7 +154,8 @@ private:
     void finishAgentFileJob(const QString &id, const QString &state, int errorCode = 0);
     QString validateAgentLocalPath(const QString &path, bool upload) const;
     void updateAgentTreeProgress(const QString &id);
-    QJsonObject startAgentTreeTransfer(const QJsonObject &args, const QString &path, bool download);
+    QJsonObject startAgentTreeTransfer(const QJsonObject &args, const QString &path,
+                                       const QString &resolvedRemotePath, bool download);
     void stopAgentFileJobs();
     QString m_agentLocalRoot;
     QUrl m_agentRoot;
