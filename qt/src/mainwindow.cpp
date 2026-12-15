@@ -135,22 +135,41 @@ public:
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         const bool selected = option.state & QStyle::State_Selected;
-        QRect card = option.rect.adjusted(6, 4, -6, -4);
-        QColor background = selected ? option.palette.highlight().color()
-                                     : option.palette.base().color();
-        if (selected)
-            background.setAlpha(42);
-        QColor border = selected ? option.palette.highlight().color()
-                                 : option.palette.mid().color();
-        painter->setPen(QPen(border, selected ? 1.5 : 1.0));
+        const bool hovered = option.state & QStyle::State_MouseOver;
+        const bool focused = option.state & QStyle::State_HasFocus;
+        const QRect card = option.rect.adjusted(5, 3, -5, -3);
+        const QColor base = option.palette.base().color();
+        const QColor highlight = option.palette.highlight().color();
+        const auto tinted = [](const QColor &under, const QColor &over, qreal weight) {
+            return QColor::fromRgbF(under.redF() + (over.redF() - under.redF()) * weight,
+                                    under.greenF() + (over.greenF() - under.greenF()) * weight,
+                                    under.blueF() + (over.blueF() - under.blueF()) * weight);
+        };
+        const QColor background = tinted(base, highlight, selected ? 0.13 : hovered ? 0.055 : 0.0);
+        const QColor lineColor = selected || focused ? highlight
+            : tinted(base, option.palette.mid().color(), hovered ? 0.8 : 0.48);
+        painter->setPen(QPen(lineColor, selected || focused ? 1.5 : 1.0));
         painter->setBrush(background);
-        painter->drawRoundedRect(card, 8, 8);
+        painter->drawRoundedRect(card, 11, 11);
 
-        const int iconSize = 36;
-        const QRect iconRect(card.left() + 14, card.center().y() - iconSize / 2,
-                             iconSize, iconSize);
-        const QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-        icon.paint(painter, iconRect);
+        if (selected) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(highlight);
+            painter->drawRoundedRect(QRect(card.left() + 1, card.center().y() - 13, 3, 26), 1.5, 1.5);
+        }
+        if (focused && !selected) {
+            painter->setBrush(Qt::NoBrush);
+            painter->setPen(QPen(highlight, 1, Qt::DotLine));
+            painter->drawRoundedRect(card.adjusted(3, 3, -3, -3), 8, 8);
+        }
+
+        const QRect iconTile(card.left() + 13, card.center().y() - 22, 44, 44);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(tinted(base, highlight, selected ? 0.23 : 0.10));
+        painter->drawRoundedRect(iconTile, 10, 10);
+        QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+        if (icon.isNull()) icon = QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
+        icon.paint(painter, iconTile.adjusted(10, 10, -10, -10));
 
         const QString name = index.data(Qt::DisplayRole).toString();
         const QString group = index.sibling(index.row(), ProfileModel::GroupColumn).data().toString();
@@ -159,7 +178,7 @@ public:
         const QString protocol = index.sibling(index.row(), ProfileModel::ProtocolColumn).data().toString();
         const QString lastUsed = index.sibling(index.row(), ProfileModel::LastUsedColumn).data().toString();
 
-        const int textLeft = iconRect.right() + 14;
+        const int textLeft = iconTile.right() + 13;
         const int rightPadding = 14;
         QFont titleFont = option.font;
         titleFont.setBold(true);
@@ -203,8 +222,7 @@ public:
                 const int width = tagMetrics.horizontalAdvance(tag) + 18;
                 if (x + width > right) break;
                 QRect tagRect(x, y, width, height);
-                QColor tagBackground = option.palette.alternateBase().color();
-                if (selected) tagBackground = option.palette.highlight().color().lighter(165);
+                const QColor tagBackground = tinted(base, highlight, selected ? 0.17 : 0.075);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(tagBackground);
                 painter->drawRoundedRect(tagRect, 9, 9);
@@ -217,7 +235,7 @@ public:
         QRect badge(card.right() - badgeWidth - rightPadding, card.top() + 10, badgeWidth, 24);
         QColor badgeColor = option.palette.alternateBase().color();
         if (selected)
-            badgeColor = option.palette.highlight().color().lighter(145);
+            badgeColor = tinted(base, highlight, 0.25);
         painter->setPen(Qt::NoPen);
         painter->setBrush(badgeColor);
         painter->drawRoundedRect(badge, 12, 12);
@@ -381,6 +399,19 @@ void MainWindow::setupUi()
     contentLayout->setContentsMargins(12, 10, 12, 12);
     contentLayout->setSpacing(10);
 
+    auto *contentHeader = new QHBoxLayout;
+    auto *contentTitle = new QLabel(tr("连接"), contentPane);
+    QFont headingFont = contentTitle->font();
+    headingFont.setBold(true);
+    headingFont.setPointSizeF(qMax(12.0, headingFont.pointSizeF() * 1.42));
+    contentTitle->setFont(headingFont);
+    m_connectionCount = new QLabel(contentPane);
+    m_connectionCount->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    contentHeader->addWidget(contentTitle);
+    contentHeader->addStretch();
+    contentHeader->addWidget(m_connectionCount);
+    contentLayout->addLayout(contentHeader);
+
     m_search = new QLineEdit(contentPane);
     m_search->setAccessibleName(tr("搜索连接"));
     m_search->setClearButtonEnabled(true);
@@ -395,7 +426,8 @@ void MainWindow::setupUi()
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setContextMenuPolicy(Qt::ActionsContextMenu);
-    m_list->setSpacing(2);
+    m_list->setSpacing(3);
+    m_list->setMouseTracking(true);
     m_list->setResizeMode(QListView::Adjust);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -614,7 +646,10 @@ void MainWindow::updateStatus()
         : tr("没有符合当前搜索或筛选条件的连接。"));
     m_emptyConnectionAction->setText(noProfiles ? tr("新建连接…") : tr("清除筛选"));
     m_connectionStack->setCurrentIndex(noMatches ? 1 : 0);
-    statusBar()->showMessage(tr("%1 个连接").arg(m_proxy->rowCount()));
+    const auto connectionCount = tr("%1 个连接").arg(m_proxy->rowCount());
+    m_connectionCount->setText(m_proxy->rowCount() == m_model->rowCount()
+        ? connectionCount : tr("%1 / %2 个连接").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
+    statusBar()->showMessage(connectionCount);
 
     bool globalMenu = false;
     if (auto *iface = QDBusConnection::sessionBus().interface()) {

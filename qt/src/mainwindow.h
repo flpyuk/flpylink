@@ -83,6 +83,7 @@ private:
     QListWidget *m_tags = nullptr;
     QLineEdit *m_search = nullptr;
     QStackedWidget *m_connectionStack = nullptr;
+    QLabel *m_connectionCount = nullptr;
     QLabel *m_emptyConnections = nullptr;
     QPushButton *m_emptyConnectionAction = nullptr;
     QLabel *m_menuStatus = nullptr;

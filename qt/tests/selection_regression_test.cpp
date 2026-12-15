@@ -99,6 +99,18 @@ int main(int argc, char **argv)
     }
     if (!filteredRegression) return 10;
 
+    const QString screenshot = qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_SCREENSHOT");
+    if (!screenshot.isEmpty()) {
+        bool hasWidth = false;
+        const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_WIDTH", &hasWidth);
+        window.resize(hasWidth ? width : 900, 600);
+        window.setWindowTitle(QStringLiteral("FlpyLink — UI fixture"));
+        connections->setCurrentIndex(connections->model()->index(0, 0));
+        connections->setFocus();
+        QCoreApplication::processEvents();
+        if (!window.grab().save(screenshot)) return 14;
+    }
+
     QItemSelectionModel *selection = connections->selectionModel();
     if (!selection)
         return 5;
