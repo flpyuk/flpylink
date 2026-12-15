@@ -17,6 +17,8 @@ public:
     explicit RemoteTextEditor(QWidget *parent = nullptr);
     bool load(const QString &name, const QString &destination, const QByteArray &bytes, QString *error);
     QString draftPath() const;
+    bool confirmedBytes(QByteArray *out) const;
+    QByteArray remoteHash() const { return m_remoteHash; }
     bool pending() const;
     bool busy() const { return m_busy; }
     void finishUpload(bool success, const QString &reason = {});

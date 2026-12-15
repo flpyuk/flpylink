@@ -30,6 +30,7 @@ class QLocalServer;
 class QLocalSocket;
 class QDialog;
 class KJob;
+class RemoteTextEditor;
 
 class SftpSessionPage final : public QWidget {
     Q_OBJECT
@@ -49,6 +50,9 @@ public:
     void cutSelected();
     void pasteClipboard();
     void openSelectedItem();
+    void editSelectedText();
+    bool closeTextEditors();
+    bool hasTextEditors() const { return !m_textEditors.isEmpty(); }
     Q_INVOKABLE void showFileFilter();
     void createFolder();
     void renameSelected();
@@ -109,6 +113,11 @@ private:
     void goUp();
     void openSelected(const QModelIndex &index);
     void openRemoteFile(const QUrl &url);
+    QUrl editableTextUrl() const;
+    void readTextFile(const QUrl &url, RemoteTextEditor *editor = nullptr,
+                      const QByteArray &confirmedHash = {});
+    void textFileReady(const QUrl &url, RemoteTextEditor *editor, const QByteArray &bytes,
+                       const QByteArray &confirmedHash);
     void registerOpenedRemoteFile(const QUrl &remoteUrl, const QString &localPath,
                                   qint64 remoteSize, qint64 remoteModified);
     void noteOpenedRemoteFileChanged(const QString &path);
@@ -191,6 +200,9 @@ private:
     QLineEdit *m_filter = nullptr;
     QLabel *m_filterSummary = nullptr;
     QAction *m_detailsAction = nullptr;
+    QAction *m_editText = nullptr;
+    QHash<QUrl, QPointer<RemoteTextEditor>> m_textEditors;
+    QHash<QUrl, QPointer<KJob>> m_textJobs;
     QWidget *m_details = nullptr;
     QLabel *m_detailName = nullptr;
     QLabel *m_detailSummary = nullptr;

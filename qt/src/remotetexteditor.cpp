@@ -55,6 +55,9 @@ public:
         setObjectName(QStringLiteral("remoteText"));
         setFrameShape(QFrame::NoFrame);
         setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        auto codeFont = font();
+        if (parent->font().pointSizeF() > 0) codeFont.setPointSizeF(parent->font().pointSizeF());
+        setFont(codeFont);
         setLineWrapMode(QPlainTextEdit::NoWrap);
         setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
         setAcceptDrops(false);
@@ -166,7 +169,7 @@ RemoteTextEditor::RemoteTextEditor(QWidget *parent)
     font.setWeight(QFont::DemiBold);
     title->setFont(font);
     title->setMinimumWidth(54);
-    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(title);
     auto *search = bar->addAction(QIcon::fromTheme(QStringLiteral("edit-find")), tr("查找"));
     search->setShortcut(QKeySequence::Find);
@@ -355,6 +358,18 @@ void RemoteTextEditor::requestUpload()
     emit uploadRequested();
 }
 
+bool RemoteTextEditor::confirmedBytes(QByteArray *out) const
+{
+    if (!m_busy || !out) return false;
+    QFile file(draftPath());
+    if (QFileInfo(file).isSymLink() || !file.open(QIODevice::ReadOnly)) return false;
+    const auto data = file.read(MaxBytes + 1);
+    if (file.error() != QFileDevice::NoError || data.size() > MaxBytes
+        || QCryptographicHash::hash(data, QCryptographicHash::Sha256) != m_draftHash) return false;
+    *out = data;
+    return true;
+}
+
 void RemoteTextEditor::finishUpload(bool success, const QString &reason)
 {
     if (success) m_remoteHash = m_draftHash;
@@ -371,7 +386,7 @@ void RemoteTextEditor::updateState()
     m_text->setReadOnly(m_busy);
     setWindowModified(pending());
     const QString state = m_busy ? tr("正在确认或同步…") : modified ? tr("未保存 · 尚未上传")
-        : pending() ? tr("临时草稿 · 尚未上传") : tr("与已读取的版本一致");
+        : pending() ? tr("临时草稿 · 尚未上传") : tr("已同步");
     m_state->setText(tr("%1   ·   %2   ·   %3")
         .arg(m_bom ? QStringLiteral("UTF-8 BOM") : QStringLiteral("UTF-8"),
              m_crlf ? QStringLiteral("CRLF") : QStringLiteral("LF"), state));
