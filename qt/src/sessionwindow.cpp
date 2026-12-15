@@ -42,6 +42,10 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+#include <QSettings>
+#include <QShortcut>
 
 namespace {
 QList<SessionWindow *> &allSessionWindows()
@@ -59,6 +63,22 @@ QHash<QString, QPointer<SessionWindow>> &sessionWindows()
     static QHash<QString, QPointer<SessionWindow>> windows;
     return windows;
 }
+
+#ifdef REMMINA_HAVE_KIO
+bool sameFileDestination(const RemminaProfile &a, const RemminaProfile &b)
+{
+    // An empty path alone is never an identity (quick connections). A saved
+    // profile may also have been edited since the other tab was opened.
+    auto ftp = [](const RemminaProfile &profile) {
+        return profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0;
+    };
+    return !a.server.trimmed().isEmpty() && a.server == b.server && a.username == b.username
+        && a.filePath == b.filePath && ftp(a) == ftp(b) && a.sshAuth == b.sshAuth
+        && a.sshPrivateKey == b.sshPrivateKey && a.sshCertFile == b.sshCertFile
+        && a.sshProxyCommand == b.sshProxyCommand && a.sshTunnelEnabled == b.sshTunnelEnabled
+        && a.sshStrictHostKeyCheck == b.sshStrictHostKeyCheck;
+}
+#endif
 }
 
 QString SessionWindow::registryKeyFor(const RemminaProfile &profile, int tabMode)
@@ -305,7 +325,9 @@ void SessionWindow::pulseTabActivity(QWidget *page)
     if (state == m_remoteTabs.end()) return;
     const auto serial = ++state->activitySerial;
     setTabActivity(page, QStringLiteral("ssh-activity"), true);
-    QTimer::singleShot(2400, page, [this, page, serial] {
+    QTimer::singleShot(2400, this, [this, guarded = QPointer<QWidget>(page), serial] {
+        auto *page = guarded.data();
+        if (!page) return;
         auto state = m_remoteTabs.find(page);
         if (state != m_remoteTabs.end() && state->activitySerial == serial)
             setTabActivity(page, QStringLiteral("ssh-activity"), false);
@@ -436,10 +458,12 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
 
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &SessionWindow::closeTab);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
+        statusBar()->clearMessage();
         updateWindowTitle();
-        if (m_fileMenu) m_fileMenu->setEnabled(currentSftpPage() != nullptr);
         if (auto *page = currentSshPage())
-            QTimer::singleShot(0, page, &SshSessionPage::focusTerminal);
+            QTimer::singleShot(0, this, [this, guarded = QPointer<SshSessionPage>(page)] {
+                if (guarded && guarded == currentSshPage()) guarded->focusTerminal();
+            });
     });
     connect(this, &QObject::destroyed, [this, key = m_registryKey] {
         allSessionWindows().removeAll(this);
@@ -468,7 +492,7 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
                 m_tabs->setCurrentIndex(index);
                 QMenu menu(this);
                 auto *duplicate = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")),
-                                                 tr("Duplicate Tab"));
+                                                 tr("克隆会话"));
                 connect(duplicate, &QAction::triggered, this, &SessionWindow::cloneCurrentSession);
                 menu.addSeparator();
                 auto *close = menu.addAction(QIcon::fromTheme(QStringLiteral("tab-close")),
@@ -505,14 +529,21 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
     });
     connect(page, &SshSessionPage::statusChanged, this,
             [this, page](const QString &status) {
-        if (page == currentSshPage())
-            statusBar()->showMessage(status);
+        if (page == currentSshPage()) {
+            statusBar()->showMessage(status, 5000);
+            updateWorkspace();
+        }
     });
     connect(page, &SshSessionPage::duplicateRequested, this,
             [this](const RemminaProfile &requested) { addSshSession(requested); });
 #ifdef REMMINA_HAVE_KIO
     connect(page, &SshSessionPage::sftpRequested, this,
-            [this](const RemminaProfile &requested) { addSftpSession(requested); });
+            [this, page](const RemminaProfile &requested) {
+        if (page != currentSshPage()) return;
+        if (auto *files = matchingPage(page)) m_tabs->setCurrentWidget(files);
+        else addSftpSession(requested);
+        rememberPair(page, currentSftpPage());
+    });
 #endif
     updateWindowTitle();
     return id;
@@ -524,7 +555,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
     if (!allowDuplicate) {
         for (int i = 0; i < m_tabs->count(); ++i) {
             if (auto *existing = qobject_cast<SftpSessionPage *>(m_tabs->widget(i))) {
-                if (existing->profile().filePath == profile.filePath) {
+                if (sameFileDestination(existing->profile(), profile)) {
                     m_tabs->setCurrentIndex(i);
                     return;
                 }
@@ -543,7 +574,10 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
             [this, page](const QString &token, bool active) { setTabActivity(page, token, active); });
     connect(page, &SftpSessionPage::statusChanged, this,
             [this, page](const QString &status) {
-        if (page == currentSftpPage()) statusBar()->showMessage(status);
+        if (page == currentSftpPage()) {
+            statusBar()->showMessage(status);
+            updateWorkspace();
+        }
     });
     updateWindowTitle();
 }
@@ -621,6 +655,7 @@ RdpSessionPage *SessionWindow::currentRdpPage() const
 
 void SessionWindow::updateWindowTitle()
 {
+    updateWorkspace();
     if (auto *page = currentSshPage()) {
         setWindowTitle(page->displayName() + QStringLiteral(" — FlpyLink"));
 #ifdef REMMINA_HAVE_KIO
@@ -665,6 +700,8 @@ void SessionWindow::setupMenus()
 #ifdef REMMINA_HAVE_KIO
     m_fileMenu->addSeparator();
     auto *transfer = m_fileMenu->addAction(tr("允许 AI 传输文件…"));
+    m_transfer = transfer;
+    transfer->setIcon(QIcon::fromTheme(QStringLiteral("security-medium")));
     transfer->setObjectName(QStringLiteral("allowAgentFileTransfer"));
     auto *revoke = m_fileMenu->addAction(tr("撤销 AI 文件传输权限"));
     revoke->setObjectName(QStringLiteral("revokeAgentFileTransfer"));
@@ -677,6 +714,7 @@ void SessionWindow::setupMenus()
     });
     connect(revoke, &QAction::triggered, this, [this] {
         if (auto *page = currentSftpPage()) page->setAgentFileAccess(false);
+        updateWorkspace();
     });
     connect(transfer, &QAction::triggered, this, [this] {
         QPointer<SftpSessionPage> page = currentSftpPage();
@@ -749,6 +787,7 @@ void SessionWindow::setupMenus()
             dialog.accept();
         });
         dialog.exec();
+        updateWorkspace();
     });
 #endif
     m_fileMenu->setEnabled(false);
@@ -769,9 +808,11 @@ void SessionWindow::setupMenus()
     connect(clone, &QAction::triggered, this, &SessionWindow::cloneCurrentSession);
     sessionMenu->addSeparator();
     auto *reconnect = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
+    m_reconnect = reconnect;
     reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
     connect(reconnect, &QAction::triggered, this, &SessionWindow::reconnectCurrent);
     auto *sftp = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开远程文件"));
+    m_switchPane = sftp;
     sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     connect(sftp, &QAction::triggered, this, &SessionWindow::openCurrentSftp);
     sessionMenu->addSeparator();
@@ -794,9 +835,11 @@ void SessionWindow::setupMenus()
     cut->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+X")));
     connect(cut, &QAction::triggered, this, &SessionWindow::cutCurrent);
     auto *paste = editMenu->addAction(QIcon::fromTheme("edit-paste"), tr("粘贴"));
+    m_paste = paste;
     paste->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
     connect(paste, &QAction::triggered, this, &SessionWindow::pasteCurrent);
     auto *find = editMenu->addAction(QIcon::fromTheme("edit-find"), tr("查找…"));
+    m_find = find;
     find->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
     connect(find, &QAction::triggered, this, &SessionWindow::findCurrent);
 
@@ -811,7 +854,165 @@ void SessionWindow::setupMenus()
     auto *fullscreen = viewMenu->addAction(QIcon::fromTheme("view-fullscreen"), tr("全屏"));
     fullscreen->setShortcut(Qt::Key_F11);
     connect(fullscreen, &QAction::triggered, this, &SessionWindow::toggleFullscreen);
+
+    // Keep the native menu and all existing shortcuts. Only high-frequency
+    // controls sit on the strip; Qt provides keyboard-accessible overflow.
+    m_workspace = addToolBar(tr("会话工作区"));
+    m_workspace->setObjectName(QStringLiteral("sessionWorkspace"));
+    m_workspace->setMovable(false);
+    m_workspace->setFloatable(false);
+    m_workspace->setContextMenuPolicy(Qt::PreventContextMenu);
+    m_workspace->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_workspace->setIconSize(QSize(18, 18));
+    m_workspace->setContentsMargins(6, 1, 6, 1);
+    m_input = m_workspace->addAction(QIcon::fromTheme(QStringLiteral("utilities-terminal")), tr("终端"));
+    m_input->setObjectName(QStringLiteral("sessionInputStatus"));
+    connect(m_input, &QAction::triggered, live, &QAction::trigger);
+    if (m_transfer) m_workspace->addAction(m_transfer);
+    auto *space = new QWidget(m_workspace);
+    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_workspace->addWidget(space);
+    sftp->setObjectName(QStringLiteral("switchSessionPane"));
+    find->setObjectName(QStringLiteral("findInSession"));
+    reconnect->setIconText(tr("重连"));
+    m_workspace->addAction(sftp);
+    m_workspace->addAction(reconnect);
+    m_workspace->addAction(find);
+    auto *menuAction = m_workspace->addAction(QIcon::fromTheme(QStringLiteral("application-menu")), tr("菜单"));
+    menuAction->setObjectName(QStringLiteral("sessionWorkspaceMenu"));
+    auto *extra = qobject_cast<QToolButton *>(m_workspace->widgetForAction(menuAction));
+    extra->setObjectName(QStringLiteral("sessionMore"));
+    extra->setAccessibleName(tr("会话菜单"));
+    extra->setFocusPolicy(Qt::StrongFocus);
+    extra->setToolTip(tr("会话菜单 (Ctrl+Shift+F10)"));
+    extra->setToolButtonStyle(extra->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+    extra->setPopupMode(QToolButton::InstantPopup);
+    extra->setAutoRaise(true);
+    auto *more = new QMenu(extra);
+    more->addActions({manager, clone, live});
+    more->addSeparator();
+    const QList<QMenu *> sections{m_fileMenu, sessionMenu, editMenu, viewMenu};
+    for (auto *section : sections) {
+        more->addMenu(section);
+        for (auto *action : section->actions())
+            if (!action->shortcut().isEmpty()) addAction(action);
+    }
+    more->addSeparator();
+    more->addAction(close);
+    menuAction->setMenu(more);
+    extra->setMenu(more);
+    const auto popup = [this, extra](QMenu *menu) {
+        if (!menu->isEnabled()) return;
+        const auto corner = extra->isVisible() ? extra->mapToGlobal(QPoint(0, extra->height()))
+                                               : mapToGlobal(QPoint(8, m_workspace->height()));
+        menu->popup(corner);
+        menu->setActiveAction(menu->actions().constFirst());
+    };
+    auto *menuKey = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F10")), this);
+    connect(menuKey, &QShortcut::activated, this, [popup, more] { popup(more); });
+    if (!menuBar()->isNativeMenuBar()) {
+        auto *showBar = viewMenu->addAction(tr("显示菜单栏"));
+        showBar->setObjectName(QStringLiteral("sessionShowMenuBar"));
+        showBar->setCheckable(true);
+        showBar->setChecked(QSettings().value(QStringLiteral("frontend/sessionMenuBar"), false).toBool());
+        connect(showBar, &QAction::toggled, this, [this](bool visible) {
+            QSettings().setValue(QStringLiteral("frontend/sessionMenuBar"), visible);
+            updateWorkspace();
+        });
+        for (auto *section : sections) {
+            auto *key = new QShortcut(QKeySequence::mnemonic(section->title()), m_workspace);
+            key->setEnabled(!showBar->isChecked());
+            connect(showBar, &QAction::toggled, key, [key](bool visible) { key->setEnabled(!visible); });
+            connect(key, &QShortcut::activated, this, [section, popup] { popup(section); });
+        }
+    }
 }
+
+void SessionWindow::rememberPair(QWidget *ssh, QWidget *files)
+{
+    if (!ssh || !files || ssh == files) return;
+    if (auto *old = m_companions.take(ssh)) m_companions.remove(old);
+    if (auto *old = m_companions.take(files)) m_companions.remove(old);
+    m_companions.insert(ssh, files);
+    m_companions.insert(files, ssh);
+    updateWorkspace();
+}
+
+QWidget *SessionWindow::matchingPage(QWidget *source) const
+{
+#ifdef REMMINA_HAVE_KIO
+    auto *ssh = qobject_cast<SshSessionPage *>(source);
+    auto *files = qobject_cast<SftpSessionPage *>(source);
+    if (!ssh && !files) return nullptr;
+    auto matches = [&](QWidget *candidate) {
+        if (ssh) {
+            auto *other = qobject_cast<SftpSessionPage *>(candidate);
+            return other && sameFileDestination(ssh->profile(), other->profile());
+        }
+        auto *other = qobject_cast<SshSessionPage *>(candidate);
+        return other && sameFileDestination(files->profile(), other->profile());
+    };
+    if (auto *prior = m_companions.value(source); prior && matches(prior)) return prior;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (matches(m_tabs->widget(i))) return m_tabs->widget(i);
+#else
+    Q_UNUSED(source)
+#endif
+    return nullptr;
+}
+
+void SessionWindow::updateWorkspace()
+{
+    if (!m_workspace) return;
+    auto *ssh = currentSshPage();
+    auto *files = currentSftpPage();
+    const bool paired = matchingPage(m_tabs->currentWidget()) != nullptr;
+    m_fileMenu->setEnabled(files != nullptr);
+    m_workspace->setVisible(ssh || files);
+    if (auto *show = findChild<QAction *>(QStringLiteral("sessionShowMenuBar")))
+        menuBar()->setVisible((!ssh && !files) || show->isChecked());
+    m_input->setVisible(ssh != nullptr);
+    m_paste->setEnabled(!ssh || ssh->inputOwner() != QStringLiteral("mcp"));
+    if (ssh) {
+        const QString owner = ssh->inputOwner() == QStringLiteral("mcp") ? tr("AI 控制")
+            : ssh->inputOwner() == QStringLiteral("user") ? tr("手动控制") : tr("共享输入");
+        m_input->setText(tr("SSH · %1").arg(owner));
+        m_input->setToolTip(tr("查看终端输入归属和 AI 活动"));
+    }
+    bool canSearch = ssh;
+#ifdef REMMINA_HAVE_KIO
+    m_transfer->setVisible(files != nullptr);
+    if (files) {
+        m_transfer->setEnabled(true);
+        m_transfer->setIconText(files->agentFileAccessAllowed() ? tr("AI 已授权") : tr("AI 未授权"));
+        m_transfer->setToolTip(tr("查看或更改当前文件页的 AI 传输权限"));
+        canSearch = files->metaObject()->indexOfMethod("showFileFilter()") >= 0;
+    }
+    m_switchPane->setVisible(ssh || files);
+    m_switchPane->setIcon(QIcon::fromTheme(ssh ? QStringLiteral("folder-remote")
+        : paired ? QStringLiteral("utilities-terminal") : QStringLiteral("view-refresh")));
+    m_switchPane->setText(ssh ? (paired ? tr("切换到文件") : tr("打开远程文件"))
+        : paired ? tr("返回终端") : tr("刷新远程文件"));
+    m_switchPane->setIconText(ssh ? tr("文件") : paired ? tr("终端") : tr("刷新"));
+#else
+    m_switchPane->setVisible(false);
+#endif
+    m_find->setEnabled(canSearch);
+    m_find->setIconText(files ? tr("筛选") : tr("查找"));
+    m_reconnect->setText(files ? tr("刷新") : tr("重新连接"));
+    m_reconnect->setIconText(files ? tr("刷新") : tr("重连"));
+    // Keep file actions in the file browser itself; shortcuts and menu items
+    // remain live even when their duplicate toolbar buttons are removed.
+    auto *end = m_workspace->findChild<QAction *>(QStringLiteral("sessionWorkspaceMenu"));
+    for (auto *action : {m_switchPane, m_reconnect, m_find}) {
+        const bool needed = ssh || (files && paired && action == m_switchPane);
+        if (needed && !m_workspace->actions().contains(action))
+            m_workspace->insertAction(end, action);
+        else if (!needed && m_workspace->actions().contains(action))
+            m_workspace->removeAction(action);
+    }
+}
+
 void SessionWindow::closeCurrentTab()
 {
     if (m_tabs && m_tabs->currentIndex() >= 0)
@@ -844,7 +1045,9 @@ void SessionWindow::removeTab(int index)
     if (auto *files = qobject_cast<SftpSessionPage *>(page)) files->setAgentFileAccess(false);
 #endif
     m_remoteTabs.remove(page);
+    if (QWidget *other = m_companions.take(page)) m_companions.remove(other);
     m_tabs->removeTab(index);
+    updateWorkspace();
     if (ssh) {
         // Closing the last tab destroys the SessionWindow. Keep the hidden
         // terminal independent until its PTY has been reaped.
@@ -919,7 +1122,15 @@ void SessionWindow::openCurrentSftp()
 {
     if (auto *page = currentSshPage()) page->openSftp();
 #ifdef REMMINA_HAVE_KIO
-    else if (auto *page = currentSftpPage()) page->refresh();
+    else if (auto *page = currentSftpPage()) {
+        // A file-only connection is never implicitly promoted to a new SSH session.
+        if (auto *ssh = matchingPage(page)) {
+            rememberPair(ssh, page);
+            m_tabs->setCurrentWidget(ssh);
+        } else {
+            page->refresh();
+        }
+    }
 #endif
 }
 void SessionWindow::copyCurrent()
@@ -945,6 +1156,10 @@ void SessionWindow::pasteCurrent()
 void SessionWindow::findCurrent()
 {
     if (auto *page = currentSshPage()) page->find();
+#ifdef REMMINA_HAVE_KIO
+    else if (auto *page = currentSftpPage(); page && page->metaObject()->indexOfMethod("showFileFilter()") >= 0)
+        QMetaObject::invokeMethod(page, "showFileFilter");
+#endif
 }
 void SessionWindow::zoomInCurrent()
 {

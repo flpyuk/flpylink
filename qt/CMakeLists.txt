@@ -290,6 +290,27 @@ if(REMMINA_QTERMWIDGET_ENABLED)
         set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        if(REMMINA_KIO_ENABLED)
+            add_executable(sessionworkspace-test
+                tests/sessionworkspace_test.cpp
+                src/sessionwindow.cpp src/sessionwindow.h
+                src/sshsessionpage.cpp src/sshsessionpage.h
+                src/sftpsessionpage.cpp src/sftpsessionpage.h
+                src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
+                src/profiledocument.cpp src/profiledocument.h
+                src/profileconnection.cpp src/profileconnection.h
+                src/protocolhelpers.cpp src/protocolhelpers.h
+                src/preferencesdocument.cpp src/preferencesdocument.h)
+            target_include_directories(sessionworkspace-test PRIVATE src
+                ${REMMINA_QTERMWIDGET_INCLUDES} ${REMMINA_KIO_INCLUDES})
+            target_compile_definitions(sessionworkspace-test PRIVATE REMMINA_HAVE_KIO=1)
+            target_link_libraries(sessionworkspace-test PRIVATE Qt6::Core Qt6::Gui
+                Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS} ${REMMINA_KIO_LIBS})
+            add_test(NAME sessionworkspace-ssh-files COMMAND sessionworkspace-test)
+            set_tests_properties(sessionworkspace-ssh-files PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8" TIMEOUT 20)
+        endif()
+
         add_executable(agent-session-test
             tests/agent_session_test.cpp
             src/sshsessionpage.cpp src/sshsessionpage.h
