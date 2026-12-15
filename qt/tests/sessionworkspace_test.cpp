@@ -168,6 +168,8 @@ int main(int argc, char **argv)
     if (!capture(QStringLiteral("-split")) || !split->isChecked()
         || area->count() != 2 || area->widget(1) != files || !ssh->isVisible()
         || !files->isVisible() || tabs->count() != 2 || files->agentLocalScope().isEmpty()) return 25;
+    auto *listing = files->findChild<QTableView *>();
+    if (!listing || listing->viewport()->height() < listing->rowHeight(0)) return 43;
     if (tabInfo(1).value(QStringLiteral("tab_id")).toString() != fileId
         || tabInfo(0).value(QStringLiteral("tab_id")).toString() != sshId) return 26;
     tabs->tabBar()->moveTab(1, 0);

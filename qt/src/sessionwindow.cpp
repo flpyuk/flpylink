@@ -1045,8 +1045,12 @@ void SessionWindow::toggleSplit()
     m_workspaceSplit->addWidget(files);
     files->show();
     const int height = m_workspaceSplit->height();
+    // Large desktop fonts consume more of the file pane's height in its
+    // path, header and queue. Leave usable file rows for the first split.
+    const int fileHeight = qBound(height * 47 / 100, files->fontMetrics().height() * 6 + 60,
+                                  height * 65 / 100);
     m_workspaceSplit->setSizes(m_splitSizes.size() == 2 ? m_splitSizes
-        : QList<int>{height * 53 / 100, height * 47 / 100});
+        : QList<int>{height - fileHeight, fileHeight});
     m_filesFocused = fromFiles;
     updateWindowTitle();
     if (fromFiles) {
