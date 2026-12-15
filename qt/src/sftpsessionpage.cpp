@@ -497,6 +497,10 @@ void SftpSessionPage::setupUi()
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_view->setShowGrid(false);
+    // Keep dates and values such as "14.67 KiB" on one line. Wrapping makes
+    // ResizeToContents measure fragments, even when the name column has room.
+    m_view->setWordWrap(false);
+    m_view->setTextElideMode(Qt::ElideMiddle);
     m_view->setFrameShape(QFrame::NoFrame);
     m_view->setSortingEnabled(true);
     m_view->setDragEnabled(false);

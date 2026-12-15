@@ -558,7 +558,8 @@ int main(int argc, char **argv)
     const QString htmlName = QStringLiteral("首页 [A].html");
     for (const auto &name : {htmlName, QStringLiteral("theme.css"), QStringLiteral("<b>plain.md")}) {
         QFile item(sample + '/' + name);
-        if (!item.open(QIODevice::WriteOnly) || item.write("test") != 4) return 92;
+        const QByteArray bytes(name == htmlName ? 728 : 15022, 'x');
+        if (!item.open(QIODevice::WriteOnly) || item.write(bytes) != bytes.size()) return 92;
     }
     const auto sampleUrl = QUrl::fromLocalFile(sample);
     SftpPageListingTest::navigate(page, sampleUrl);
@@ -573,6 +574,14 @@ int main(int argc, char **argv)
     if (!filter || !count || !copyPath || !details || !title || !summary || !location || !proxy ||
         copyPath->isEnabled() || !waitFor(QStringLiteral("5 个项目")) || !copyPath->isEnabled()) return 93;
     if (!SftpPageListingTest::copyPathOnly(page, copyPath)) return 94;
+    app.processEvents();
+    if (table->wordWrap()) return 111;
+    for (int column : {1, 2}) {
+        for (int row = 0; row < proxy->rowCount(); ++row) {
+            const QString text = proxy->index(row, column).data().toString();
+            if (table->columnWidth(column) < table->fontMetrics().horizontalAdvance(text)) return 112;
+        }
+    }
     const auto sendKey = [](QWidget *target, int code, Qt::KeyboardModifiers mods = Qt::NoModifier) {
         QKeyEvent key(QEvent::KeyPress, code, mods);
         QApplication::sendEvent(target, &key);
@@ -582,6 +591,7 @@ int main(int argc, char **argv)
         app.processEvents();
         return filename.isEmpty() || page.grab().save(filename);
     };
+    if (!capture("FLPYLINK_TEST_LISTING_COLUMNS_SCREENSHOT")) return 113;
     table->setFocus();
     table->selectRow(0);
     if (!QMetaObject::invokeMethod(&page, "showFileFilter", Qt::DirectConnection) ||
@@ -596,7 +606,7 @@ int main(int argc, char **argv)
     if (!table->hasFocus() || queue->topLevelItemCount() || page.agentFileAccessAllowed()) return 110;
     table->selectRow(0);
     sendKey(table, Qt::Key_Return, Qt::AltModifier);
-    if (!details->isVisible() || title->text() != htmlName || !summary->text().contains(QStringLiteral("4 字节")) ||
+    if (!details->isVisible() || title->text() != htmlName || !summary->text().contains(QStringLiteral("728 字节")) ||
         location->text() != sample + '/' + htmlName || !location->isReadOnly() || queue->topLevelItemCount() ||
         !capture("FLPYLINK_TEST_LISTING_DETAILS_SCREENSHOT")) return 98;
     page.showFileFilter();
