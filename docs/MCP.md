@@ -4,7 +4,7 @@ FlpyLink is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not t
 
 ## Approving live FTP/SFTP transfers
 
-Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review, change or revoke the grant, use the same File menu; closing the tab also revokes it.
+Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review, change or revoke the grant, use **File → AI access granted · Review or change…** (文件 → AI 传输已授权 · 查看或更改…); closing the tab also revokes it.
 
 ## Connecting an AI client
 
@@ -115,6 +115,8 @@ pre-existing symbolic-link traversal are accepted by these tools. Server-side
 concurrent changes are not a security sandbox; use a jailed SFTP/FTP account
 when the remote OS must enforce filesystem restrictions independently.
 The old `sftp_*` remain for compatibility, but are not attached to GUI tabs.
+Do not switch to those tools after a GUI grant denial; check the selected tab
+and ask the user to confirm the intended scope instead.
 
 ### Deploy a directory with one batch job
 
