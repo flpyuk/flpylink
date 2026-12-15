@@ -86,7 +86,7 @@ private:
     QLabel *m_connectionCount = nullptr;
     QLabel *m_emptyConnections = nullptr;
     QPushButton *m_emptyConnectionAction = nullptr;
-    QLabel *m_menuStatus = nullptr;
+    bool m_searchHiddenByDefault = false;
     QToolBar *m_toolbar = nullptr;
     int m_defaultActionMode = 0;
     QSystemTrayIcon *m_tray = nullptr;

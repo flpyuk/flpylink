@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QListView>
 #include <QListWidget>
 #include <QLineEdit>
@@ -22,6 +23,7 @@ int main(int argc, char **argv)
     if (!temp.isValid())
         return 1;
 
+    qputenv("HOME", temp.path().toUtf8());
     qputenv("XDG_DATA_HOME", temp.path().toUtf8());
     const QString profileDir = QDir(temp.path()).filePath("remmina");
     if (!QDir().mkpath(profileDir))
@@ -198,5 +200,49 @@ int main(int argc, char **argv)
     connections->setCurrentIndex(normal);
     selection->select(normal, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     selection->clearSelection();
+
+    // Exercise the real key routing with a hidden-by-default search field.
+    window.hide();
+    qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
+    QFile preferences(QDir(profileDir).filePath("remmina.pref"));
+    if (!preferences.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 21;
+    preferences.write("[remmina_pref]\nhide_searchbar=true\n");
+    preferences.close();
+
+    MainWindow hidden(QStringLiteral("/bin/true"));
+    hidden.show();
+    hidden.activateWindow();
+    QCoreApplication::processEvents();
+    auto *field = hidden.findChild<QLineEdit *>();
+    auto *reset = hidden.findChild<QPushButton *>(QStringLiteral("connectionEmptyAction"));
+    auto *filters = hidden.findChild<QListWidget *>();
+    if (!field || field->isVisible() || !reset || !filters) return 22;
+    const auto press = [](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QKeyEvent down(QEvent::KeyPress, key, modifiers);
+        QKeyEvent up(QEvent::KeyRelease, key, modifiers);
+        if (auto *target = QApplication::focusWidget()) QApplication::sendEvent(target, &down);
+        if (auto *target = QApplication::focusWidget()) QApplication::sendEvent(target, &up);
+        QCoreApplication::processEvents();
+    };
+    filters->setFocus();
+    press(Qt::Key_F, Qt::ControlModifier);
+    if (!field->isVisible() || !field->hasFocus()) return 23;
+    field->setText(QStringLiteral("Regression"));
+    press(Qt::Key_F, Qt::ControlModifier);
+    if (field->selectedText() != field->text()) return 24;
+    press(Qt::Key_Escape);
+    if (field->isVisible() || !field->text().isEmpty()) return 25;
+    auto *list = qobject_cast<QListView *>(QApplication::focusWidget());
+    if (!list || qobject_cast<QListWidget *>(list) || !list->isVisible()) return 26;
+    auto *unmatched = new QListWidgetItem(QStringLiteral("Missing"), filters);
+    unmatched->setData(Qt::UserRole, QStringLiteral("Missing"));
+    filters->setCurrentItem(unmatched);
+    filters->setFocus();
+    press(Qt::Key_F, Qt::ControlModifier);
+    press(Qt::Key_Escape);
+    if (!reset->isVisible() || !reset->hasFocus()) return 27;
+    reset->click();
+    QCoreApplication::processEvents();
+    if (!list->hasFocus() || !list->isVisible() || field->isVisible()) return 28;
     return 0;
 }

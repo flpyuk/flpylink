@@ -15,6 +15,7 @@
 #include <QCloseEvent>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusServiceWatcher>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDateTime>
@@ -35,6 +36,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QSortFilterProxyModel>
 #include <QSettings>
@@ -341,7 +343,9 @@ void MainWindow::setupActions()
     auto *searchAction = new QAction(QIcon::fromTheme("edit-find"), tr("搜索"), this);
     searchAction->setShortcut(QKeySequence::Find);
     connect(searchAction, &QAction::triggered, this, [this] {
-        if (m_search) m_search->setFocus();
+        m_search->show();
+        m_search->setFocus(Qt::ShortcutFocusReason);
+        m_search->selectAll();
     });
 
     menuBar()->setNativeMenuBar(true);
@@ -496,7 +500,21 @@ void MainWindow::setupUi()
         m_search->clear();
         m_groups->setCurrentRow(0);
         m_tags->setCurrentRow(0);
-        m_search->setFocus();
+        if (m_search->isVisible())
+            m_search->setFocus();
+        else
+            m_list->setFocus();
+    });
+    auto *dismissSearch = new QShortcut(QKeySequence(Qt::Key_Escape), m_search);
+    dismissSearch->setContext(Qt::WidgetShortcut);
+    connect(dismissSearch, &QShortcut::activated, this, [this] {
+        m_search->clear();
+        if (m_searchHiddenByDefault)
+            m_search->hide();
+        if (m_list->isVisible())
+            m_list->setFocus(Qt::ShortcutFocusReason);
+        else
+            m_emptyConnectionAction->setFocus(Qt::ShortcutFocusReason);
     });
     splitter->addWidget(groupsPane);
     splitter->addWidget(contentPane);
@@ -504,8 +522,22 @@ void MainWindow::setupUi()
     splitter->setStretchFactor(1, 1);
     setCentralWidget(splitter);
 
-    m_menuStatus = new QLabel(this);
-    statusBar()->addPermanentWidget(m_menuStatus);
+    // Query once, then track the registrar instead of blocking every selection
+    // and filter change on a session bus round trip.
+    auto *menuStatus = new QLabel(this);
+    statusBar()->addPermanentWidget(menuStatus);
+    const auto setMenuStatus = [menuStatus](bool active) {
+        menuStatus->setText(active ? tr("KDE 全局菜单：已连接") : tr("KDE 全局菜单：未启用"));
+    };
+    const QString registrar = QStringLiteral("com.canonical.AppMenu.Registrar");
+    const auto bus = QDBusConnection::sessionBus();
+    auto *watcher = new QDBusServiceWatcher(registrar, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, menuStatus,
+            [setMenuStatus](const QString &, const QString &, const QString &owner) {
+                setMenuStatus(!owner.isEmpty());
+            });
+    auto *iface = bus.interface();
+    setMenuStatus(iface && iface->isServiceRegistered(registrar).value());
 
     connect(m_search, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
     connect(m_groups, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
@@ -585,8 +617,10 @@ void MainWindow::applyPreferences()
     if (!preferences.load())
         return;
 
-    if (m_search)
-        m_search->setVisible(!preferences.booleanValue(QStringLiteral("hide_searchbar"), false));
+    m_searchHiddenByDefault = preferences.booleanValue(QStringLiteral("hide_searchbar"), false);
+    if (m_searchHiddenByDefault)
+        m_search->clear();
+    m_search->setVisible(!m_searchHiddenByDefault);
     if (m_toolbar)
         m_toolbar->setVisible(!preferences.booleanValue(QStringLiteral("hide_toolbar"), false));
 
@@ -686,15 +720,6 @@ void MainWindow::updateStatus()
     const auto connectionCount = tr("%1 个连接").arg(m_proxy->rowCount());
     m_connectionCount->setText(m_proxy->rowCount() == m_model->rowCount()
         ? connectionCount : tr("%1 / %2 个连接").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
-
-    bool globalMenu = false;
-    if (auto *iface = QDBusConnection::sessionBus().interface()) {
-        const auto reply = iface->isServiceRegistered(QStringLiteral("com.canonical.AppMenu.Registrar"));
-        globalMenu = reply.isValid() && reply.value();
-    }
-    m_menuStatus->setText(globalMenu
-        ? tr("KDE 全局菜单：已连接")
-        : tr("KDE 全局菜单：未启用"));
 }
 
 void MainWindow::selectProfilePath(const QString &path)
