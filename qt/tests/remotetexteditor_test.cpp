@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -15,6 +16,28 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTimer>
+#include <QWindow>
+
+// Wayland sends the keyboard enter event asynchronously. A single
+// processEvents() after show() is not an activation barrier. Wait for the
+// compositor to grant focus; do not make a synthetic click or skip the test.
+static void activateForKeys(QWidget &target)
+{
+    if (!QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        target.activateWindow();
+        return;
+    }
+    const auto focused = [&] {
+        return target.windowHandle() && QGuiApplication::focusWindow() == target.windowHandle();
+    };
+    if (focused()) return;
+    QEventLoop loop;
+    QObject::connect(qApp, &QGuiApplication::focusWindowChanged, &loop,
+                     [&](QWindow *) { if (focused()) loop.quit(); });
+    QTimer::singleShot(1500, &loop, &QEventLoop::quit);
+    loop.exec();
+    if (!focused()) qFatal("Wayland compositor did not grant keyboard focus");
+}
 
 static void answer(QMessageBox::ButtonRole role)
 {
@@ -88,7 +111,7 @@ int main(int argc, char **argv)
     const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_WORKSPACE_WIDTH");
     if (width > 0) editor.resize(width, 620);
     editor.show();
-    editor.activateWindow();
+    activateForKeys(editor);
     app.processEvents();
     QKeyEvent find(QEvent::KeyPress, Qt::Key_F, Qt::ControlModifier);
     app.sendEvent(text, &find);
@@ -195,7 +218,7 @@ int main(int argc, char **argv)
             app.sendEvent(right, &up);
             app.processEvents();
         };
-        dialog->activateWindow();
+        activateForKeys(*dialog);
         right->setFocus();
         app.processEvents();
         const auto shot = qEnvironmentVariable("FLPYLINK_TEST_TEXT_HUNKS_SHOT");
@@ -266,7 +289,7 @@ int main(int argc, char **argv)
     if (text->document()->toRawText().contains(QStringLiteral("name"))) return 29;
     text->undo();
     if (editor.pending() || text->document()->toRawText() != original || uploads) return 30;
-    editor.activateWindow();
+    activateForKeys(editor);
     text->setFocus();
     app.processEvents();
     QKeyEvent jump(QEvent::KeyPress, Qt::Key_G, Qt::ControlModifier);
@@ -278,7 +301,7 @@ int main(int argc, char **argv)
     });
     app.sendEvent(text, &jump);
     if (text->textCursor().blockNumber() != 4) return 31;
-    editor.activateWindow();
+    activateForKeys(editor);
     replacement->setFocus();
     app.processEvents();
     QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);

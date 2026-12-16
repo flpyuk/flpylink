@@ -84,6 +84,37 @@ installed GUI and helper bytes and reported versions, then compares the profile
 and two preferences files byte-for-byte. This is not a test of a real wallet or
 of replacing an already-running process. Restart the GUI after an upgrade.
 
+### Optional native Wayland check
+
+The standard Linux suite uses Qt's offscreen platform. To exercise native Qt
+Wayland separately, run the following as a non-root user after building the
+GUI, helpers, private KIO worker and editor test:
+
+```bash
+bash qt/tests/run-wayland-ui.sh build-qt
+# Optional: save the four wide/narrow synthetic draft images to a new directory.
+bash qt/tests/run-wayland-ui.sh build-qt build-qt/wayland-screenshots
+```
+
+This needs Bash, Linux user namespaces, bubblewrap, D-Bus, the Qt Wayland
+plugin, Xvfb, xauth, xdpyinfo, xdotool, wayland-info, Weston with the X11
+backend, desktop shell and Pixman renderer, Python 3 and standard shell
+tools. Tested with Weston 15. To use local test-only dependencies rather
+than install them, set `FLPYLINK_TEST_XVFB` to an Xvfb executable and
+`FLPYLINK_TEST_WESTON_PREFIX` to an extracted Weston prefix (the directory
+containing `bin/weston`, `lib/` and `share/weston/`). The fixture never downloads
+software. Exit 77 means unavailable, not passed.
+
+Xvfb supplies a private virtual seat for Weston, not an X11 fallback for
+FlpyLink. The test removes DISPLAY from Qt, uses a disposable home, network
+namespace and D-Bus, and checks native Wayland keyboard-enter events before
+operating the connection manager, new-profile dialog and activity window.
+It exercises the editor at 125% and 150% Qt scaling, including wide and
+stacked draft comparisons. This is not a test of a particular user's
+compositor, GPU or physical monitor. It is separate from the release gate.
+
+### Isolated file transfers
+
 For real SSH/SFTP behavior on an isolated Linux test machine, after a native
 Qt build run both tests below as a non-root user with bubblewrap, user
 namespaces, OpenSSH and D-Bus. They use ephemeral keys, a loopback-only server,
