@@ -1,4 +1,5 @@
 #include "profileconnection.h"
+#include "sshagentenvironment.h"
 
 #include <QCoreApplication>
 #include <QProcessEnvironment>
@@ -34,6 +35,19 @@ int main(int argc, char **argv)
 
     const QString remote = scpRemoteTarget(profile, QStringLiteral("/tmp/a b"), &error);
     if (!error.isEmpty() || remote != QStringLiteral("example.invalid:/tmp/a b")) return 9;
+
+    const QString key = QStringLiteral("SSH_AUTH_SOCK");
+    qputenv("SSH_AUTH_SOCK", QByteArrayLiteral("/test/desktop"));
+    RemminaQtSshAgent::installPrivateAgent(QByteArrayLiteral("/test/private"));
+    for (int auth : {0, 5}) {
+        profile.sshAuth = auth;
+        if (sshEnvironmentForProfile(profile).contains(key)) return 11;
+    }
+    profile.sshAuth = 2;
+    if (sshEnvironmentForProfile(profile).value(key) != QStringLiteral("/test/desktop")) return 12;
+    profile.sshAuth = 1;
+    if (sshEnvironmentForProfile(profile).value(key) != QStringLiteral("/test/private")) return 13;
+    RemminaQtSshAgent::uninstallPrivateAgent();
 
     profile.protocol = QStringLiteral("RDP");
     if (profileSupportsSsh(profile)) return 10;

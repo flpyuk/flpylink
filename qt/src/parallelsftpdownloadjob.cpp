@@ -2,6 +2,7 @@
 
 #include "profileconnection.h"
 #include "protocolhelpers.h"
+#include "sftpauthscope.h"
 
 #include <KIO/StatJob>
 #include <KIO/UDSEntry>
@@ -26,8 +27,7 @@ constexpr int DefaultPollMs = 1000;
 
 QString cleanRemoteIdentity(const QUrl &url)
 {
-    QUrl clean = url;
-    clean.setPassword({});
+    const QUrl clean = SftpAuthScope::publicUrl(url);
     return clean.toString(QUrl::FullyEncoded | QUrl::RemovePassword);
 }
 

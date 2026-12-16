@@ -1,0 +1,66 @@
+{
+  "KDE-KIO-Protocols": {
+    "flpylink-agent": {
+      "protocol": "flpylink-agent",
+      "Class": ":internet",
+      "Icon": "folder-remote",
+      "input": "none",
+      "output": "filesystem",
+      "maxInstances": 10,
+      "maxInstancesPerHost": 5,
+      "reading": true,
+      "writing": true,
+      "listing": [
+        "Name",
+        "Type",
+        "Size",
+        "Date",
+        "AccessDate",
+        "Access",
+        "Owner",
+        "Group",
+        "Link",
+        "MimeType"
+      ],
+      "copyFromFile": true,
+      "copyToFile": true,
+      "deleting": true,
+      "linking": true,
+      "moving": true,
+      "makedir": true,
+      "opening": true,
+      "truncating": true
+    },
+    "flpylink-password": {
+      "protocol": "flpylink-password",
+      "Class": ":internet",
+      "Icon": "folder-remote",
+      "input": "none",
+      "output": "filesystem",
+      "maxInstances": 10,
+      "maxInstancesPerHost": 5,
+      "reading": true,
+      "writing": true,
+      "listing": [
+        "Name",
+        "Type",
+        "Size",
+        "Date",
+        "AccessDate",
+        "Access",
+        "Owner",
+        "Group",
+        "Link",
+        "MimeType"
+      ],
+      "copyFromFile": true,
+      "copyToFile": true,
+      "deleting": true,
+      "linking": true,
+      "moving": true,
+      "makedir": true,
+      "opening": true,
+      "truncating": true
+    }
+  }
+}

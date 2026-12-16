@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Real SftpSessionPage + KIO + OpenSSH, without user HOME or SSH agent access.
 set -euo pipefail
+umask 077
 
 build="$(realpath "${1:?usage: $0 path-to-qt-build}")"
 test -x "$build/sftp-passphrase-loopback-test"
@@ -8,7 +9,7 @@ for tool in bwrap dbus-run-session sshd ssh-keygen python3 getent timeout; do
     command -v "$tool" >/dev/null || { echo "Missing fixture tool: $tool" >&2; exit 77; }
 done
 test "$(id -u)" != 0 || { echo "Fixture expects a non-root desktop user." >&2; exit 77; }
-bwrap --ro-bind / / -- true 2>/dev/null || { echo "User namespaces are unavailable." >&2; exit 77; }
+bwrap --unshare-net --ro-bind / / -- true 2>/dev/null || { echo "User namespaces are unavailable." >&2; exit 77; }
 
 user="$(id -un)"
 home="$(getent passwd "$(id -u)" | cut -d: -f6)"
@@ -56,16 +57,17 @@ ssh_auth=1
 ssh_privatekey=$home/.ssh/id_ed25519
 EOF
 cp -- "$data/profile.remmina" "$data/another.remmina"
+cp "$(dirname "$0")/isolated-wallet-bus.conf" "$data/bus.conf"
 sed 's/^ssh_privatekey=.*/ssh_privatekey=/' "$data/profile.remmina" > "$data/unspecified.remmina"
 
 # Mount the fixture home over the real path returned by getpwuid(3), not
 # just $HOME. The true wallet, known_hosts, GUI socket and agent are hidden.
-if bwrap --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
+if bwrap --unshare-net --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
     --ro-bind "$build" /tmp/flpy-build --bind "$data" /tmp/flpy-fixture \
     --bind "$data/home" "$home" --tmpfs /run/user --chdir /tmp/flpy-fixture --clearenv \
     --setenv PATH /usr/bin --setenv HOME "$home" --setenv USER "$user" \
     --setenv XDG_RUNTIME_DIR /tmp/flpy-fixture/runtime --setenv LANG C.UTF-8 \
-    --setenv QT_QPA_PLATFORM offscreen dbus-run-session -- bash -c '
+    --setenv QT_QPA_PLATFORM offscreen dbus-run-session --config-file=/tmp/flpy-fixture/bus.conf -- bash -c '
         set -eu
         "$1" -D -e -f /tmp/flpy-fixture/sshd_config > sshd.log 2>&1 &
         daemon=$!

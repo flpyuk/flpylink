@@ -79,7 +79,21 @@ KIO receives authenticated internal URLs only inside the process/job boundary. D
 
 SFTP no longer starts SSHFS or offers remote drag-out. Real local files are created only after explicit downloads or cached-open actions using KIO, while local-to-remote drops remain supported. External applications never receive authenticated remote URLs.
 
-Password/keyboard-interactive SFTP temporarily isolates KIO/libssh from `SSH_AUTH_SOCK` to avoid slow or incorrect SSH-Agent authentication paths. Native SSH sessions retain the original agent socket. Same-host GUI copy prefers remote `cp -a`, and same-host move uses remote rename; if remote copy is unavailable, any KIO fallback that may relay payload through the client requires explicit user approval rather than silently changing the data path.
+On Linux, SFTP uses separate KIO worker pools for desktop-agent, password/
+keyboard-interactive and normal private-key operation. The application-local
+KIO plugin under `libexec/remmina-qt/kf6/kio` selects the worker environment
+before handing its channel to the distribution's SFTP plugin. It does not
+install a system protocol handler. The desktop socket link exists only in
+the GUI agent's private runtime directory. A missing socket does not cause
+the app to substitute its own keys. Password workers remove `SSH_AUTH_SOCK`
+without changing other tabs. SSH configuration and other authentication
+methods supported by KIO/libssh still apply; this is mode isolation, not a
+per-key sandbox. Other builds retain the temporary password-mode suppression.
+The parallel downloader's SSH child and remote-copy process also use the
+profile's selected agent. Interactive and MCP URLs remain ordinary SFTP URLs.
+
+Same-host GUI copy prefers remote `cp -a`, and same-host move uses remote rename; if remote copy is unavailable, any KIO fallback that may relay payload through the client requires explicit user approval rather than silently changing the data path.
+
 ## RDP and VNC
 
 Native RDP and VNC pages reuse the same Secret Service `password` entry as the profile editor. The protocol workers receive the password in process memory; it is not added to command-line arguments or serialized into profile URLs.

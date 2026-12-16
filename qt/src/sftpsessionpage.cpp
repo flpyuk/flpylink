@@ -9,6 +9,7 @@
 #include "profiledocument.h"
 #include "parallelsftpdownloadjob.h"
 #include "sshagentenvironment.h"
+#include "sftpauthscope.h"
 
 #include <KIO/CopyJob>
 #include <KIO/DeleteJob>
@@ -453,10 +454,13 @@ private:
 SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
     : QWidget(parent), m_profile(profile)
 {
+#ifndef Q_OS_LINUX
+    // Linux scopes the agent per KIO worker, not process-wide.
     if (usesSshTransport() && (m_profile.sshAuth == 0 || m_profile.sshAuth == 5)) {
         RemminaQtSshAgent::acquirePasswordSftpSuppression();
         m_suppressesSshAgent = true;
     }
+#endif
     setupUi();
     QTimer::singleShot(0, this, [this] { loadUrl(profileUrl(m_profile), false); });
 }
@@ -1040,7 +1044,7 @@ QUrl SftpSessionPage::authenticatedUrl(const QUrl &url) const
         result.setUserName(m_profile.username);
     const QByteArray password = savedPassword();
     if (!password.isEmpty()) result.setPassword(QString::fromUtf8(password));
-    return result;
+    return SftpAuthScope::workerUrl(result, m_profile.sshAuth, RemminaQtSshAgent::hasPrivateAgent());
 }
 
 void SftpSessionPage::setStatus(const QString &status)
@@ -1395,7 +1399,8 @@ bool SftpSessionPage::preparePrivateKeyForListing()
     const QByteArray socket = RemminaQtSshAgent::socketForSshChild(1);
     const QString helper = askpassHelperPath();
     const QString sshAdd = QStandardPaths::findExecutable(QStringLiteral("ssh-add"));
-    if (scope.isEmpty() || socket.isEmpty() || !QFileInfo::exists(helper) || sshAdd.isEmpty()) {
+    if (!RemminaQtSshAgent::hasPrivateAgent() || scope.isEmpty() || socket.isEmpty() ||
+        !QFileInfo::exists(helper) || sshAdd.isEmpty()) {
         setListingLoading(false);
         setStatus(tr("无法读取配置的 SSH 私钥，或 FlpyLink 专用 SSH agent 未启动。"));
         return true;
@@ -1609,6 +1614,17 @@ void SftpSessionPage::finishKeyUnlock(bool success)
 
 void SftpSessionPage::requestDirectoryListing()
 {
+#ifdef Q_OS_LINUX
+    if (m_currentUrl.scheme() == QStringLiteral("sftp") && m_profile.sshAuth == 2) {
+        const auto socket = RemminaQtSshAgent::hasPrivateAgent()
+            ? SftpAuthScope::desktopSocket(RemminaQtSshAgent::g_privateSocket)
+            : RemminaQtSshAgent::socketForSshChild(2);
+        if (!SftpAuthScope::isSocket(socket)) {
+            showListingFailure(tr("此连接使用系统 SSH Agent。请启动它后重新打开 FlpyLink，或在配置中选择私钥文件。"));
+            return;
+        }
+    }
+#endif
     if (preparePrivateKeyForListing()) return;
     // Avoid blocking the GUI thread on a locked wallet. Other navigation
     // requests reuse this one lookup; only the latest directory is listed.
@@ -1670,8 +1686,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
     connect(job, &KIO::ListJob::redirection, this,
             [this, job, generation](KIO::Job *, const QUrl &redirected) {
         if (generation != m_listingGeneration || m_listingJob != job) return;
-        QUrl resolved = redirected.adjusted(QUrl::NormalizePathSegments);
-        resolved.setPassword({});
+        const auto resolved = SftpAuthScope::publicUrl(redirected.adjusted(QUrl::NormalizePathSegments));
         if (m_currentUrl.path().isEmpty() && !m_homeUrl.isValid())
             m_homeUrl = resolved;
         if (m_currentUrl != resolved) m_filterAction->setChecked(false);

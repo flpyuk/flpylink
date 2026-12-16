@@ -1,6 +1,7 @@
 #include "privateagent.h"
 
 #include "sshagentenvironment.h"
+#include "sftpauthscope.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -57,6 +58,14 @@ bool PrivateAgent::start()
     while (timer.elapsed() < 2000 && m_process.state() == QProcess::Running) {
         if (QFileInfo::exists(path)) {
             m_socket = QFile::encodeName(path);
+#ifdef Q_OS_LINUX
+            // A KIO worker for an explicit desktop-agent profile can reach
+            // the original socket through this 0700 runtime directory. Don't
+            // export a second socket variable to every process we start.
+            const auto desktop = qgetenv("SSH_AUTH_SOCK");
+            if (SftpAuthScope::isSocket(desktop))
+                QFile::link(QFile::decodeName(desktop), m_dir.filePath(QStringLiteral("desktop.sock")));
+#endif
             RemminaQtSshAgent::installPrivateAgent(m_socket);
             m_started = true;
             return true;

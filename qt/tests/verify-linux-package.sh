@@ -21,7 +21,8 @@ done
 grep -Fxq 'Exec=flpylink %u' "$desktop" || fail "desktop launcher"
 grep -Fxq 'Icon=uk.flpy.FlpyLink' "$desktop" || fail "desktop icon name"
 [[ -s "$prefix/share/icons/hicolor/scalable/apps/uk.flpy.FlpyLink.svg" ]] || fail "missing icon"
-for elf in "$lib/remmina-qt" "$lib/remmina-qt-mcp" "$lib/remmina-qt-askpass"; do
+for elf in "$lib/remmina-qt" "$lib/remmina-qt-mcp" "$lib/remmina-qt-askpass" \
+           "$lib/kf6/kio/flpylink-sftp-auth.so"; do
     deps="$(LC_ALL=C ldd "$elf")" || fail "cannot inspect $elf"
     if [[ "$deps" == *"not found"* ]]; then fail "$elf: $deps"; fi
 done

@@ -100,6 +100,13 @@ bash qt/tests/run-sftp-transfers-loopback.sh build-qt
 bash qt/tests/run-ftp-transfers-loopback.sh build-qt
 ```
 
+The Linux SFTP fixture also starts the GUI's private agent. It keeps two tabs
+on the same server open concurrently and verifies that the server accepted
+the distinct temporary keys for the desktop-agent and private-key profiles.
+The release suite requires the app-local KIO auth plugin and the system
+SFTP worker. Verify the installed plugin under `usr/libexec/remmina-qt/kf6/kio`,
+not the system-wide Qt plugin directory.
+
 Both tests exercise a manual review before any AI grant: cancellation, a
 changed source, skip-existing, explicit overwrite and hidden-file exclusion.
 They then check 391 paged directory entries, preview, recursive upload,

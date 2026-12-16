@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "privateagent.h"
 #include "remotetexteditor.h"
 #include <QMessageBox>
 #include <QDialog>
@@ -34,6 +35,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <memory>
 
 class SftpPageListingTest {
 public:
@@ -746,6 +748,12 @@ int main(int argc, char **argv)
         remote.username = QString::fromLocal8Bit(argv[3]);
         remote.sshAuth = 2;  // isolated loopback runner provides an ephemeral ssh-agent
         const QString root = QString::fromLocal8Bit(argv[4]);
+#ifdef Q_OS_LINUX
+        // Match production main(): KIO must use the environment's original
+        // agent for this profile, not the GUI's empty private one.
+        PrivateAgent agent;
+        if (remote.protocol == QStringLiteral("SFTP") && !agent.start()) return 53;
+#endif
         SftpSessionPage live(remote);
         if (remote.protocol == QStringLiteral("FTP"))
             SftpPageListingTest::enableFixturePassword(live);
@@ -758,7 +766,27 @@ int main(int argc, char **argv)
             QThread::msleep(10);
         }
         const auto remoteRoot = live.agentTransferCandidate();
-        if (!remoteRoot.isValid()) return 40;
+        if (!remoteRoot.isValid() || remoteRoot.scheme() != url.scheme()) return 40;
+#ifdef Q_OS_LINUX
+        std::unique_ptr<SftpSessionPage> privateTab;
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_AUTH_POOLS") == 1) {
+            if (remote.protocol != QStringLiteral("SFTP") || url.host() != QStringLiteral("127.0.0.1") ||
+                QDir::currentPath() != QStringLiteral("/tmp/flpy-fixture")) return 146;
+            auto alternate = remote;
+            alternate.sshAuth = 1;
+            alternate.sshPrivateKey = QStringLiteral("/tmp/flpy-fixture/alternate");
+            privateTab = std::make_unique<SftpSessionPage>(alternate);
+            timer.restart();
+            while (!privateTab->agentTransferCandidate().isValid() && timer.elapsed() < 15000) {
+                app.processEvents();
+                QThread::msleep(10);
+            }
+            if (!privateTab->agentTransferCandidate().isValid() ||
+                privateTab->agentTransferCandidate().scheme() != url.scheme() ||
+                privateTab->agentFileAccessAllowed() || live.agentTransferCandidate() != remoteRoot)
+                return 147;
+        }
+#endif
         QUrl other = remoteRoot;
         other.setPath(other.path() + QStringLiteral("/not-confirmed"));
         if (live.setAgentTransferScope(other, scratch.path()) ||

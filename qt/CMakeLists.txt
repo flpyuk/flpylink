@@ -210,6 +210,26 @@ if(REMMINA_KIO_ENABLED)
     target_link_libraries(remmina-qt PRIVATE ${REMMINA_KIO_LIBS})
     target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_KIO=1)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Found only through the Qt application directory. No global
+        # protocol registration or replacement of the system SFTP worker.
+        add_library(flpylink-sftp-auth MODULE src/sftpauthworker.cpp
+            src/sftpauthworker.h src/sftpauthworker.json)
+        target_link_libraries(flpylink-sftp-auth PRIVATE Qt6::Core)
+        set_target_properties(flpylink-sftp-auth PROPERTIES PREFIX ""
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/kf6/kio")
+        install(TARGETS flpylink-sftp-auth LIBRARY DESTINATION "${FLPYLINK_HELPER_INSTALL_DIR}/kf6/kio")
+        add_dependencies(remmina-qt flpylink-sftp-auth)
+        if(BUILD_TESTING)
+            add_executable(sftp-auth-scope-test tests/sftp_auth_scope_test.cpp
+                src/privateagent.cpp src/privateagent.h)
+            target_include_directories(sftp-auth-scope-test PRIVATE src ${REMMINA_KIO_INCLUDES})
+            target_link_libraries(sftp-auth-scope-test PRIVATE Qt6::Core Qt6::Network ${REMMINA_KIO_LIBS})
+            add_dependencies(sftp-auth-scope-test flpylink-sftp-auth)
+            add_test(NAME sftp-separate-auth-workers COMMAND sftp-auth-scope-test)
+        endif()
+    endif()
+
     if(BUILD_TESTING)
         add_executable(kio-smoke-test tests/kio_smoke_test.cpp)
         if(REMMINA_KIO_INCLUDES)
@@ -243,7 +263,7 @@ if(REMMINA_KIO_ENABLED)
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
 
         add_executable(sftp-listing-ui-test
-            tests/sftp_listing_ui_test.cpp
+            tests/sftp_listing_ui_test.cpp src/privateagent.cpp src/privateagent.h
             src/sftpsessionpage.cpp src/sftpsessionpage.h
             src/parallelsftpdownloadjob.cpp src/parallelsftpdownloadjob.h
             src/profiledocument.cpp src/profiledocument.h
@@ -255,6 +275,9 @@ if(REMMINA_KIO_ENABLED)
         endif()
         target_link_libraries(sftp-listing-ui-test PRIVATE flpylink-text-editor
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
+        if(TARGET flpylink-sftp-auth)
+            add_dependencies(sftp-listing-ui-test flpylink-sftp-auth)
+        endif()
         add_test(NAME sftp-listing-animation-empty-cache COMMAND sftp-listing-ui-test)
         set_tests_properties(sftp-listing-animation-empty-cache PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -1,6 +1,7 @@
 #include "profileconnection.h"
 
 #include "profiledocument.h"
+#include "sshagentenvironment.h"
 #include "protocolhelpers.h"
 
 #include <QCoreApplication>
@@ -347,6 +348,15 @@ QProcessEnvironment sshEnvironmentForProfile(const RemminaProfile &profile)
 {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("REMMINA_SECRET_KEY"));
+    // The GUI's remote-copy and lftp paths use this adapter too. Never
+    // silently substitute its private agent for a desktop-agent profile.
+    if (profile.sshAuth == 0 || profile.sshAuth == 5) {
+        env.remove(QStringLiteral("SSH_AUTH_SOCK"));
+    } else if (profile.sshAuth == 1 || profile.sshAuth == 2) {
+        const auto socket = RemminaQtSshAgent::socketForSshChild(profile.sshAuth);
+        if (socket.isEmpty()) env.remove(QStringLiteral("SSH_AUTH_SOCK"));
+        else env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(socket));
+    }
     const QString helper = askpassHelperPath();
     if (QFileInfo::exists(helper)) {
         env.insert(QStringLiteral("SSH_ASKPASS"), helper);

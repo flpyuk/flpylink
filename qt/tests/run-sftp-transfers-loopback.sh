@@ -22,6 +22,8 @@ mkdir -p "$data/home/.ssh" "$data/remote/listing" "$data/runtime"
 cp "$(dirname "$0")/isolated-wallet-bus.conf" "$data/bus.conf"
 ssh-keygen -q -t ed25519 -N '' -f "$data/host"
 ssh-keygen -q -t ed25519 -N '' -f "$data/client"
+ssh-keygen -q -t ed25519 -N '' -f "$data/alternate"
+cat "$data/client.pub" "$data/alternate.pub" > "$data/accepted.pub"
 port="$(python3 - "$data/remote/listing" <<'PY'
 from pathlib import Path
 import socket, sys
@@ -39,7 +41,7 @@ ListenAddress 127.0.0.1
 Port $port
 HostKey /tmp/flpy-fixture/host
 PidFile /tmp/flpy-fixture/sshd.pid
-AuthorizedKeysFile /tmp/flpy-fixture/client.pub
+AuthorizedKeysFile /tmp/flpy-fixture/accepted.pub
 StrictModes no
 PubkeyAuthentication yes
 AuthenticationMethods publickey
@@ -60,7 +62,7 @@ bwrap --unshare-net --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
     --setenv PATH /usr/bin --setenv HOME "$home" --setenv USER "$user" \
     --setenv XDG_RUNTIME_DIR /tmp/flpy-fixture/runtime --setenv LANG C.UTF-8 \
     --setenv QT_QPA_PLATFORM offscreen --setenv FLPYLINK_TEST_TREE_FILES "$count" --setenv FLPYLINK_TEST_TREE_FLAT "$flat" \
-    --setenv FLPYLINK_TEST_LISTING_FIXTURE 1 \
+    --setenv FLPYLINK_TEST_LISTING_FIXTURE 1 --setenv FLPYLINK_TEST_AUTH_POOLS 1 \
     dbus-run-session --config-file=/tmp/flpy-fixture/bus.conf -- bash -c '
         set -eu
         "$1" -D -e -f /tmp/flpy-fixture/sshd.conf >server.log 2>&1 &
@@ -79,5 +81,11 @@ bwrap --unshare-net --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
         timeout 180 /tmp/flpy-build/sftp-listing-ui-test SFTP "127.0.0.1:$2" "$USER" \
             "sftp://$USER@127.0.0.1:$2/tmp/flpy-fixture/remote/"
     ' fixture "$(command -v sshd)" "$port"
-grep -q 'Accepted publickey for' "$data/server.log"
+# This is a different test from just connecting twice: if both tabs reuse
+# an authenticated worker, the second identity never reaches the server.
+for key in client alternate; do
+    fingerprint="$(ssh-keygen -lf "$data/$key.pub" | cut -d' ' -f2)"
+    grep -F 'Accepted publickey for' "$data/server.log" | grep -F "$fingerprint" >/dev/null
+done
+echo 'Simultaneous desktop-agent and private-key tabs used distinct identities'
 python3 "$(dirname "$0")/verify-transfer-tree.py" "$data/remote" "$count" "$flat" OpenSSH
