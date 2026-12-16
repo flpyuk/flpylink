@@ -75,6 +75,7 @@
 #include <QSplitter>
 #include <QSortFilterProxyModel>
 #include <QStyle>
+#include <QStyleOptionFrame>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QTableView>
@@ -138,6 +139,45 @@ private:
     QCollator m_names;
 };
 
+
+// Keep the full sanitized URL editable and accessible. When the file pane
+// is narrow, preserve both the connection and the tail instead of displaying
+// a horizontally scrolled fragment such as "v@host/path".
+class DirectoryAddress final : public QLineEdit {
+public:
+    using QLineEdit::QLineEdit;
+protected:
+    void focusInEvent(QFocusEvent *event) override
+    {
+        setClearButtonEnabled(true);
+        QLineEdit::focusInEvent(event);
+    }
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        QLineEdit::focusOutEvent(event);
+        setClearButtonEnabled(false);
+    }
+    void paintEvent(QPaintEvent *event) override
+    {
+        const auto box = rect().adjusted(13, 0, -13, 0);
+        const auto raw = text();
+        if (hasFocus() || isModified() || hasSelectedText() || raw.isEmpty() ||
+            fontMetrics().horizontalAdvance(raw) <= box.width()) {
+            QLineEdit::paintEvent(event);
+            return;
+        }
+        QStyleOptionFrame outline;
+        initStyleOption(&outline);
+        QPainter painter(this);
+        style()->drawPrimitive(QStyle::PE_PanelLineEdit, &outline, &painter, this);
+        painter.setPen(palette().color(QPalette::Text));
+        const QUrl url(raw);
+        const auto compact = url.host().isEmpty() ? raw :
+            url.adjusted(QUrl::RemoveUserInfo).authority() + url.path();
+        painter.drawText(box, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,
+                         fontMetrics().elidedText(compact, Qt::ElideMiddle, qMax(0, box.width())));
+    }
+};
 
 class DirectoryBar final : public QToolBar {
 public:
@@ -487,7 +527,7 @@ void SftpSessionPage::setupUi()
     m_refreshAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Refresh), tr("刷新"));
     toolbar->addSeparator();
 
-    m_address = new QLineEdit(toolbar);
+    m_address = new DirectoryAddress(toolbar);
     WorkspaceChrome::field(m_address);
     m_address->setAccessibleName(tr("远程目录路径"));
     m_address->setToolTip(tr("远程目录路径（Ctrl+L）"));
@@ -497,7 +537,6 @@ void SftpSessionPage::setupUi()
         m_address->setFocus();
         m_address->selectAll();
     });
-    m_address->setClearButtonEnabled(true);
     m_address->setMinimumWidth(100);
     m_address->setMinimumHeight(qMax(34, m_address->fontMetrics().height() + 10));
     m_address->setTextMargins(6, 0, 6, 0);
@@ -785,6 +824,26 @@ void SftpSessionPage::setupUi()
 
 void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
 {
+    auto *places = toolbar->addAction(WorkspaceIcons::icon(Glyph::Star), tr("常用目录"));
+    places->setObjectName(QStringLiteral("sftpPlaces"));
+    places->setToolTip(tr("本标签的常用目录和上级路径（Ctrl+Shift+B）"));
+    auto *locations = new QMenu(toolbar);
+    locations->setObjectName(QStringLiteral("sftpPlacesMenu"));
+    places->setMenu(locations);
+    connect(locations, &QMenu::aboutToShow, this, [this, locations] { populatePlaces(locations); });
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(places))) {
+        button->setAccessibleName(tr("常用目录"));
+        button->setPopupMode(QToolButton::InstantPopup);
+    }
+    auto *showPlaces = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")), this);
+    showPlaces->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(showPlaces, &QShortcut::activated, this, [this, locations] {
+        locations->popup(m_address->mapToGlobal(QPoint(0, m_address->height())));
+    });
+    auto *pin = new QShortcut(QKeySequence(QStringLiteral("Ctrl+D")), this);
+    pin->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(pin, &QShortcut::activated, this, &SftpSessionPage::togglePlace);
+
     m_copyPath = toolbar->addAction(WorkspaceIcons::icon(Glyph::Copy), tr("复制当前目录路径"));
     m_copyPath->setObjectName(QStringLiteral("sftpCopyDirectoryPath"));
     m_copyPath->setIconText(tr("复制路径"));
@@ -1679,6 +1738,75 @@ void SftpSessionPage::goHome()
     loadUrl(m_homeUrl.isValid() ? m_homeUrl : profileUrl(m_profile));
 }
 
+QUrl SftpSessionPage::currentPlace() const
+{
+    const auto path = currentDirectoryPath();
+    if (path.isEmpty() || m_showingCachedDirectory || m_address->isModified() ||
+        m_currentUrl.hasQuery() || m_currentUrl.hasFragment() || !m_currentUrl.password().isEmpty())
+        return {};
+    return m_currentUrl.adjusted(QUrl::NormalizePathSegments | QUrl::StripTrailingSlash);
+}
+
+void SftpSessionPage::togglePlace()
+{
+    const auto place = currentPlace();
+    if (!place.isValid()) {
+        setStatus(tr("请先确认要标记的目录，等文件列表载入完成"));
+        return;
+    }
+    if (m_places.removeOne(place)) {
+        setStatus(tr("已从当前标签的常用目录移除"));
+    } else {
+        m_places.prepend(place);
+        if (m_places.size() > 16) m_places.removeLast();
+        setStatus(tr("已标记到本标签的常用目录，关闭标签后清除"));
+    }
+}
+
+void SftpSessionPage::populatePlaces(QMenu *menu)
+{
+    menu->clear();
+    const auto current = currentPlace();
+    auto *set = menu->addAction(WorkspaceIcons::icon(Glyph::Star), m_places.contains(current)
+        ? tr("移除当前目录\tCtrl+D") : tr("标记当前目录\tCtrl+D"));
+    set->setObjectName(QStringLiteral("sftpTogglePlace"));
+    set->setEnabled(current.isValid());
+    connect(set, &QAction::triggered, this, [this, current] {
+        if (current.isValid() && current == currentPlace()) togglePlace();
+    });
+    menu->addSection(tr("本标签常用目录 · 关闭后清除"));
+    const auto endpoint = m_currentUrl.adjusted(QUrl::RemovePath);
+    const auto source = m_currentUrl;
+    auto add = [this, menu, current, source](const QUrl &place) {
+        const QString label = menu->fontMetrics().elidedText(place.path(), Qt::ElideMiddle,
+            qMax(255, qMin(510, width() - 42)));
+        auto *action = menu->addAction(WorkspaceIcons::icon(Glyph::Folder),
+            QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        action->setEnabled(place != current && !m_address->isModified());
+        action->setStatusTip(place.path());
+        connect(action, &QAction::triggered, this, [this, source, place] {
+            // A late KIO redirect must not turn a stale selection into an
+            // operation on a different endpoint, or alter the AI grant.
+            if (source == m_currentUrl && !m_address->isModified()) loadUrl(place);
+        });
+    };
+    bool any = false;
+    for (const auto &place : std::as_const(m_places)) {
+        if (place.adjusted(QUrl::RemovePath) != endpoint) continue;
+        add(place);
+        any = true;
+    }
+    if (!any) menu->addAction(tr("按 Ctrl+D 标记此连接的目录"))->setEnabled(false);
+    if (!current.isValid() || current.path() == QStringLiteral("/") || current.path().isEmpty()) return;
+    menu->addSection(tr("上级路径"));
+    auto parent = current;
+    for (int i = 0; i < 8 && parent.path() != QStringLiteral("/"); ++i) {
+        const auto path = parent.path();
+        parent.setPath(path.left(qMax<qsizetype>(1, path.lastIndexOf(QLatin1Char('/')))));
+        add(parent);
+    }
+}
+
 void SftpSessionPage::goBack()
 {
     if (m_history.isEmpty()) return;
@@ -1710,6 +1838,13 @@ void SftpSessionPage::goUp()
 
 bool SftpSessionPage::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_address && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+        m_address->setText(m_homeUrl.isValid() && m_currentUrl == m_homeUrl
+            ? QStringLiteral("~/") : m_currentUrl.toDisplayString(QUrl::RemovePassword));
+        m_view->setFocus();
+        return true;
+    }
     if (event->type() == QEvent::KeyPress && (watched == m_view || watched == m_view->viewport() || watched == m_filter)) {
         const auto *key = static_cast<QKeyEvent *>(event);
         if (key->key() == Qt::Key_Escape && m_filterAction->isChecked()) {

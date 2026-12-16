@@ -116,6 +116,9 @@ private:
     void setListingLoading(bool loading);
     void showListingFailure(const QString &message);
     void appendDirectoryEntries(const QVector<DirectoryEntry> &entries);
+    QUrl currentPlace() const;
+    void togglePlace();
+    void populatePlaces(QMenu *menu);
     void goBack();
     void goUp();
     void openSelected(const QModelIndex &index);
@@ -196,6 +199,7 @@ private:
     QHash<QString, QPointer<KJob>> m_agentFileJobs;
     RemminaProfile m_profile;
     QUrl m_currentUrl;
+    QVector<QUrl> m_places; // per-tab, never serialized or shared through MCP
     QVector<QUrl> m_history;
     QVector<QUrl> m_forwardHistory;
     QUrl m_homeUrl;

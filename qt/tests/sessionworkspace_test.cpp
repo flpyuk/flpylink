@@ -23,10 +23,13 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QClipboard>
 #include <QMenu>
 #include <QPointer>
 #include <QAbstractButton>
 #include <QStandardItemModel>
+#include <QStatusBar>
 #include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
@@ -381,6 +384,66 @@ int main(int argc, char **argv)
     window->resize(qMax(1160, window->fontMetrics().height() * 56), initialSize.height());
     settle();
     const auto grantRoot = files->agentLocalScope();
+    auto *quick = window->findChild<QAction *>(QStringLiteral("sessionQuickSwitch"));
+    if (!quick || !quick->isEnabled()) return 75;
+    const auto paletteKey = [](QLineEdit *field, int key) {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(field, &press);
+        settle();
+    };
+    const auto lookup = [window] {
+        return window->findChild<QDialog *>(QStringLiteral("sessionPalette"));
+    };
+    shortcut(Qt::Key_P);
+    settle();
+    QPointer<QDialog> palette = lookup();
+    if (!palette || !palette->isVisible()) return 76;
+    auto *query = palette->findChild<QLineEdit *>(QStringLiteral("sessionPaletteFilter"));
+    auto *matches = palette->findChild<QListWidget *>(QStringLiteral("sessionPaletteMatches"));
+    auto *sections = palette->findChild<QTabBar *>(QStringLiteral("sessionPaletteSections"));
+    if (!query || !matches || !sections || sections->count() != 4 || matches->count() < 10) return 77;
+    if (!prefix.isEmpty() && !palette->grab().save(prefix + QStringLiteral("-palette.png"))) return 78;
+    query->setText(QStringLiteral("not-a-tab-name"));
+    paletteKey(query, Qt::Key_Return);
+    if (!palette || !palette->isVisible() || matches->count() != 0) return 79;
+    query->clear();
+    sections->setCurrentIndex(1);
+    paletteKey(query, Qt::Key_Down);
+    if (matches->count() != 2 || matches->currentRow() != 1) return 80;
+    query->setText(QStringLiteral("sftp 已授权"));
+    if (matches->count() != 1) return 81;
+    paletteKey(query, Qt::Key_Return);
+    if (lookup() || !split->isChecked() || !permission->isVisible() ||
+        files->agentLocalScope() != grantRoot || !files->isVisible()) return 82;
+    quick->trigger();
+    settle();
+    palette = lookup();
+    if (!palette) return 83;
+    query = palette->findChild<QLineEdit *>();
+    if (!query || palette->findChild<QTabBar *>()->count() != 3) return 84;
+    query->setText(QStringLiteral("ssh 手动"));
+    paletteKey(query, Qt::Key_Return);
+    if (lookup() || !split->isChecked() || !grant->isVisible() || !input->isVisible()) return 85;
+    // The offscreen clipboard is private to this process. Do not touch the
+    // desktop clipboard if a developer runs this test interactively.
+    if (QApplication::platformName() == QStringLiteral("offscreen")) {
+        quick->trigger();
+        settle();
+        palette = lookup();
+        if (!palette) return 86;
+        query = palette->findChild<QLineEdit *>();
+        if (!query) return 87;
+        palette->findChild<QTabBar *>()->setCurrentIndex(3);
+        if (!prefix.isEmpty() && !palette->grab().save(prefix + QStringLiteral("-snippets.png"))) return 88;
+        query->setText(QStringLiteral("df 磁盘"));
+        paletteKey(query, Qt::Key_Return);
+        if (lookup() || QApplication::clipboard()->text() != QStringLiteral("df -h .") ||
+            QFile::exists(scratch.filePath(QStringLiteral("unexpected-input")))) return 89;
+        // Offscreen has no window manager to reactivate the dialog owner.
+        window->activateWindow();
+        settle();
+    }
+    window->statusBar()->clearMessage();
     const auto beforeId = tabInfo(1).value(QStringLiteral("tab_id"));
     columns->trigger();
     if (!capture(QStringLiteral("-columns")) || area->orientation() != Qt::Horizontal ||

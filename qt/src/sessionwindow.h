@@ -51,6 +51,7 @@ protected:
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
     void setupMenus();
+    void showPalette(const QList<QAction *> &localActions);
     void updateWorkspace();
     QWidget *matchingPage(QWidget *source) const;
     void rememberPair(QWidget *ssh, QWidget *files);

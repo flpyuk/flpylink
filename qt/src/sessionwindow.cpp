@@ -18,6 +18,8 @@
 #endif
 
 #include "workspaceicons.h"
+#include "sessionpalette.h"
+#include <QClipboard>
 #include "workspacechrome.h"
 #include <QAbstractButton>
 #include <QAction>
@@ -110,11 +112,9 @@ protected:
 class WorkspaceBar final : public QToolBar {
 public:
     using QToolBar::QToolBar;
-protected:
-    void resizeEvent(QResizeEvent *event) override
+    void adapt(int width)
     {
-        const auto width = event->size().width();
-        const bool narrow = width < qMax(900, fontMetrics().height() * 52);
+        const bool narrow = width < qMax(960, fontMetrics().height() * 54);
         for (auto *action : actions()) {
             auto *button = qobject_cast<QToolButton *>(widgetForAction(action));
             if (!button || button->objectName() == QStringLiteral("sessionMore")) continue;
@@ -126,6 +126,11 @@ protected:
                 ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
             if (button->toolButtonStyle() != mode) button->setToolButtonStyle(mode);
         }
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        adapt(event->size().width());
         QToolBar::resizeEvent(event);
     }
 };
@@ -816,6 +821,82 @@ void SessionWindow::updateWindowTitle()
         setWindowTitle(tr("FlpyLink 会话"));
     }
 }
+void SessionWindow::showPalette(const QList<QAction *> &localActions)
+{
+    if (!m_tabs->count() || findChild<QDialog *>(QStringLiteral("sessionPalette"))) return;
+    const auto source = m_remoteTabs.value(tabPage(activePaneIndex())).id;
+    QList<SessionPalette::Entry> entries;
+    // Use stable tab IDs and the original labels, not the current index, raw
+    // server URL, remote title escape sequences or the terminal transcript.
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        auto *page = tabPage(i);
+        const auto it = m_remoteTabs.constFind(page);
+        if (it == m_remoteTabs.cend()) continue;
+        QStringList detail{tr("标签 %1").arg(i + 1), it->protocol};
+        if (it->id == source) detail << tr("当前");
+        if (!it->active.isEmpty()) detail << tr("AI 正在操作");
+        if (const auto *ssh = qobject_cast<const SshSessionPage *>(page))
+            detail << (ssh->inputOwner() == QStringLiteral("user") ? tr("手动控制") :
+                       ssh->inputOwner() == QStringLiteral("mcp") ? tr("AI 控制") : tr("共享输入"));
+#ifdef REMMINA_HAVE_KIO
+        if (const auto *files = qobject_cast<const SftpSessionPage *>(page))
+            detail << (files->agentFileAccessAllowed() ? tr("AI 文件已授权") : tr("AI 文件未授权"));
+#endif
+        entries << SessionPalette::Entry{SessionPalette::Tab, m_tabs->tabIcon(i),
+            it->title.simplified(), detail.join(QStringLiteral("  ·  ")), it->id, {}};
+    }
+    for (auto *action : localActions) {
+        if (!action || !action->isEnabled() || !action->isVisible()) continue;
+        if ((action == m_switchPane || action == m_splitAction) &&
+            !m_splitFiles && !matchingPage(m_tabs->currentWidget())) continue;
+        const QString key = action->shortcut().toString(QKeySequence::NativeText);
+        QString label = action->text();
+        if (action == m_splitAction && m_splitFiles) label = tr("退出同屏");
+        if (action == m_sideBySide && action->isChecked()) label = tr("上下排列终端与文件");
+        entries << SessionPalette::Entry{SessionPalette::Action,
+            action->icon().isNull() ? WorkspaceIcons::icon(Glyph::Grid) : action->icon(),
+            label, key.isEmpty() ? tr("操作") : tr("操作  ·  %1").arg(key), {}, action};
+    }
+    if (currentSshPage()) {
+        // Copy-only recipes never run on selection. There is deliberately no
+        // path to submit a command, even in a manually controlled terminal.
+        auto add = [&entries](const QString &text, const QString &description) {
+            entries << SessionPalette::Entry{SessionPalette::Copy, WorkspaceIcons::icon(Glyph::Copy),
+                text, tr("复制命令  ·  %1").arg(description), text, {}};
+        };
+        add(QStringLiteral("pwd"), tr("当前位置"));
+        add(QStringLiteral("ls -lah"), tr("列出目录和隐藏文件"));
+        add(QStringLiteral("df -h ."), tr("当前分区剩余磁盘空间"));
+        add(QStringLiteral("uptime"), tr("运行时间与系统负载"));
+        add(QStringLiteral("git status --short"), tr("查看工作区改动"));
+        add(QStringLiteral("git diff --stat"), tr("汇总文件修改量"));
+    }
+    auto *palette = new SessionPalette(std::move(entries), this);
+    palette->setAttribute(Qt::WA_DeleteOnClose);
+    connect(palette, &QDialog::accepted, this, [this, palette, source] {
+        const auto *entry = palette->current();
+        if (!entry) return;
+        if (entry->kind == SessionPalette::Tab) {
+            QWidget *page = nullptr;
+            if (findTab(entry->value, &page) != this) {
+                statusBar()->showMessage(tr("该标签已关闭"), 3500);
+                return;
+            }
+            if (page == m_splitFiles || page == m_splitTerminal) focusSplitPane(page == m_splitFiles);
+            else m_tabs->setCurrentIndex(tabIndex(page));
+        } else if (entry->kind == SessionPalette::Copy) {
+            QApplication::clipboard()->setText(entry->value);
+            statusBar()->showMessage(tr("命令已复制，未发送到终端"), 3500);
+        } else if (entry->action && entry->action->isEnabled() && entry->action->isVisible() &&
+                   !source.isEmpty() && source == m_remoteTabs.value(tabPage(activePaneIndex())).id) {
+            entry->action->trigger();
+        } else {
+            statusBar()->showMessage(tr("当前标签已更改，请重新选择操作"), 3500);
+        }
+    });
+    palette->open();
+}
+
 void SessionWindow::setupMenus()
 {
     menuBar()->setNativeMenuBar(true);
@@ -1054,6 +1135,17 @@ void SessionWindow::setupMenus()
     fullscreen->setShortcut(Qt::Key_F11);
     connect(fullscreen, &QAction::triggered, this, &SessionWindow::toggleFullscreen);
 
+    auto *palette = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Grid), tr("快速切换…"));
+    palette->setObjectName(QStringLiteral("sessionQuickSwitch"));
+    palette->setIconText(tr("速切"));
+    palette->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+P")));
+    palette->setToolTip(tr("快速切换标签、搜索操作或复制命令片段 (Ctrl+Shift+P)"));
+    connect(palette, &QAction::triggered, this, [this, manager, live, zoomIn, zoomOut, fullscreen] {
+        QList<QAction *> actions{m_switchPane, m_splitAction, m_sideBySide, m_find, manager, live, fullscreen};
+        if (currentSshPage()) actions << zoomIn << zoomOut;
+        showPalette(actions);
+    });
+
     // Keep the native menu and all existing shortcuts. Only high-frequency
     // controls sit on the strip; Qt provides keyboard-accessible overflow.
     m_workspace = new WorkspaceBar(tr("会话工作区"), this);
@@ -1081,6 +1173,7 @@ void SessionWindow::setupMenus()
     sftp->setObjectName(QStringLiteral("switchSessionPane"));
     find->setObjectName(QStringLiteral("findInSession"));
     reconnect->setIconText(tr("重连"));
+    m_workspace->addAction(palette);
     m_workspace->addAction(sftp);
     m_workspace->addAction(m_splitAction);
     m_workspace->addAction(m_sideBySide);
@@ -1384,10 +1477,11 @@ void SessionWindow::updateWorkspace()
     for (auto *action : {m_switchPane, m_splitAction, m_reconnect, m_find}) {
         const bool needed = ssh || (files && paired && (action == m_switchPane || action == m_splitAction));
         if (needed && !m_workspace->actions().contains(action))
-            m_workspace->insertAction(end, action);
+            m_workspace->insertAction(action == m_switchPane || action == m_splitAction ? m_sideBySide : end, action);
         else if (!needed && m_workspace->actions().contains(action))
             m_workspace->removeAction(action);
     }
+    static_cast<WorkspaceBar *>(m_workspace)->adapt(m_workspace->width());
 }
 
 void SessionWindow::closeCurrentTab()

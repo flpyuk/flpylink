@@ -27,6 +27,7 @@
 #include <QTableView>
 #include <QTreeWidget>
 #include <QToolButton>
+#include <QMenu>
 #include <QCheckBox>
 #include <QSplitter>
 #include <QTemporaryDir>
@@ -191,6 +192,69 @@ public:
     {
         const auto selected = page.selectedRemoteUrls();
         return selected.size() == 1 && selected.first().path() == path;
+    }
+
+    static bool places(SftpSessionPage &page)
+    {
+        const auto original = page.m_currentUrl;
+        const auto originalGrant = page.m_agentRoot;
+        const auto originalLocal = page.m_agentLocalRoot;
+        QMenu menu;
+        const auto fixture = [&](const QString &url) {
+            page.m_currentUrl = page.m_verifiedListing = QUrl(url);
+            page.populatePlaces(&menu);
+        };
+        fixture(QStringLiteral("sftp://dev@example.invalid/工作区/assets/"));
+        menu.actions().constFirst()->trigger();
+        if (page.m_places.size() != 1 || page.m_places.first().path() != QStringLiteral("/工作区/assets"))
+            return false;
+        fixture(QStringLiteral("sftp://dev@example.invalid/工作区/assets/"));
+        const auto parents = menu.actions();
+        if (parents.size() != 6 || parents.at(4)->text() != QStringLiteral("/工作区") ||
+            parents.at(5)->text() != QStringLiteral("/") || parents.at(2)->isEnabled()) return false;
+        for (const auto *action : parents)
+            if (action->text().contains(QStringLiteral("example.invalid"))) return false;
+
+        // A pending redirect or unsent address-bar value cannot change the
+        // location selected on menu open. Never store unverified endpoints.
+        page.m_currentUrl = QUrl(QStringLiteral("sftp://other.invalid/new"));
+        parents.at(4)->trigger();
+        parents.at(0)->trigger();
+        if (page.m_places.size() != 1 || page.m_currentUrl.host() != QStringLiteral("other.invalid"))
+            return false;
+        for (const auto &url : {QStringLiteral("sftp://demo.invalid/other?query=fixture"),
+                                QStringLiteral("sftp://demo.invalid/other#test"),
+                                QStringLiteral("sftp://demo.invalid")}) {
+            fixture(url);
+            if (menu.actions().first()->isEnabled()) return false;
+        }
+        fixture(QStringLiteral("sftp://other.invalid/elsewhere"));
+        for (const auto *action : menu.actions())
+            if (action->text().contains(QStringLiteral("assets"))) return false;
+        page.m_address->setModified(true);
+        page.togglePlace();
+        page.m_address->setModified(false);
+        if (page.m_places.size() != 1) return false;
+        for (int i = 0; i < 17; ++i) {
+            fixture(QStringLiteral("sftp://dev@example.invalid/folder-%1").arg(i));
+            page.togglePlace();
+        }
+        if (page.m_places.size() != 16 || page.m_places.first().path() != QStringLiteral("/folder-16"))
+            return false;
+        page.m_places.clear();
+        page.m_verifiedListing = page.m_currentUrl = original;
+        page.togglePlace();
+        return page.m_places.size() == 1 && page.m_places.first() == original &&
+            page.m_agentRoot == originalGrant && page.m_agentLocalRoot == originalLocal;
+    }
+
+    static bool visitPlace(SftpSessionPage &page)
+    {
+        QMenu menu;
+        page.populatePlaces(&menu);
+        if (menu.actions().size() < 3 || !menu.actions().at(2)->isEnabled()) return false;
+        menu.actions().at(2)->trigger();
+        return page.m_currentUrl == page.m_places.first() && !page.agentFileAccessAllowed();
     }
 
     static bool copyPathOnly(SftpSessionPage &page, QAction *copy)
@@ -445,6 +509,36 @@ static bool downloadWorkflow(QApplication &app, SftpSessionPage &page, const QSt
                QStringLiteral("cancelled") && noStaging(revoked);
 }
 
+static bool loopbackPages(QApplication &app, SftpSessionPage &page)
+{
+    QSet<QString> missing;
+    for (int i = 0; i < 391; ++i) missing.insert(QStringLiteral("页面 %1 #.html").arg(i));
+    auto batch = page.agentFileOperation(QStringLiteral("file_list"),
+        {{"remote_path", "listing"}, {"page_size", 57}});
+    const auto id = batch.value("job_id").toString();
+    if (id.isEmpty()) return false;
+    QElapsedTimer timer;
+    timer.start();
+    while (batch.value("state") == "running" && timer.elapsed() < 15000) {
+        app.processEvents();
+        QThread::msleep(5);
+        batch = page.agentFileOperation(QStringLiteral("file_status"), {{"job_id", id}});
+    }
+    for (int i = 0; i < 7; ++i) {
+        const auto entries = batch.value("entries").toArray();
+        if (!batch.value("ok").toBool() || batch.value("state") != "completed" ||
+            batch.value("job_id") != id || batch.value("total_entries").toInt() != 391 ||
+            batch.value("offset").toInt(-1) != 57 * i || entries.size() != (i < 6 ? 57 : 49)) return false;
+        for (const auto &entry : entries)
+            if (!missing.remove(entry.toObject().value("name").toString())) return false;
+        if (i == 6) return missing.isEmpty() && !batch.value("has_more").toBool() && !batch.contains("next_offset");
+        if (!batch.value("has_more").toBool() || batch.value("next_offset").toInt() != 57 * (i + 1)) return false;
+        batch = page.agentFileOperation(QStringLiteral("file_list_page"),
+            {{"job_id", id}, {"offset", batch.value("next_offset")}});
+    }
+    return false;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -506,6 +600,7 @@ int main(int argc, char **argv)
         QFile download(dest);
         if (!download.open(QIODevice::ReadOnly) || download.readAll() != "loopback deployment\n") return 43;
         download.close();
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_LISTING_FIXTURE") && !loopbackPages(app, live)) return 58;
         const int bulk = qEnvironmentVariableIntValue("FLPYLINK_TEST_TREE_FILES");
         if (bulk > 0 && !treeWorkflow(app, live, scratch.path(), QStringLiteral("tree-site"), bulk)) return 56;
         if (bulk > 0 && !downloadWorkflow(app, live, scratch.path(), QStringLiteral("tree-site"), bulk)) return 57;
@@ -725,6 +820,10 @@ int main(int argc, char **argv)
     if (!filter || !count || !copyPath || !details || !title || !summary || !location || !proxy ||
         copyPath->isEnabled() || !waitFor(QStringLiteral("5 个项目")) || !copyPath->isEnabled()) return 93;
     if (!SftpPageListingTest::copyPathOnly(page, copyPath)) return 94;
+    if (!SftpPageListingTest::places(page)) return 141;
+    SftpPageListingTest::navigate(page, emptyUrl);
+    if (!waitFor(QStringLiteral("此文件夹为空")) || !SftpPageListingTest::visitPlace(page) ||
+        !waitFor(QStringLiteral("5 个项目"))) return 142;
     app.processEvents();
     if (table->wordWrap()) return 111;
     for (int column : {1, 2}) {

@@ -133,10 +133,13 @@ public:
     QIconEngine *clone() const override { return new Engine(m_glyph); }
     void paint(QPainter *p, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
     {
-        const auto group = mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active;
         const auto role = mode == QIcon::Selected ? QPalette::HighlightedText
                           : state == QIcon::On ? QPalette::Highlight : QPalette::WindowText;
-        draw(*p, rect, m_glyph, QApplication::palette().color(group, role));
+        auto ink = QApplication::palette().color(QPalette::Active, role);
+        // Some dark themes still ship the light theme's near-black disabled
+        // text. Dim the active ink instead of making navigation disappear.
+        if (mode == QIcon::Disabled) ink.setAlpha(110);
+        draw(*p, rect, m_glyph, ink);
     }
     QPixmap pixmap(const QSize &s, QIcon::Mode mode, QIcon::State state) override
     {
