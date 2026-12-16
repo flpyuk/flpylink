@@ -7,6 +7,7 @@ class QAction;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QToolButton;
 
 // This widget only handles UTF-8 bytes and a private, non-executable draft.
 // It has no transport, credentials, HTML renderer or external program hooks.
@@ -35,6 +36,10 @@ private:
     void requestUpload();
     void updateState();
     void findText(bool backwards);
+    QString currentText() const;
+    void replaceText(bool all);
+    void goToLine();
+    void compareDraft();
     void showFind();
     void hideFind();
 
@@ -42,6 +47,11 @@ private:
     QPlainTextEdit *m_text = nullptr;
     QWidget *m_findBar = nullptr;
     QLineEdit *m_search = nullptr;
+    QToolButton *m_case = nullptr;
+    QWidget *m_replaceBar = nullptr;
+    QLineEdit *m_replacement = nullptr;
+    QAction *m_compare = nullptr;
+    QString m_syncedText;
     QLabel *m_match = nullptr;
     QLabel *m_state = nullptr;
     QLabel *m_position = nullptr;
