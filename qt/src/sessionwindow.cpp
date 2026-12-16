@@ -372,6 +372,22 @@ bool SessionWindow::attachTab(const QString &id)
     return true;
 }
 
+bool SessionWindow::revokeTabFileAccess(const QString &id)
+{
+#ifdef REMMINA_HAVE_KIO
+    QWidget *page = nullptr;
+    auto *window = findTab(id, &page);
+    auto *files = qobject_cast<SftpSessionPage *>(page);
+    if (!window || !files || !files->agentFileAccessAllowed()) return false;
+    if (!files->setAgentFileAccess(false)) return false;
+    window->updateWorkspace();
+    return true;
+#else
+    Q_UNUSED(id)
+    return false;
+#endif
+}
+
 bool SessionWindow::closeTabById(const QString &id)
 {
     QWidget *page = nullptr;

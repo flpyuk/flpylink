@@ -66,6 +66,7 @@ qt_add_executable(remmina-qt
     src/privateagent.cpp src/privateagent.h
     src/mainwindow.cpp
     src/mainwindow.h
+    src/sessionactivitydialog.cpp src/sessionactivitydialog.h
     src/profiledocument.cpp
     src/profiledocument.h
     src/profileeditor.cpp
@@ -699,6 +700,13 @@ if(BUILD_TESTING)
     target_include_directories(profiledocument-test PRIVATE src)
     target_link_libraries(profiledocument-test PRIVATE Qt6::Core)
     add_test(NAME profiledocument-preserves-fields COMMAND profiledocument-test)
+
+    add_executable(sessionactivitydialog-test tests/sessionactivitydialog_test.cpp
+        src/sessionactivitydialog.cpp src/sessionactivitydialog.h)
+    target_include_directories(sessionactivitydialog-test PRIVATE src)
+    target_link_libraries(sessionactivitydialog-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    add_test(NAME session-activity-ownership-ui COMMAND sessionactivitydialog-test)
+    set_tests_properties(session-activity-ownership-ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_executable(mcp-settings-ui-test tests/mcp_settings_ui_test.cpp
         src/preferencesdialog.cpp src/preferencesdialog.h

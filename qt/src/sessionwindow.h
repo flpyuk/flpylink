@@ -27,6 +27,8 @@ public:
     static QStringList agentTabs();
     static bool attachTab(const QString &tabId);
     static bool closeTabById(const QString &tabId);
+    // Native UI only: this action can revoke, never create, a grant.
+    static bool revokeTabFileAccess(const QString &tabId);
     static QString agentFileTabOperation(const QString &tabId, const QString &operation,
                                          const QString &argumentsJson);
     static void openSshSession(const RemminaProfile &profile);

@@ -13,7 +13,7 @@ required = {"remmina-mcp-stdio", "flpylink-mcp-subcommand", "remmina-mcp-remote-
             "terminal-default-is-dark", "terminal-keyboard-semantics",
             "sshagent-password-sftp-isolation", "sshagent-private-session-reuse", "ssh-askpass-wallet-persistence",
             "profileconnection-redacts-secrets", "profiledocument-preserves-fields",
-            "mcp-configuration-settings-ui", "profileeditor-protocol-tabs", "preferencesdocument-preserves-secrets"}
+            "session-activity-ownership-ui", "mcp-configuration-settings-ui", "profileeditor-protocol-tabs", "preferencesdocument-preserves-secrets"}
 tests = json.load(sys.stdin)["tests"]
 enabled = {t["name"] for t in tests if not any(
     p["name"] == "DISABLED" and p["value"] for p in t["properties"])}

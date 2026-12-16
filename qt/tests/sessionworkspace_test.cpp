@@ -564,7 +564,17 @@ int main(int argc, char **argv)
     auto *other = qobject_cast<SftpSessionPage *>(tabs->currentWidget());
     if (!other || other == files || tabs->count() != 4 || other->agentFileAccessAllowed()) return 19;
     SftpPageListingTest::seed(other);
+    const auto otherId = tabInfo(tabs->currentIndex()).value(QStringLiteral("tab_id")).toString();
+    if (!other->setAgentTransferScope(other->agentTransferCandidate(), scratch.filePath(QStringLiteral("upload"))))
+        return 90;
     if (!SessionWindow::attachTab(fileId) || tabs->currentWidget() != files) return 20;
+    // Revoking from Activity Sessions addresses the background file tab by
+    // stable identity, not the current pane, and cannot grant anything.
+    if (SessionWindow::revokeTabFileAccess(sshId) || SessionWindow::revokeTabFileAccess(QString())
+        || !SessionWindow::revokeTabFileAccess(otherId) || SessionWindow::revokeTabFileAccess(otherId)
+        || other->agentFileAccessAllowed() || !other->agentLocalScope().isEmpty()
+        || files->agentLocalScope() != grantRoot || !files->agentFileAccessAllowed()
+        || tabs->currentWidget() != files) return 91;
     toggle->trigger();
     if (tabs->currentWidget() != ssh || split->isChecked()) return 21;
     split->trigger();
