@@ -75,14 +75,13 @@ class Release:
         tag, channel, preview = "", "candidate", 0
         if ref.startswith("refs/tags/"):
             tag = ref.removeprefix("refs/tags/")
-            release_tags = {f"v{version}-{revision}"}
-            if revision == 1:
-                release_tags.add(f"v{version}")
+            # Do not let vX.Y.Z and vX.Y.Z-1 publish equal package versions.
+            stable_tag = f"v{version}" if revision == 1 else f"v{version}-{revision}"
             rc = re.fullmatch(rf"preview-{re.escape(version)}-rc\.([1-9][0-9]{{0,3}})", tag)
             if rc:
                 channel, preview = "preview", int(rc[1])
             else:
-                require(tag in release_tags, "tag does not match the candidate version and package revision")
+                require(tag == stable_tag, "tag does not match the candidate version and package revision")
                 channel = "stable"
         commit, epoch = subprocess.check_output(
             ["git", "-C", str(root), "show", "-s", "--format=%H %ct", "HEAD"], text=True).split()
@@ -130,6 +129,29 @@ class Release:
         exact(dist / (name + ".build.json"), encode({**self.source(), "artifact": item}), record)
         return item
 
+    def internal_macos(self, dist, arch, record=False):
+        """Keep ad-hoc artifacts out of both Linux channels, even on a tag."""
+        require(self.channel == "candidate" and arch in {"arm64", "x86_64"},
+                "expected an internal single-architecture Mac candidate")
+        name = f"FlpyLink-{self.version}-macos-{arch}-internal.dmg"
+        path = dist / name
+        require(not path.is_symlink() and path.is_file() and path.stat().st_size > 512,
+                f"missing or linked {name}")
+        # A UDIF trailer is a format check only. hdiutil, codesign and the
+        # relocated Qt/KIO checks must still run on the native Mac.
+        with path.open("rb") as stream:
+            stream.seek(-512, os.SEEK_END)
+            require(stream.read(4) == b"koly", "expected a UDIF disk image")
+        digest = sha256(path)
+        exact(dist / (name + ".sha256"), f"{digest}  {name}\n".encode())
+        allowed = {name, name + ".sha256", name + ".build.json"}
+        require({item.name for item in dist.iterdir()} <= allowed, "stale internal Mac output")
+        item = {"schema": 1, **self.source(), "channel": "internal", "signing": "ad-hoc",
+                "notarized": False, "artifact": {"filename": name, "platform": "macos",
+                "architecture": arch, "size_bytes": path.stat().st_size, "sha256": digest}}
+        exact(dist / (name + ".build.json"), encode(item), record)
+        return name
+
     def bundle(self, dist, create=False):
         # Both packages and their immutable per-build records must be present
         # before any candidate is written. Do not glob until after validation.
@@ -154,10 +176,15 @@ class Release:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("plan", "record", "verify", "bundle", "assets", "dry-run", "publish"))
+    parser.add_argument("action", choices=("plan", "record", "verify", "bundle", "assets", "dry-run", "publish",
+                                           "record-macos", "verify-macos"))
     parser.add_argument("dist", nargs="?", type=Path, default=ROOT / "dist")
-    parser.add_argument("platform", choices=PLATFORMS, nargs="?")
+    parser.add_argument("platform", choices=(*PLATFORMS, "arm64", "x86_64"), nargs="?")
     args = parser.parse_args()
+    if args.action in ("record-macos", "verify-macos"):
+        candidate = Release.checkout(ref="")
+        print(candidate.internal_macos(args.dist, args.platform, args.action == "record-macos"))
+        return
     release = Release.checkout()
     if args.action == "plan":
         print(release.version, release.revision, release.commit, release.epoch, release.preview,
@@ -175,6 +202,12 @@ def main():
                 "publishing requires a matching push to the upstream tag")
         # No shell interpolation, no path from a downloaded checksum file.
         assets = [str(args.dist / name) for name in release.bundle(args.dist)]
+        # A tag could have moved while packages were being built. Check the
+        # resolved commit as well as gh's --verify-tag existence guard.
+        current = subprocess.check_output(
+            ["gh", "api", f"repos/flpyuk/flpylink/commits/{release.tag}", "--jq", ".sha"],
+            text=True).strip()
+        require(current == release.commit, "upstream tag moved after checkout")
         subprocess.run(command + assets, check=True)
     elif args.action in ("record", "verify"):
         require(args.platform, "specify a platform")

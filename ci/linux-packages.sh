@@ -58,8 +58,16 @@ build() {
     fi
 }
 
+# Mount only test sources from the package commit, never the active editor's
+# working tree or absent files from ignored folders.
+if [[ "$action" == check || "$action" == smoke || "$action" == upgrade ]]; then
+    tests="$(mktemp -d)"
+    trap 'rm -rf -- "$tests"' EXIT
+    git archive "$FLPYLINK_SOURCE_COMMIT" -- qt/CMakeLists.txt qt/tests | tar -xf - -C "$tests"
+fi
+
 smoke() {
-    local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro")
+    local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$out:/dist:ro" -v "$tests/qt:/qt:ro")
     if [[ "$1" == debian13 ]]; then
         "${run[@]}" debian:13 bash -euc '
             export DEBIAN_FRONTEND=noninteractive
@@ -93,7 +101,7 @@ upgrade() {
     [[ -f "$previous/$host" && ! -L "$previous/$host" ]] || fail "missing public baseline $host"
     local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH
                -e FLPYLINK_PREVIEW_NUMBER -e FLPYLINK_UPGRADE_CONTAINER=1
-               -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro" -v "$(realpath "$previous/$host"):$guest:ro")
+               -v "$out:/dist:ro" -v "$tests/qt:/qt:ro" -v "$(realpath "$previous/$host"):$guest:ro")
     if [[ "$1" == debian13 ]]; then
         "${run[@]}" debian:13 bash -euc '
             export DEBIAN_FRONTEND=noninteractive

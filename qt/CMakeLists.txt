@@ -30,7 +30,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEFINED ENV{FLPYLINK_SOURCE_COMMIT})
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/flpylink-source.txt"
         "commit=${source_commit}\nsource_date_epoch=${source_epoch}\nversion=${FLPYLINK_DISPLAY_VERSION}\n")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/flpylink-source.txt"
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/flpylink)
+        # Minimal Arch roots intentionally omit /usr/share/doc/* at install.
+        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/remmina-qt)
 endif()
 
 # Install macOS helpers beside the GUI executable, exactly as with the Linux

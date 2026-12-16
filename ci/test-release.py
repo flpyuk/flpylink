@@ -35,7 +35,8 @@ class Gates(unittest.TestCase):
             release.check_package(self.dist, platform, record=True)
 
     def test_routes(self):
-        stable = self.tagged(f"v{self.version}-{self.candidate.revision}")
+        suffix = "" if self.candidate.revision == 1 else f"-{self.candidate.revision}"
+        stable = self.tagged(f"v{self.version}{suffix}")
         preview = self.tagged(f"preview-{self.version}-rc.2")
         self.assertIn("~rc.2", preview.filename("debian13"))
         self.assertIn("rc2-", preview.filename("archlinux"))
@@ -52,7 +53,8 @@ class Gates(unittest.TestCase):
         self.assertEqual(preview.commit, self.candidate.commit)
 
     def test_bad_tags(self):
-        for tag in ("v9.99.987", "v" + self.version + "-0", "preview-" + self.version,
+        for tag in ("v9.99.987", "v" + self.version + "-0", "v" + self.version + "-1",
+                    "preview-" + self.version,
                     "preview-" + self.version + "-rc.0", "preview-" + self.version + "-rc.10000",
                     "preview-" + self.version + "-rc.01", "beta", "v" + self.version + "-broken"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
@@ -77,6 +79,30 @@ class Gates(unittest.TestCase):
         self.assertEqual(manifest.read_bytes(), original)
         self.assertEqual(r.bundle(self.dist), assets)
         self.assertIn(hashlib.sha256(original).hexdigest(), (self.dist / "SHA256SUMS").read_text())
+
+    def test_internal_macos_metadata_is_not_a_release(self):
+        for arch in ("arm64", "x86_64"):
+            with self.subTest(arch=arch):
+                folder = self.dist / arch
+                folder.mkdir()
+                name = f"FlpyLink-{self.version}-macos-{arch}-internal.dmg"
+                path = folder / name
+                payload = b"fixture" * 100 + b"koly" + bytes(508)
+                path.write_bytes(payload)
+                (folder / (name + ".sha256")).write_text(f"{hashlib.sha256(payload).hexdigest()}  {name}\n")
+                self.assertEqual(self.candidate.internal_macos(folder, arch, record=True), name)
+                manifest = json.loads((folder / (name + ".build.json")).read_text())
+                self.assertEqual(manifest["channel"], "internal")
+                self.assertEqual(manifest["source_commit"], self.candidate.commit)
+                self.assertFalse(manifest["notarized"])
+                self.assertEqual(self.candidate.internal_macos(folder, arch), name)
+                with self.assertRaises(ValueError):
+                    self.tagged(f"preview-{self.version}-rc.1").internal_macos(folder, arch)
+                with self.assertRaises(ValueError):
+                    self.candidate.bundle(folder)
+                path.write_bytes(b"invalid" * 100)
+                with self.assertRaises(ValueError):
+                    self.candidate.internal_macos(folder, arch)
 
     def test_mixed_source_commits(self):
         r = self.candidate

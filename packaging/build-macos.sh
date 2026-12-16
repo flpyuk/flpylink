@@ -22,6 +22,12 @@ export LC_ALL=en_US.UTF-8
 export PYTHONNOUSERSITE=1
 fail() { echo "macOS build: $*" >&2; exit 1; }
 
+# A DMG is always internal. Do not mix stale images or mislabel uncommitted code.
+[[ -z "$(ls -A "$out")" ]] || fail "choose an empty output directory"
+[[ -z "$(git -C "$repo" status --porcelain --untracked-files=normal)" ]] || fail "commit all source changes first"
+commit="$(git -C "$repo" rev-parse HEAD)"
+unset FLPYLINK_PREVIEW_NUMBER
+
 tool() {
     local f
     for f in "$prefix/bin/$1" "$prefix/libexec/$1" "$prefix/libexec/qt6/$1" "$prefix/libexec/kf6/$1"; do
@@ -91,6 +97,7 @@ cp -L "$lftp" "$bin/lftp"
 cp "$repo/packaging/flpylink-bus.conf" "$resources/"
 cp "$repo/LICENSE" "$resources/FlpyLink-LICENSE.txt"
 cp "$repo/docs/MCP.md" "$resources/MCP.md"
+printf 'commit=%s\n' "$commit" > "$resources/flpylink-source.txt"
 
 icons="$state/FlpyLink.iconset"
 mkdir -p "$icons"
@@ -145,4 +152,7 @@ hdiutil create -quiet -volname FlpyLink -format UDZO -srcfolder "$stage" "$state
 hdiutil verify "$state/$dmg"
 mv "$state/$dmg" "$out/"
 (cd "$out" && shasum -a 256 "$dmg" > "$dmg.sha256" && shasum -a 256 -c "$dmg.sha256")
+[[ "$(git -C "$repo" rev-parse HEAD)" == "$commit" ]] || fail "source changed during build"
+git -C "$repo" diff --quiet "$commit" -- || fail "tracked files changed during build"
+python3 "$repo/ci/release.py" record-macos "$out" "$arch"
 printf '%s\n' "$out/$dmg"

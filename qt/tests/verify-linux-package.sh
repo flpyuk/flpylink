@@ -38,7 +38,9 @@ actual="$(QT_QPA_PLATFORM=offscreen "$bin/flpylink" --version)"
 if [[ -n "${FLPYLINK_SOURCE_COMMIT:-}" ]]; then
     printf 'commit=%s\nsource_date_epoch=%s\nversion=%s\n' \
         "$FLPYLINK_SOURCE_COMMIT" "${SOURCE_DATE_EPOCH:?expected build epoch}" "$version" |
-        diff -u "$prefix/share/doc/flpylink/flpylink-source.txt" - || fail "wrong packaged revision"
+        python3 -c 'from pathlib import Path; import sys
+sys.exit(Path(sys.argv[1]).read_bytes() != sys.stdin.buffer.read())' \
+        "$lib/flpylink-source.txt" || fail "wrong packaged revision"
 fi
 export FLPYLINK_PACKAGE_VERSION="$version"
 python3 "$tests/mcp_stdio_test.py" "$bin/flpylink" mcp
