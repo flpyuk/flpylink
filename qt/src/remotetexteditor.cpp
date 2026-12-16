@@ -417,25 +417,44 @@ RemoteTextEditor::RemoteTextEditor(QWidget *parent)
     m_text->setFocus();
 }
 
-bool RemoteTextEditor::load(const QString &name, const QString &destination, const QByteArray &bytes, QString *error)
+bool RemoteTextEditor::decodeText(const QByteArray &bytes, QString &text, bool &bom, bool &crlf, QString *error)
 {
     auto fail = [error](const QString &message) {
         if (error) *error = message;
         return false;
     };
-    if (!m_remoteHash.isEmpty()) return fail(tr("此编辑器已打开文件。"));
     if (bytes.size() > MaxBytes) return fail(tr("内置编辑器仅支持 1 MiB 以内的纯文本。"));
-    m_bom = bytes.startsWith("\xef\xbb\xbf");
-    const QByteArray raw = bytes.mid(m_bom ? 3 : 0);
-    QString text = QString::fromUtf8(raw);
+    bom = bytes.startsWith("\xef\xbb\xbf");
+    const QByteArray raw = bytes.mid(bom ? 3 : 0);
+    text = QString::fromUtf8(raw);
     if (text.toUtf8() != raw) return fail(tr("不是有效的 UTF-8 文件；请下载后用合适的应用查看。"));
-    m_crlf = text.contains(QStringLiteral("\r\n"));
-    if (m_crlf) {
+    crlf = text.contains(QStringLiteral("\r\n"));
+    if (crlf) {
         if (text.count('\n') != text.count(QStringLiteral("\r\n")))
             return fail(tr("文件包含混合换行符，已停止以保留原格式。"));
         text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     }
     if (!suitableText(text)) return fail(tr("文件含二进制数据、特殊换行或超长文本，无法安全编辑。"));
+    return true;
+}
+
+QString RemoteTextEditor::textFormat(const QString &text, bool bom, bool crlf)
+{
+    const auto encoding = bom ? QStringLiteral("UTF-8 BOM") : QStringLiteral("UTF-8");
+    const auto lines = !text.contains(QLatin1Char('\n')) ? tr("无换行")
+                     : crlf ? QStringLiteral("CRLF") : QStringLiteral("LF");
+    return encoding + QStringLiteral(" / ") + lines;
+}
+
+bool RemoteTextEditor::load(const QString &name, const QString &destination, const QByteArray &bytes, QString *error)
+{
+    const auto fail = [error](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!m_remoteHash.isEmpty()) return fail(tr("此编辑器已打开文件。"));
+    QString text;
+    if (!decodeText(bytes, text, m_bom, m_crlf, error)) return false;
     if (!m_directory.isValid() || !writeDraft(bytes)) return fail(tr("无法创建本地临时草稿。"));
     m_remoteHash = m_draftHash;
     m_destination = destination;
@@ -699,7 +718,46 @@ void RemoteTextEditor::goToLine()
     m_text->setFocus();
 }
 
+bool RemoteTextEditor::confirmChangedFile(const QString &name, const QByteArray &bytes)
+{
+    if (!m_busy) return false;
+    QString server, error;
+    bool bom = false, crlf = false;
+    if (!decodeText(bytes, server, bom, crlf, &error)) {
+        // A text file may have been replaced with a binary or unsupported format.
+        // Never allow an unreadable conflict to be overwritten from this editor.
+        finishUpload(false, tr("远端已变化，未覆盖。%1").arg(error));
+        return false;
+    }
+
+    QMessageBox conflict(QMessageBox::Warning, tr("远端文件已改变"),
+        tr("%1 自上次同步后已有变化。覆盖会丢失这段时间的远端修改。").arg(name),
+        QMessageBox::Yes | QMessageBox::No, this);
+    conflict.setTextFormat(Qt::PlainText);
+    auto *review = conflict.addButton(tr("对比远端…"), QMessageBox::ActionRole);
+    review->setObjectName(QStringLiteral("reviewRemoteConflict"));
+    auto *overwrite = conflict.button(QMessageBox::Yes);
+    overwrite->setText(tr("仍要覆盖"));
+    // Avoid a green acceptance glyph on the destructive choice.
+    overwrite->setIcon(QIcon());
+    auto *cancel = conflict.button(QMessageBox::No);
+    cancel->setText(tr("取消"));
+    cancel->setIcon(QIcon());
+    conflict.setDefaultButton(QMessageBox::No);
+    conflict.exec();
+    if (conflict.clickedButton() == overwrite) return true;
+    finishUpload(false, tr("未覆盖远端，草稿仍保留。"));
+    if (conflict.clickedButton() == review)
+        compareAgainst(server, textFormat(server, bom, crlf));
+    return false;
+}
+
 void RemoteTextEditor::compareDraft()
+{
+    compareAgainst(m_syncedText);
+}
+
+void RemoteTextEditor::compareAgainst(const QString &before, const QString &remoteFormat)
 {
     if (m_busy) return;
     const QString current = currentText();
@@ -707,11 +765,13 @@ void RemoteTextEditor::compareDraft()
         m_state->setText(tr("无法对比：文本过大或包含超长行。"));
         return;
     }
-    const auto report = DraftChanges::compare(m_syncedText, current);
+    const bool remote = !remoteFormat.isEmpty();
+    const auto draftFormat = textFormat(current, m_bom, m_crlf);
+    const auto report = DraftChanges::compare(before, current);
     const int count = int(report.changes.size());
     QDialog preview(this);
     preview.setObjectName(QStringLiteral("remoteDraftComparison"));
-    preview.setWindowTitle(tr("对比草稿 · FlpyLink"));
+    preview.setWindowTitle(remote ? tr("对比远端 · FlpyLink") : tr("对比草稿 · FlpyLink"));
     preview.resize(qBound(360, width(), 1220), qMax(390, height()));
     auto *layout = new QVBoxLayout(&preview);
     layout->setContentsMargins(14, 12, 14, 12);
@@ -790,12 +850,17 @@ void RemoteTextEditor::compareDraft()
         columns->addWidget(pane);
         return Pane{view, range};
     };
-    const auto left = panel(tr("上次同步"), m_syncedText, QStringLiteral("comparisonSnapshot"), true);
+    const auto left = panel(remote ? tr("远端快照") : tr("上次同步"), before,
+                            QStringLiteral("comparisonSnapshot"), true);
     const auto right = panel(tr("当前草稿"), current, QStringLiteral("comparisonDraft"), false);
 
-    auto *note = new QLabel(report.grouped
-        ? tr("大幅修改已按范围合并，可能包含未改动的行。仅对比本地快照，未读取远程文件。")
-        : tr("仅对比上次同步的本地快照，未重新读取远程文件。"), &preview);
+    auto explanation = remote
+        ? tr("远端：%1　草稿：%2。已停止上传，再次上传时会重新核对远端。").arg(remoteFormat, draftFormat)
+        : tr("仅对比上次同步的本地快照，未重新读取远程文件。");
+    if (report.grouped)
+        explanation.prepend(tr("大幅修改已按范围合并，可能包含未改动的行。"));
+    auto *note = new QLabel(explanation, &preview);
+    note->setTextFormat(Qt::PlainText);
     note->setObjectName(QStringLiteral("comparisonNote"));
     note->setWordWrap(true);
     layout->addWidget(note);
@@ -853,7 +918,8 @@ void RemoteTextEditor::compareDraft()
     };
     const auto navigate = [&](int step) {
         if (count == 0) {
-            position->setText(tr("内容相同"));
+            position->setText(remote && remoteFormat != draftFormat
+                ? tr("仅格式不同") : tr("内容相同"));
             return;
         }
         index = (index + step + count) % count;

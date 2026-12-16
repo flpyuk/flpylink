@@ -151,10 +151,24 @@ public:
         if (!editor->pending() || contents() != "start" || !page.m_textJobs.isEmpty()) return false;
         // A same-size edit with the same timestamp must still trigger a conflict.
         if (!write("other")) return false;
-        int confirmed = 0, conflicts = 0;
+        int confirmed = 0, conflicts = 0, reviewed = 0;
+        const auto initialHash = editor->remoteHash();
         QTimer responder;
         QObject::connect(&responder, &QTimer::timeout, &page, [&] {
-            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (dialog->objectName() == QStringLiteral("remoteDraftComparison")) {
+                auto *left = dialog->findChild<QPlainTextEdit *>(QStringLiteral("comparisonSnapshot"));
+                auto *right = dialog->findChild<QPlainTextEdit *>(QStringLiteral("comparisonDraft"));
+                auto *note = dialog->findChild<QLabel *>(QStringLiteral("comparisonNote"));
+                if (!left || !right || !note || editor->busy() || !left->isReadOnly() || !right->isReadOnly() ||
+                    left->toPlainText() != QStringLiteral("other") || right->toPlainText() != QStringLiteral("start draft") ||
+                    !note->text().contains(QStringLiteral("已停止上传")) || contents() != "other")
+                    qFatal("conflict comparison used the wrong bytes or started a write");
+                ++reviewed;
+                return dialog->reject();
+            }
+            auto *box = qobject_cast<QMessageBox *>(dialog);
             if (!box) return;
             if (box->objectName() == QStringLiteral("confirmRemoteTextUpload")) {
                 ++confirmed;
@@ -162,7 +176,13 @@ public:
                     if (box->buttonRole(button) == QMessageBox::AcceptRole) return button->click();
             } else if (box->standardButtons() & QMessageBox::No) {
                 ++conflicts;
-                if (conflicts == 2 && !write("third")) qFatal("fixture write failed");
+                if (box->defaultButton() != box->button(QMessageBox::No)) qFatal("unsafe conflict default");
+                if (conflicts == 2) {
+                    auto *review = box->findChild<QPushButton *>(QStringLiteral("reviewRemoteConflict"));
+                    if (!review) qFatal("missing conflict review");
+                    return review->click();
+                }
+                if (conflicts == 3 && !write("third")) qFatal("fixture write failed");
                 return box->button(conflicts == 1 ? QMessageBox::No : QMessageBox::Yes)->click();
             }
             box->reject();
@@ -171,9 +191,18 @@ public:
         upload->trigger();
         if (!wait() || confirmed != 1 || conflicts != 1 || contents() != "other" || !editor->pending()) return false;
         upload->trigger();
-        if (!wait() || confirmed != 2 || conflicts != 2 || contents() != "third" || !editor->pending()) return false;
+        if (!wait() || confirmed != 2 || conflicts != 2 || reviewed != 1 || contents() != "other" ||
+            !editor->pending() || editor->busy() || editor->remoteHash() != initialHash) return false;
+        const QByteArray binary("b\0n", 3);
+        if (!write(binary)) return false;
         upload->trigger();
-        if (!wait() || confirmed != 3 || conflicts != 3 || contents() != "start draft" || editor->pending()) return false;
+        if (!wait() || confirmed != 3 || conflicts != 2 || contents() != binary || !editor->pending() ||
+            editor->busy() || !write("other")) return false;
+        // Reviewing a snapshot must not mark it synced or bypass the next hash check.
+        upload->trigger();
+        if (!wait() || confirmed != 4 || conflicts != 3 || contents() != "third" || !editor->pending()) return false;
+        upload->trigger();
+        if (!wait() || confirmed != 5 || conflicts != 4 || contents() != "start draft" || editor->pending()) return false;
         responder.stop();
         if (!page.closeTextEditors() || page.hasTextEditors()) return false;
         if (!write(QByteArray("bad\0",4))) return false;

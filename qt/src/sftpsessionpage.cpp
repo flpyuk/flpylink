@@ -2070,16 +2070,7 @@ void SftpSessionPage::textFileReady(const QUrl &url, RemoteTextEditor *editor, c
         return;
     }
     if (confirmedHash.isEmpty() && editor->remoteHash() != actual) {
-        QMessageBox conflict(QMessageBox::Warning, tr("远端文件已改变"),
-            tr("远端的 %1 已不是打开时的版本。仍要覆盖该文件吗？").arg(name),
-            QMessageBox::Yes | QMessageBox::No, editor);
-        conflict.setTextFormat(Qt::PlainText);
-        conflict.setDefaultButton(QMessageBox::No);
-        if (conflict.exec() != QMessageBox::Yes) {
-            editor->finishUpload(false, tr("已取消覆盖，草稿仍保留。"));
-            return;
-        }
-        readTextFile(url, editor, actual);
+        if (editor->confirmChangedFile(name, bytes)) readTextFile(url, editor, actual);
         return;
     }
 

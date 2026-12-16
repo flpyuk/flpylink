@@ -19,6 +19,9 @@ public:
     bool load(const QString &name, const QString &destination, const QByteArray &bytes, QString *error);
     QString draftPath() const;
     bool confirmedBytes(QByteArray *out) const;
+    // Callee ends the pending upload on review, cancellation or invalid data.
+    // On true the transport must revalidate the shown bytes before writing.
+    bool confirmChangedFile(const QString &name, const QByteArray &bytes);
     QByteArray remoteHash() const { return m_remoteHash; }
     bool pending() const;
     bool busy() const { return m_busy; }
@@ -39,7 +42,10 @@ private:
     QString currentText() const;
     void replaceText(bool all);
     void goToLine();
+    static bool decodeText(const QByteArray &bytes, QString &text, bool &bom, bool &crlf, QString *error);
+    static QString textFormat(const QString &text, bool bom, bool crlf);
     void compareDraft();
+    void compareAgainst(const QString &before, const QString &remoteFormat = {});
     void showFind();
     void hideFind();
 

@@ -321,8 +321,29 @@ int main(int argc, char **argv)
     send->trigger();
     if (uploads != 1 || !editor.busy() || !text->isReadOnly() || editor.close() || all->isEnabled() ||
         compare->isEnabled()) return 14;
-    editor.finishUpload(false);
-    if (!editor.pending() || text->isReadOnly()) return 15;
+    const auto syncedHash = editor.remoteHash();
+    QByteArray formatOnly = bytes.mid(3) + "\r\n";
+    formatOnly.replace("\r\n", "\n");
+    bool inspected = false;
+    QTimer::singleShot(0, &editor, [&] {
+        auto *box = qobject_cast<QMessageBox *>(app.activeModalWidget());
+        auto *button = box ? box->findChild<QPushButton *>("reviewRemoteConflict") : nullptr;
+        if (!button || box->defaultButton() != box->button(QMessageBox::No)) qFatal("unsafe conflict dialog");
+        QTimer::singleShot(10, &editor, [&] {
+            auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+            if (!dialog || editor.busy() || uploads != 1) qFatal("unexpected upload");
+            auto *position = dialog->findChild<QLabel *>("comparisonPosition");
+            auto *note = dialog->findChild<QLabel *>("comparisonNote");
+            if (!position || position->text() != "仅格式不同" || !note ||
+                !note->text().contains("UTF-8 / LF") || !note->text().contains("UTF-8 BOM / CRLF"))
+                qFatal("format-only conflict was hidden");
+            inspected = true;
+            dialog->reject();
+        });
+        button->click();
+    });
+    if (editor.confirmChangedFile(name, formatOnly) || !inspected || editor.remoteHash() != syncedHash ||
+        editor.busy() || !editor.pending() || text->isReadOnly() || !send->isEnabled()) return 15;
     answer(QMessageBox::AcceptRole);
     send->trigger();
     editor.finishUpload(true);
