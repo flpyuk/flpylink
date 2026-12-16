@@ -17,6 +17,9 @@
 #include "rdpsessionpage.h"
 #endif
 
+#include "workspaceicons.h"
+#include "workspacechrome.h"
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -40,6 +43,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QStatusBar>
+#include <QResizeEvent>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
@@ -52,7 +56,90 @@
 #include <QSplitter>
 #include <QTableView>
 
+using WorkspaceIcons::Glyph;
+
 namespace {
+// Retain QTabWidget's native ordering, accessibility, close signals and drag
+// machinery. Only customize the paint of its existing close controls.
+class WorkspaceTabs final : public QTabWidget {
+public:
+    explicit WorkspaceTabs(QWidget *parent) : QTabWidget(parent)
+    {
+        tabBar()->setExpanding(false);
+        tabBar()->setDrawBase(false);
+        tabBar()->setStyleSheet(QStringLiteral(
+            "QTabBar { background: palette(alternate-base); }"
+            "QTabBar::tab { background: transparent; padding: 8px 11px;"
+            " margin: 3px 2px 0px 2px; border: 0px; border-top-left-radius: 7px;"
+            " border-top-right-radius: 7px; border-bottom: 2px solid transparent; }"
+            "QTabBar::tab:hover { background: palette(window); }"
+            "QTabBar::tab:selected { background: palette(base); border-bottom-color: palette(highlight); }"));
+    }
+
+protected:
+    void tabInserted(int index) override
+    {
+        QTabWidget::tabInserted(index);
+        for (auto side : {QTabBar::LeftSide, QTabBar::RightSide}) {
+            if (auto *button = tabBar()->tabButton(index, side)) {
+                button->setAccessibleName(tr("关闭标签页"));
+                button->installEventFilter(this);
+            }
+        }
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        auto *button = qobject_cast<QAbstractButton *>(watched);
+        if (!button || event->type() != QEvent::Paint || button->parentWidget() != tabBar())
+            return QTabWidget::eventFilter(watched, event);
+        QPainter p(button);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (button->underMouse() || button->hasFocus()) {
+            auto tint = button->palette().color(QPalette::Text);
+            tint.setAlpha(32);
+            p.setPen(Qt::NoPen);
+            p.setBrush(tint);
+            p.drawRoundedRect(button->rect(), 5, 5);
+        }
+        WorkspaceIcons::draw(p, button->rect(), Glyph::Close, button->palette().color(QPalette::Text));
+        return true;
+    }
+};
+
+class WorkspaceBar final : public QToolBar {
+public:
+    using QToolBar::QToolBar;
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        const auto width = event->size().width();
+        const bool narrow = width < qMax(900, fontMetrics().height() * 52);
+        for (auto *action : actions()) {
+            auto *button = qobject_cast<QToolButton *>(widgetForAction(action));
+            if (!button || button->objectName() == QStringLiteral("sessionMore")) continue;
+            const auto key = action->objectName();
+            const bool status = key == QStringLiteral("sessionInputStatus") ||
+                                key == QStringLiteral("allowAgentFileTransfer") ||
+                                key == QStringLiteral("splitFileGrantStatus");
+            const auto mode = narrow && (!status || (width < 590 && key == QStringLiteral("splitFileGrantStatus")))
+                ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
+            if (button->toolButtonStyle() != mode) button->setToolButtonStyle(mode);
+        }
+        QToolBar::resizeEvent(event);
+    }
+};
+
+bool roomForColumns(const QSplitter *splitter)
+{
+    return splitter->width() >= qMax(920, splitter->fontMetrics().height() * 48);
+}
+
+QString splitRatioKey(bool columns)
+{
+    return columns ? QStringLiteral("frontend/splitColumnShare") : QStringLiteral("frontend/splitRowShare");
+}
+
 QList<SessionWindow *> &allSessionWindows()
 {
     static QList<SessionWindow *> windows;
@@ -464,7 +551,7 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
     allSessionWindows().append(this);
     setWindowIcon(qApp->windowIcon());
     resize(1100, 760);
-    m_tabs = new QTabWidget(this);
+    m_tabs = new WorkspaceTabs(this);
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
     m_tabs->setDocumentMode(true);
@@ -475,6 +562,10 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
     m_workspaceSplit->setChildrenCollapsible(false);
     m_workspaceSplit->setHandleWidth(qMax(5, m_workspaceSplit->handleWidth()));
     m_workspaceSplit->addWidget(m_tabs);
+    connect(m_workspaceSplit, &QSplitter::splitterMoved, this, [this] {
+        if (!m_changingSplit) rememberSplitLayout();
+    });
+    m_workspaceSplit->installEventFilter(this);
     setCentralWidget(m_workspaceSplit);
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
         if (!m_splitFiles || !now || m_changingSplit) return;
@@ -507,6 +598,17 @@ SessionWindow::SessionWindow(QString registryKey, QWidget *parent)
 
 bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_workspaceSplit && event->type() == QEvent::Resize &&
+        m_splitFiles && m_sideBySide && !m_changingSplit) {
+        // Keep the preferred orientation, but never force a 300px-wide file
+        // browser on a small display. Reflow when there is room again.
+        const bool available = roomForColumns(m_workspaceSplit);
+        m_sideBySide->setEnabled(available);
+        if ((m_workspaceSplit->orientation() == Qt::Horizontal) != (available && m_sideBySide->isChecked())) {
+            const QScopedValueRollback<bool> changing(m_changingSplit, true);
+            applySplitLayout();
+        }
+    }
     if (m_tabs && watched == m_tabs->tabBar()) {
         if (event->type() == QEvent::MouseButtonRelease) {
             const auto *mouse = static_cast<QMouseEvent *>(event);
@@ -545,7 +647,7 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
     const QString id = page->agentSessionId();
     SessionManager::instance().add(id, this, page);
     connect(page, &QObject::destroyed, [id] { SessionManager::instance().remove(id); });
-    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("utilities-terminal")),
+    const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Terminal),
                                      page->displayName());
     registerRemoteTab(page, QStringLiteral("SSH"), id);
     if (page->agentOrigin()) pulseTabActivity(page);
@@ -600,7 +702,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
         }
     }
     auto *page = new SftpSessionPage(profile, m_tabs);
-    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("folder-remote")),
+    const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Files),
                                      page->displayName());
     registerRemoteTab(page, profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
         ? QStringLiteral("FTP") : QStringLiteral("SFTP"));
@@ -627,7 +729,7 @@ void SessionWindow::addSftpSession(const RemminaProfile &, bool, const QString &
 void SessionWindow::addVncSession(const RemminaProfile &profile)
 {
     auto *page = new VncSessionPage(profile, m_tabs);
-    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("preferences-desktop-display")),
+    const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Desktop),
                                      page->displayName());
     registerRemoteTab(page, QStringLiteral("VNC"));
     m_tabs->setCurrentIndex(index);
@@ -645,7 +747,7 @@ void SessionWindow::addVncSession(const RemminaProfile &) {}
 void SessionWindow::addRdpSession(const RemminaProfile &profile)
 {
     auto *page = new RdpSessionPage(profile, m_tabs);
-    const int index = m_tabs->addTab(page, QIcon::fromTheme(QStringLiteral("computer")),
+    const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Desktop),
                                      page->displayName());
     registerRemoteTab(page, QStringLiteral("RDP"));
     m_tabs->setCurrentIndex(index);
@@ -735,13 +837,13 @@ void SessionWindow::setupMenus()
     connect(m_fileMenu->addAction(QIcon::fromTheme("edit-delete"), tr("删除")),
             &QAction::triggered, this, &SessionWindow::sftpDeleteSelected);
     m_fileMenu->addSeparator();
-    connect(m_fileMenu->addAction(QIcon::fromTheme("view-refresh"), tr("刷新")),
+    connect(m_fileMenu->addAction(WorkspaceIcons::icon(Glyph::Refresh), tr("刷新")),
             &QAction::triggered, this, &SessionWindow::reconnectCurrent);
 #ifdef REMMINA_HAVE_KIO
     m_fileMenu->addSeparator();
     auto *transfer = m_fileMenu->addAction(tr("允许 AI 传输文件…"));
     m_transfer = transfer;
-    transfer->setIcon(QIcon::fromTheme(QStringLiteral("security-medium")));
+    transfer->setIcon(WorkspaceIcons::icon(Glyph::Shield));
     transfer->setObjectName(QStringLiteral("allowAgentFileTransfer"));
     auto *revoke = m_fileMenu->addAction(tr("撤销 AI 文件传输权限"));
     revoke->setObjectName(QStringLiteral("revokeAgentFileTransfer"));
@@ -869,21 +971,33 @@ void SessionWindow::setupMenus()
     clone->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")));
     connect(clone, &QAction::triggered, this, &SessionWindow::cloneCurrentSession);
     sessionMenu->addSeparator();
-    auto *reconnect = sessionMenu->addAction(QIcon::fromTheme("view-refresh"), tr("重新连接"));
+    auto *reconnect = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Refresh), tr("重新连接"));
     m_reconnect = reconnect;
     reconnect->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+R")));
     connect(reconnect, &QAction::triggered, this, &SessionWindow::reconnectCurrent);
-    auto *sftp = sessionMenu->addAction(QIcon::fromTheme("folder-remote"), tr("打开远程文件"));
+    auto *sftp = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Files), tr("打开远程文件"));
     m_switchPane = sftp;
     sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     connect(sftp, &QAction::triggered, this, &SessionWindow::openCurrentSftp);
-    m_splitAction = sessionMenu->addAction(QIcon::fromTheme(QStringLiteral("view-split-top-bottom")),
+    m_splitAction = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Rows),
                                             tr("同屏显示终端与文件"));
     m_splitAction->setObjectName(QStringLiteral("splitSession"));
     m_splitAction->setCheckable(true);
     connect(m_splitAction, &QAction::triggered, this, &SessionWindow::toggleSplit);
+    m_sideBySide = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Columns), tr("左右排列终端与文件"));
+    m_sideBySide->setObjectName(QStringLiteral("sessionSideBySide"));
+    m_sideBySide->setCheckable(true);
+    m_sideBySide->setChecked(QSettings().value(QStringLiteral("frontend/sideBySide"), false).toBool());
+    m_sideBySide->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")));
+    m_sideBySide->setVisible(false);
+    connect(m_sideBySide, &QAction::toggled, this, [this](bool columns) {
+        rememberSplitLayout();
+        QSettings().setValue(QStringLiteral("frontend/sideBySide"), columns);
+        applySplitLayout();
+        updateWorkspace();
+    });
 #ifdef REMMINA_HAVE_KIO
-    m_directoryPreview = sessionMenu->addAction(QIcon::fromTheme(QStringLiteral("folder-sync")),
+    m_directoryPreview = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Folder),
                                                tr("跟随终端目录（只读预览）"));
     m_directoryPreview->setObjectName(QStringLiteral("followDirectoryPreview"));
     m_directoryPreview->setCheckable(true);
@@ -923,7 +1037,7 @@ void SessionWindow::setupMenus()
     m_paste = paste;
     paste->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
     connect(paste, &QAction::triggered, this, &SessionWindow::pasteCurrent);
-    auto *find = editMenu->addAction(QIcon::fromTheme("edit-find"), tr("查找…"));
+    auto *find = editMenu->addAction(WorkspaceIcons::icon(Glyph::Search), tr("查找…"));
     m_find = find;
     find->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
     connect(find, &QAction::triggered, this, &SessionWindow::findCurrent);
@@ -942,18 +1056,25 @@ void SessionWindow::setupMenus()
 
     // Keep the native menu and all existing shortcuts. Only high-frequency
     // controls sit on the strip; Qt provides keyboard-accessible overflow.
-    m_workspace = addToolBar(tr("会话工作区"));
+    m_workspace = new WorkspaceBar(tr("会话工作区"), this);
+    addToolBar(m_workspace);
     m_workspace->setObjectName(QStringLiteral("sessionWorkspace"));
+    WorkspaceChrome::toolbar(m_workspace);
     m_workspace->setMovable(false);
     m_workspace->setFloatable(false);
     m_workspace->setContextMenuPolicy(Qt::PreventContextMenu);
     m_workspace->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_workspace->setIconSize(QSize(18, 18));
     m_workspace->setContentsMargins(6, 1, 6, 1);
-    m_input = m_workspace->addAction(QIcon::fromTheme(QStringLiteral("utilities-terminal")), tr("终端"));
+    m_input = m_workspace->addAction(WorkspaceIcons::icon(Glyph::Terminal), tr("终端"));
     m_input->setObjectName(QStringLiteral("sessionInputStatus"));
     connect(m_input, &QAction::triggered, live, &QAction::trigger);
     if (m_transfer) m_workspace->addAction(m_transfer);
+    m_splitAccessStatus = m_workspace->addAction(WorkspaceIcons::icon(Glyph::Shield), tr("文件权限"));
+    m_splitAccessStatus->setObjectName(QStringLiteral("splitFileGrantStatus"));
+    m_splitAccessStatus->setVisible(false);
+    m_splitAccessStatus->setToolTip(tr("切换到右侧或下方的文件页查看权限，不会授予访问"));
+    connect(m_splitAccessStatus, &QAction::triggered, this, [this] { focusSplitPane(true); });
     auto *space = new QWidget(m_workspace);
     space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_workspace->addWidget(space);
@@ -962,10 +1083,11 @@ void SessionWindow::setupMenus()
     reconnect->setIconText(tr("重连"));
     m_workspace->addAction(sftp);
     m_workspace->addAction(m_splitAction);
+    m_workspace->addAction(m_sideBySide);
     if (m_directoryPreview) m_workspace->addAction(m_directoryPreview);
     m_workspace->addAction(reconnect);
     m_workspace->addAction(find);
-    auto *menuAction = m_workspace->addAction(QIcon::fromTheme(QStringLiteral("application-menu")), tr("菜单"));
+    auto *menuAction = m_workspace->addAction(WorkspaceIcons::icon(Glyph::Menu), tr("菜单"));
     menuAction->setObjectName(QStringLiteral("sessionWorkspaceMenu"));
     auto *extra = qobject_cast<QToolButton *>(m_workspace->widgetForAction(menuAction));
     extra->setObjectName(QStringLiteral("sessionMore"));
@@ -1099,13 +1221,7 @@ void SessionWindow::toggleSplit()
     swapFileTab(files, m_fileSlot);
     m_workspaceSplit->addWidget(files);
     files->show();
-    const int height = m_workspaceSplit->height();
-    // Large desktop fonts consume more of the file pane's height in its
-    // path, header and queue. Leave usable file rows for the first split.
-    const int fileHeight = qBound(height * 47 / 100, files->fontMetrics().height() * 6 + 60,
-                                  height * 65 / 100);
-    m_workspaceSplit->setSizes(m_splitSizes.size() == 2 ? m_splitSizes
-        : QList<int>{height - fileHeight, fileHeight});
+    applySplitLayout();
     m_filesFocused = fromFiles;
     updateWindowTitle();
     if (fromFiles) {
@@ -1116,12 +1232,36 @@ void SessionWindow::toggleSplit()
 #endif
 }
 
+void SessionWindow::rememberSplitLayout()
+{
+    if (!m_splitFiles) return;
+    const auto parts = m_workspaceSplit->sizes();
+    if (parts.size() != 2 || parts.first() + parts.last() < 1) return;
+    const int share = parts.first() * 1000 / (parts.first() + parts.last());
+    QSettings().setValue(splitRatioKey(m_workspaceSplit->orientation() == Qt::Horizontal),
+                         qBound(200, share, 800));
+}
+
+void SessionWindow::applySplitLayout()
+{
+    if (!m_splitFiles || !m_sideBySide) return;
+    const bool columns = m_sideBySide->isChecked() && roomForColumns(m_workspaceSplit);
+    m_workspaceSplit->setOrientation(columns ? Qt::Horizontal : Qt::Vertical);
+    const int extent = columns ? m_workspaceSplit->width() : m_workspaceSplit->height();
+    if (extent < 1) return;
+    const int fileExtent = columns ? (extent * 46 / 100)
+        : qBound(extent * 47 / 100, m_splitFiles->fontMetrics().height() * 6 + 60, extent * 65 / 100);
+    const int fallback = (extent - fileExtent) * 1000 / extent;
+    const int share = qBound(200, QSettings().value(splitRatioKey(columns), fallback).toInt(), 800);
+    m_workspaceSplit->setSizes({share, 1000 - share});
+}
+
 void SessionWindow::endSplit()
 {
     if (!m_splitFiles || m_changingSplit) return;
     const QScopedValueRollback<bool> changing(m_changingSplit, true);
     if (m_directoryPreview) m_directoryPreview->setChecked(false);
-    m_splitSizes = m_workspaceSplit->sizes();
+    rememberSplitLayout();
     swapFileTab(m_fileSlot, m_splitFiles);
     m_fileSlot->deleteLater();
     m_fileSlot = nullptr;
@@ -1202,10 +1342,20 @@ void SessionWindow::updateWorkspace()
 #ifdef REMMINA_HAVE_KIO
     m_splitAction->setVisible(ssh || (files && paired));
     m_splitAction->setChecked(m_splitFiles != nullptr);
+    m_sideBySide->setVisible(m_splitFiles != nullptr);
+    m_sideBySide->setEnabled(roomForColumns(m_workspaceSplit));
+    m_sideBySide->setIconText(tr("左右"));
+    m_sideBySide->setToolTip(m_sideBySide->isChecked() ? tr("改为上下排列 (Ctrl+Shift+L)")
+                                                       : tr("改为左右排列 (Ctrl+Shift+L)"));
+    m_sideBySide->setIcon(WorkspaceIcons::icon(Glyph::Columns));
+    const auto *side = qobject_cast<SftpSessionPage *>(m_splitFiles);
+    m_splitAccessStatus->setVisible(ssh && side);
+    if (side) m_splitAccessStatus->setText(side->agentFileAccessAllowed()
+        ? tr("AI 文件已授权") : tr("AI 文件未授权"));
     const bool preview = canPreviewDirectory();
     m_directoryPreview->setVisible(preview);
     if (!preview) m_directoryPreview->setChecked(false);
-    m_splitAction->setIconText(m_splitFiles ? tr("单页") : tr("同屏"));
+    m_splitAction->setIconText(tr("同屏"));
     m_splitAction->setToolTip(m_splitFiles ? tr("只显示当前操作的标签页")
         : paired ? tr("同屏显示已打开的终端与文件") : tr("打开此连接的 SFTP 并与终端同屏显示"));
     m_transfer->setVisible(files != nullptr);
@@ -1216,8 +1366,7 @@ void SessionWindow::updateWorkspace()
         canSearch = files->metaObject()->indexOfMethod("showFileFilter()") >= 0;
     }
     m_switchPane->setVisible(ssh || files);
-    m_switchPane->setIcon(QIcon::fromTheme(ssh ? QStringLiteral("folder-remote")
-        : paired ? QStringLiteral("utilities-terminal") : QStringLiteral("view-refresh")));
+    m_switchPane->setIcon(WorkspaceIcons::icon(ssh ? Glyph::Files : paired ? Glyph::Terminal : Glyph::Refresh));
     m_switchPane->setText(ssh ? (paired ? tr("切换到文件") : tr("打开远程文件"))
         : paired ? tr("返回终端") : tr("刷新远程文件"));
     m_switchPane->setIconText(ssh ? tr("文件") : paired ? tr("终端") : tr("刷新"));

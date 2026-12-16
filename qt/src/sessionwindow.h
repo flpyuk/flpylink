@@ -58,6 +58,8 @@ private:
     int tabIndex(QWidget *page) const;
     int activePaneIndex() const;
     void toggleSplit();
+    void applySplitLayout();
+    void rememberSplitLayout();
     bool canPreviewDirectory() const;
     void endSplit();
     void swapFileTab(QWidget *from, QWidget *to);
@@ -134,7 +136,8 @@ private:
     QWidget *m_splitTerminal = nullptr;
     QWidget *m_splitFiles = nullptr;
     QWidget *m_fileSlot = nullptr;
-    QList<int> m_splitSizes;
+    QAction *m_sideBySide = nullptr;
+    QAction *m_splitAccessStatus = nullptr;
     bool m_filesFocused = false;
     bool m_changingSplit = false;
 };

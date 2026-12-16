@@ -208,6 +208,14 @@ int main(int argc, char **argv)
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
+    if (qEnvironmentVariableIntValue("FLPYLINK_TEST_WORKSPACE_DARK")) {
+        QPalette dark(QColor(48, 51, 56));
+        dark.setColor(QPalette::Base, QColor(35, 38, 42));
+        dark.setColor(QPalette::AlternateBase, QColor(56, 61, 68));
+        dark.setColor(QPalette::Highlight, QColor(82, 166, 218));
+        dark.setColor(QPalette::HighlightedText, Qt::black);
+        app.setPalette(dark);
+    }
     const int pointSize = qEnvironmentVariableIntValue("FLPYLINK_TEST_WORKSPACE_FONT_PT");
     if (pointSize > 0) {
         auto font = app.font();
@@ -365,6 +373,35 @@ int main(int argc, char **argv)
     if (!capture(QStringLiteral("-split")) || !split->isChecked()
         || area->count() != 2 || area->widget(1) != files || !ssh->isVisible()
         || !files->isVisible() || tabs->count() != 2 || files->agentLocalScope().isEmpty()) return 25;
+    auto *columns = window->findChild<QAction *>(QStringLiteral("sessionSideBySide"));
+    auto *grant = window->findChild<QAction *>(QStringLiteral("splitFileGrantStatus"));
+    if (!columns || !columns->isVisible() || columns->isChecked() || !grant || !grant->isVisible() ||
+        !grant->text().contains(QStringLiteral("已授权"))) return 61;
+    const auto initialSize = window->size();
+    window->resize(qMax(1160, window->fontMetrics().height() * 56), initialSize.height());
+    settle();
+    const auto grantRoot = files->agentLocalScope();
+    const auto beforeId = tabInfo(1).value(QStringLiteral("tab_id"));
+    columns->trigger();
+    if (!capture(QStringLiteral("-columns")) || area->orientation() != Qt::Horizontal ||
+        area->widget(0) != tabs || area->widget(1) != files || area->sizes().contains(0) ||
+        tabInfo(1).value(QStringLiteral("tab_id")) != beforeId || files->agentLocalScope() != grantRoot ||
+        ssh->inputOwner() != QStringLiteral("user")) return 62;
+    window->resize(720, initialSize.height());
+    settle();
+    if (area->orientation() != Qt::Vertical || !columns->isChecked() || columns->isEnabled() ||
+        area->widget(1) != files || files->agentLocalScope() != grantRoot) return 65;
+    window->resize(qMax(1160, window->fontMetrics().height() * 56), initialSize.height());
+    settle();
+    if (area->orientation() != Qt::Horizontal || !columns->isChecked() || !columns->isEnabled()) return 66;
+    grant->trigger();
+    if (!permission->isVisible() || grant->isVisible() || files->agentLocalScope() != grantRoot) return 63;
+    toggle->trigger();
+    columns->trigger();
+    if (area->orientation() != Qt::Vertical || !grant->isVisible() ||
+        !ssh->isVisible() || !files->isVisible() || tabs->count() != 2) return 64;
+    window->resize(initialSize);
+    settle();
     auto *listing = files->findChild<QTableView *>();
     if (!listing || listing->viewport()->height() < listing->rowHeight(0)) return 43;
     if (!follow->isVisible() || follow->isChecked() || !SftpPageListingTest::snapshotGuards(files))

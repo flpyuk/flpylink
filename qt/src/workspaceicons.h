@@ -11,7 +11,8 @@
 namespace WorkspaceIcons {
 enum class Glyph {
     Terminal, Folder, Desktop, Cloud, Grid, Tag, Star, Search, Sort, Refresh,
-    Menu, Settings, Edit, Connect, Files, Undo, Save, Upload, Download, Replace
+    Menu, Settings, Edit, Connect, Files, Undo, Save, Upload, Download, Replace,
+    Columns, Rows, Back, Forward, Up, Home, Copy, Document, Shield, Close
 };
 
 inline void draw(QPainter &p, const QRectF &bounds, Glyph glyph, QColor color)
@@ -28,6 +29,34 @@ inline void draw(QPainter &p, const QRectF &bounds, Glyph glyph, QColor color)
     };
     QPainterPath path;
     switch (glyph) {
+    case Glyph::Columns:
+        rect(2, 4, 20, 16, 3); line(12, 4, 12, 20); break;
+    case Glyph::Rows:
+        rect(2, 4, 20, 16, 3); line(2, 12, 22, 12); break;
+    case Glyph::Back:
+        line(15, 5, 8, 12); line(8, 12, 15, 19); break;
+    case Glyph::Forward:
+        line(9, 5, 16, 12); line(16, 12, 9, 19); break;
+    case Glyph::Up:
+        line(12, 20, 12, 4); line(5, 11, 12, 4); line(19, 11, 12, 4); break;
+    case Glyph::Home:
+        line(2, 11, 12, 3); line(12, 3, 22, 11);
+        line(5, 9, 5, 21); line(19, 9, 19, 21); line(5, 21, 19, 21);
+        line(10, 21, 10, 14); line(10, 14, 14, 14); line(14, 14, 14, 21); break;
+    case Glyph::Copy:
+        rect(8, 8, 13, 13); line(15, 4, 4, 4); line(4, 4, 4, 15); break;
+    case Glyph::Document:
+        path.moveTo(5, 2); path.lineTo(14, 2); path.lineTo(19, 7);
+        path.lineTo(19, 22); path.lineTo(5, 22); path.closeSubpath(); p.drawPath(path);
+        line(14, 2, 14, 7); line(14, 7, 19, 7);
+        line(9, 12, 15, 12); line(9, 16, 13, 16); break;
+    case Glyph::Shield:
+        path.moveTo(12, 2); path.lineTo(3, 6); path.lineTo(3, 11);
+        path.quadTo(4, 18, 12, 22); path.quadTo(20, 18, 21, 11);
+        path.lineTo(21, 6); path.closeSubpath(); p.drawPath(path);
+        line(8, 12, 11, 15); line(11, 15, 16, 9); break;
+    case Glyph::Close:
+        line(6, 6, 18, 18); line(6, 18, 18, 6); break;
     case Glyph::Terminal:
         rect(2, 4, 20, 16, 3);
         line(6, 9, 9, 12); line(9, 12, 6, 15); line(12, 15, 17, 15);

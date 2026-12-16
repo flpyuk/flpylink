@@ -742,6 +742,17 @@ int main(int argc, char **argv)
         app.processEvents();
         return filename.isEmpty() || page.grab().save(filename);
     };
+    const auto foldersFirst = [&] {
+        QSet<QString> folders{folder, other};
+        for (int i = 0; i < 2; ++i)
+            if (!folders.remove(proxy->index(i, 0).data().toString())) return false;
+        return folders.isEmpty();
+    };
+    table->sortByColumn(1, Qt::AscendingOrder);
+    if (!foldersFirst() || proxy->index(2, 0).data().toString() != htmlName) return 138;
+    table->sortByColumn(1, Qt::DescendingOrder);
+    if (!foldersFirst() || proxy->index(4, 0).data().toString() != htmlName) return 139;
+    table->sortByColumn(0, Qt::AscendingOrder);
     if (!capture("FLPYLINK_TEST_LISTING_COLUMNS_SCREENSHOT")) return 113;
     table->setFocus();
     table->selectRow(0);

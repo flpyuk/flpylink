@@ -79,6 +79,10 @@
 #include <QStandardItemModel>
 #include <QTableView>
 #include <QToolBar>
+#include <QCollator>
+#include <QResizeEvent>
+#include "workspaceicons.h"
+#include "workspacechrome.h"
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTimer>
@@ -102,6 +106,58 @@ constexpr int SizeRole = Qt::UserRole + 3;
 constexpr int ModifiedRole = Qt::UserRole + 4;
 constexpr int PermissionsRole = Qt::UserRole + 5;
 constexpr int LinkRole = Qt::UserRole + 6;
+using WorkspaceIcons::Glyph;
+
+// Compare KIO's original metadata, never "82 bytes" with "14.67 KiB"
+// or timestamps rounded to the same minute. Keep folders first in either
+// direction and use a stable human ordering for equal values.
+class DirectoryProxy final : public QSortFilterProxyModel {
+public:
+    explicit DirectoryProxy(QObject *parent) : QSortFilterProxyModel(parent)
+    {
+        m_names.setCaseSensitivity(Qt::CaseInsensitive);
+        m_names.setNumericMode(true);
+    }
+protected:
+    bool lessThan(const QModelIndex &left, const QModelIndex &right) const override
+    {
+        const auto a = left.siblingAtColumn(0), b = right.siblingAtColumn(0);
+        const bool folderA = a.data(DirectoryRole).toBool(), folderB = b.data(DirectoryRole).toBool();
+        if (folderA != folderB)
+            return sortOrder() == Qt::AscendingOrder ? folderA : folderB;
+        if ((left.column() == 1 && !folderA) || left.column() == 2) {
+            const int role = left.column() == 1 ? SizeRole : ModifiedRole;
+            const auto one = a.data(role).toLongLong(), two = b.data(role).toLongLong();
+            if (one != two) return one < two;
+        }
+        const auto first = a.data().toString(), second = b.data().toString();
+        const int cmp = m_names.compare(first, second);
+        return cmp ? cmp < 0 : first < second;
+    }
+private:
+    QCollator m_names;
+};
+
+
+class DirectoryBar final : public QToolBar {
+public:
+    using QToolBar::QToolBar;
+    void adapt(QList<QAction *> actions) { m_labels = std::move(actions); }
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        const bool narrow = event->size().width() < qMax(720, fontMetrics().height() * 44);
+        for (auto *action : std::as_const(m_labels)) {
+            if (auto *button = qobject_cast<QToolButton *>(widgetForAction(action))) {
+                button->setAccessibleName(action->text());
+                button->setToolButtonStyle(narrow ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+            }
+        }
+        QToolBar::resizeEvent(event);
+    }
+private:
+    QList<QAction *> m_labels;
+};
 
 enum TransferColumn {
     TransferOperation = 0,
@@ -416,21 +472,23 @@ void SftpSessionPage::setupUi()
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto *toolbar = new QToolBar(tr("%1 导航").arg(protocolLabel()), this);
+    auto *toolbar = new DirectoryBar(tr("%1 导航").arg(protocolLabel()), this);
+    WorkspaceChrome::toolbar(toolbar);
     toolbar->setMovable(false);
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar->setIconSize(QSize(18, 18));
     toolbar->setContentsMargins(6, 5, 6, 5);
     root->addWidget(toolbar);
 
-    m_backAction = toolbar->addAction(QIcon::fromTheme("go-previous", style()->standardIcon(QStyle::SP_ArrowBack)), tr("后退"));
-    m_forwardAction = toolbar->addAction(QIcon::fromTheme("go-next", style()->standardIcon(QStyle::SP_ArrowForward)), tr("前进"));
-    m_upAction = toolbar->addAction(QIcon::fromTheme("go-up", style()->standardIcon(QStyle::SP_ArrowUp)), tr("上一级"));
-    m_homeAction = toolbar->addAction(QIcon::fromTheme("go-home", style()->standardIcon(QStyle::SP_DirHomeIcon)), tr("主目录"));
-    m_refreshAction = toolbar->addAction(QIcon::fromTheme("view-refresh", style()->standardIcon(QStyle::SP_BrowserReload)), tr("刷新"));
+    m_backAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Back), tr("后退"));
+    m_forwardAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Forward), tr("前进"));
+    m_upAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Up), tr("上一级"));
+    m_homeAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Home), tr("主目录"));
+    m_refreshAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Refresh), tr("刷新"));
     toolbar->addSeparator();
 
     m_address = new QLineEdit(toolbar);
+    WorkspaceChrome::field(m_address);
     m_address->setAccessibleName(tr("远程目录路径"));
     m_address->setToolTip(tr("远程目录路径（Ctrl+L）"));
     auto *focusPath = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_L), this);
@@ -457,8 +515,9 @@ void SftpSessionPage::setupUi()
     m_listingProgress->hide();
     setupDirectoryTools(toolbar, root);
     toolbar->addSeparator();
-    m_uploadAction = toolbar->addAction(QIcon::fromTheme("document-send"), tr("上传文件…"));
+    m_uploadAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Upload), tr("上传文件…"));
     m_uploadAction->setIconText(tr("上传"));
+    toolbar->adapt({m_copyPath, m_filterAction, m_uploadAction});
     if (auto *upload = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_uploadAction)))
         upload->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
@@ -491,7 +550,7 @@ void SftpSessionPage::setupUi()
     auto *view = new DropTableView(this);
     m_view = view;
     m_view->setAccessibleName(tr("远程文件列表"));
-    m_filtered = new QSortFilterProxyModel(this);
+    m_filtered = new DirectoryProxy(this);
     m_filtered->setSourceModel(m_model);
     m_filtered->setFilterKeyColumn(0);
     m_filtered->setFilterCaseSensitivity(Qt::CaseInsensitive);
@@ -512,7 +571,16 @@ void SftpSessionPage::setupUi()
     m_view->setWordWrap(false);
     m_view->setTextElideMode(Qt::ElideMiddle);
     m_view->setFrameShape(QFrame::NoFrame);
+    m_view->horizontalHeader()->setSortIndicator(0, Qt::AscendingOrder);
     m_view->setSortingEnabled(true);
+    m_view->setMouseTracking(true);
+    m_view->setIconSize(QSize(18, 18));
+    m_view->horizontalHeader()->setStyleSheet(QStringLiteral(
+        "QHeaderView::section { border: none; background: palette(alternate-base);"
+        " color: palette(text); padding: 5px 8px; font-weight: 600; }"));
+    m_view->setStyleSheet(QStringLiteral(
+        "QTableView::item { padding: 1px 5px; border: 0px; }"
+        "QTableView::item:hover:!selected { background: palette(alternate-base); }"));
     m_view->setDragEnabled(false);
     // Item tooltips come from the directory model; do not repeat a generic
     // SSHFS/drag limitation message when hovering over unrelated files.
@@ -522,7 +590,7 @@ void SftpSessionPage::setupUi()
     m_view->setDefaultDropAction(Qt::CopyAction);
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    m_copyAction = new QAction(QIcon::fromTheme("edit-copy"), tr("复制"), this);
+    m_copyAction = new QAction(WorkspaceIcons::icon(Glyph::Copy), tr("复制"), this);
     m_copyAction->setShortcut(QKeySequence::Copy);
     m_copyAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_cutAction = new QAction(QIcon::fromTheme("edit-cut"), tr("剪切"), this);
@@ -717,7 +785,7 @@ void SftpSessionPage::setupUi()
 
 void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
 {
-    m_copyPath = toolbar->addAction(QIcon::fromTheme("edit-copy"), tr("复制当前目录路径"));
+    m_copyPath = toolbar->addAction(WorkspaceIcons::icon(Glyph::Copy), tr("复制当前目录路径"));
     m_copyPath->setObjectName(QStringLiteral("sftpCopyDirectoryPath"));
     m_copyPath->setIconText(tr("复制路径"));
     m_copyPath->setEnabled(false);
@@ -729,7 +797,7 @@ void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
         QApplication::clipboard()->setText(path);
         setStatus(tr("已复制当前目录路径"));
     });
-    m_filterAction = toolbar->addAction(QIcon::fromTheme("edit-find"), tr("筛选"));
+    m_filterAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Search), tr("筛选"));
     m_filterAction->setObjectName(QStringLiteral("sftpToggleFilter"));
     m_filterAction->setToolTip(tr("按名称筛选当前目录（Ctrl+F）"));
     m_filterAction->setCheckable(true);
@@ -743,6 +811,7 @@ void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
     auto *filterLayout = new QHBoxLayout(filterBar);
     filterLayout->setContentsMargins(10, 4, 10, 5);
     m_filter = new QLineEdit(filterBar);
+    WorkspaceChrome::field(m_filter);
     m_filter->setObjectName(QStringLiteral("sftpNameFilter"));
     m_filter->setAccessibleName(tr("按名称筛选当前目录"));
     m_filter->setPlaceholderText(tr("筛选当前目录中的名称"));
@@ -779,7 +848,7 @@ void SftpSessionPage::setupDirectoryTools(QToolBar *toolbar, QVBoxLayout *root)
 void SftpSessionPage::setupFileDetails(QVBoxLayout *root)
 {
     // A selection inspector, not a second file open: use only the listing metadata.
-    m_editText = new QAction(QIcon::fromTheme(QStringLiteral("document-edit")), tr("编辑文本…"), this);
+    m_editText = new QAction(WorkspaceIcons::icon(Glyph::Edit), tr("编辑文本…"), this);
     m_editText->setObjectName(QStringLiteral("sftpEditText"));
     m_editText->setShortcut(QKeySequence(Qt::Key_F4));
     m_editText->setShortcutContext(Qt::WidgetWithChildrenShortcut);
@@ -1052,7 +1121,6 @@ void SftpSessionPage::showListingFailure(const QString &message)
 {
     m_listingProgress->hide();
     m_view->setSortingEnabled(true);
-    m_view->sortByColumn(0, Qt::AscendingOrder);
     static_cast<DropTableView *>(m_view)->setListingState(
         m_model->rowCount() ? QStringLiteral("ready") : QStringLiteral("error"));
     QString note = message;
@@ -1069,8 +1137,8 @@ void SftpSessionPage::showListingFailure(const QString &message)
 
 void SftpSessionPage::appendDirectoryEntries(const QVector<DirectoryEntry> &entries)
 {
-    static const QIcon folderIcon = QIcon::fromTheme(QStringLiteral("folder"), style()->standardIcon(QStyle::SP_DirIcon));
-    static const QIcon fileIcon = QIcon::fromTheme(QStringLiteral("text-x-generic"), style()->standardIcon(QStyle::SP_FileIcon));
+    static const QIcon folderIcon = WorkspaceIcons::icon(Glyph::Folder);
+    static const QIcon fileIcon = WorkspaceIcons::icon(Glyph::Document);
     for (const DirectoryEntry &entry : entries) {
         const QUrl child = childUrl(entry.name);
         auto *nameItem = new QStandardItem(entry.directory ? folderIcon : fileIcon, entry.name);
@@ -1590,7 +1658,6 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         m_directoryCache.insert(resolvedKey, saved);
         if (requestKey != resolvedKey) m_directoryCache.remove(requestKey);
         m_view->setSortingEnabled(true);
-        m_view->sortByColumn(0, Qt::AscendingOrder);
         updateClipboardVisuals();
         setListingLoading(false);
         setStatus(m_model->rowCount() == 0
@@ -2652,7 +2719,7 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     open->setEnabled(singleSelection);
     connect(open, &QAction::triggered, this, &SftpSessionPage::openSelectedItem);
     menu.addAction(m_editText);
-    QAction *download = menu.addAction(QIcon::fromTheme("document-save"), tr("下载到…"));
+    QAction *download = menu.addAction(WorkspaceIcons::icon(Glyph::Download), tr("下载到…"));
     download->setEnabled(hasSelection);
     connect(download, &QAction::triggered, this, &SftpSessionPage::downloadSelected);
     menu.addAction(m_detailsAction);
@@ -2662,7 +2729,7 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     menu.addAction(m_cutAction);
     menu.addAction(m_pasteAction);
     menu.addSeparator();
-    connect(menu.addAction(QIcon::fromTheme("document-send"), tr("上传文件…")),
+    connect(menu.addAction(WorkspaceIcons::icon(Glyph::Upload), tr("上传文件…")),
             &QAction::triggered, this, &SftpSessionPage::uploadFiles);
     connect(menu.addAction(QIcon::fromTheme("folder-new"), tr("上传文件夹…")),
             &QAction::triggered, this, &SftpSessionPage::uploadFolder);
@@ -2678,7 +2745,7 @@ void SftpSessionPage::showContextMenu(const QPoint &pos)
     menu.addSeparator();
     menu.addAction(m_copyPath);
     menu.addAction(m_filterAction);
-    connect(menu.addAction(QIcon::fromTheme("view-refresh"), tr("刷新")),
+    connect(menu.addAction(WorkspaceIcons::icon(Glyph::Refresh), tr("刷新")),
             &QAction::triggered, this, &SftpSessionPage::refresh);
     menu.exec(m_view->viewport()->mapToGlobal(pos));
 }
@@ -2888,7 +2955,7 @@ void SftpSessionPage::showTransferContextMenu(const QPoint &pos)
     connect(cancel, &QAction::triggered, this, &SftpSessionPage::cancelSelectedTransfer);
 
     menu.addSeparator();
-    QAction *copyError = menu.addAction(QIcon::fromTheme("edit-copy"), tr("复制错误信息"));
+    QAction *copyError = menu.addAction(WorkspaceIcons::icon(Glyph::Copy), tr("复制错误信息"));
     copyError->setEnabled(!error.isEmpty());
     connect(copyError, &QAction::triggered, this, &SftpSessionPage::copySelectedTransferError);
 
