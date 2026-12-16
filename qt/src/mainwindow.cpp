@@ -848,7 +848,15 @@ void MainWindow::setupUi()
         label->setFont(font);
         groupsLayout->addWidget(label);
         auto *list = new QListWidget(groupsPane);
+        // Breeze fills the scrollbar container using the list's Base role,
+        // even when the viewport and scrollbar itself are transparent.
+        list->setStyleSheet(QStringLiteral("QListWidget { background: palette(window); border: 0px; }"));
         WorkspaceChrome::scrollBar(list->verticalScrollBar());
+        // Share the rail equally when crowded, but give a shorter section's
+        // spare space to its neighbour before introducing a scrollbar.
+        list->setUniformItemSizes(true); // FilterDelegate uses a single font-based row height.
+        list->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+        list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
         list->setAccessibleName(name);
         list->setFrameShape(QFrame::NoFrame);
         list->viewport()->setAutoFillBackground(false);
@@ -856,12 +864,13 @@ void MainWindow::setupUi()
         list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         list->setMouseTracking(true);
-        groupsLayout->addWidget(list, tags ? 1 : 0);
+        groupsLayout->addWidget(list, 1);
         return list;
     };
     m_groups = addFilters(tr("分组"), tr("连接分组"), false);
     groupsLayout->addSpacing(10);
     m_tags = addFilters(tr("标签"), tr("连接标签"), true);
+    groupsLayout->addStretch(0); // Keep Settings at the bottom once both lists fit.
 
     auto *contentPane = new QWidget(splitter);
     contentPane->setAutoFillBackground(true);
@@ -1051,7 +1060,6 @@ void MainWindow::updateGroups()
         m_groups->addItem(item);
     }
     m_groups->setCurrentRow(0);
-    m_groups->setMaximumHeight(qMin(5, m_groups->count()) * m_groups->sizeHintForRow(0));
 
     m_tags->clear();
     auto *allTags = new QListWidgetItem(WorkspaceIcons::icon(Glyph::Tag), tr("全部标签"));

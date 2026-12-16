@@ -21,6 +21,7 @@
 #include <QPalette>
 #include <QPushButton>
 #include <QSettings>
+#include <QScrollBar>
 #include <QStandardItemModel>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
@@ -234,7 +235,11 @@ int main(int argc, char **argv)
         auto *recent = window.findChild<QAction *>(QStringLiteral("recentProfilesAction"));
         if (!favorite || !compact || !recent) return 43;
         const auto model = connections->model();
-        connections->setCurrentIndex(model->index(model->rowCount() - 1, 0));
+        // CJK names in the multi-profile fixture may sort after ZZ-Last.
+        const auto match = model->match(model->index(0, 0), Qt::DisplayRole,
+                                        QStringLiteral("ZZ-Last"), 1, Qt::MatchExactly);
+        if (match.isEmpty()) return 44;
+        connections->setCurrentIndex(match.first());
         if (!favorite->isEnabled() || connections->currentIndex().data().toString() != "ZZ-Last") return 44;
         favorite->trigger();
         if (model->index(0, 0).data().toString() != "ZZ-Last" ||
@@ -393,5 +398,55 @@ int main(int argc, char **argv)
     reset->click();
     QCoreApplication::processEvents();
     if (!list->hasFocus() || !list->isVisible() || field->isVisible()) return 28;
+
+    // A sixth group used to scroll even with an empty rail below the tags.
+    // Exercise the real model reload, then shrink and expand the same window.
+    for (int i = 0; i < 4; ++i) {
+        QFile extra(QDir(profileDir).filePath(QStringLiteral("rail-%1.remmina").arg(i)));
+        if (!extra.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 52;
+        extra.write(QStringLiteral("[remmina]\nname=Rail %1\ngroup=Group %1\nlabels=Tag %1\n"
+                                   "server=rail.invalid\nprotocol=SSH\n").arg(i).toUtf8());
+    }
+    QMetaObject::invokeMethod(&hidden, "reloadProfiles");
+    QListWidget *tags = nullptr;
+    for (auto *view : hidden.findChildren<QListWidget *>())
+        if (view != filters) tags = view;
+    if (!tags || filters->count() <= 5 || tags->count() <= 5) return 53;
+    const auto layoutRail = [&](int height) {
+        hidden.resize(900, height);
+        QCoreApplication::processEvents();
+        for (auto *view : {filters, tags}) view->doItemsLayout();
+        QCoreApplication::processEvents();
+    };
+    const int tall = 320 + filters->sizeHintForRow(0) * (filters->count() + tags->count());
+    layoutRail(tall);
+    for (auto *view : {filters, tags}) {
+        if (view->verticalScrollBar()->maximum() != 0 ||
+            !view->viewport()->rect().contains(view->visualItemRect(view->item(view->count() - 1))))
+            return 54;
+    }
+    layoutRail(390);
+    for (auto *view : {filters, tags}) {
+        auto *bar = view->verticalScrollBar();
+        if (!bar->isVisible() || bar->maximum() <= 0 || view->accessibleName().isEmpty()) return 55;
+        // The narrow edge outside the thumb must blend with the rest of the
+        // rail, not the white/black Base used by the separate connection pane.
+        const QString style = app.style()->name().toLower();
+        if (style == QStringLiteral("breeze") || style == QStringLiteral("fusion")) {
+            auto *rail = view->parentWidget();
+            const auto image = rail->grab().toImage();
+            const QPoint edge = bar->mapTo(rail, QPoint(bar->width() - 2, bar->height() / 2));
+            const qreal scale = image.devicePixelRatio();
+            if (image.pixelColor(edge * scale) != image.pixelColor(QPoint(3, edge.y()) * scale))
+                return 59;
+        }
+        view->setFocus();
+        press(Qt::Key_End);
+        if (view->currentRow() != view->count() - 1 || bar->value() == 0) return 56;
+        press(Qt::Key_Home);
+        if (view->currentRow() != 0 || bar->value() != 0) return 57;
+    }
+    layoutRail(tall);
+    if (filters->verticalScrollBar()->isVisible() || tags->verticalScrollBar()->isVisible()) return 58;
     return 0;
 }
