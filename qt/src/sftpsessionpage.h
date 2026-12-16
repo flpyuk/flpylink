@@ -33,6 +33,7 @@ class QLocalSocket;
 class QDialog;
 class KJob;
 class RemoteTextEditor;
+class AgentTransferCard;
 
 class SftpSessionPage final : public QWidget {
     Q_OBJECT
@@ -248,6 +249,7 @@ private:
     QAction *m_cutAction = nullptr;
     QAction *m_pasteAction = nullptr;
     QTreeWidget *m_transfers = nullptr;
+    AgentTransferCard *m_treeTransfer = nullptr;
     QFileSystemWatcher *m_openFileWatcher = nullptr;
     QTimer *m_openFileDebounce = nullptr;
     QHash<QString, OpenedRemoteFile> m_openedRemoteFiles;

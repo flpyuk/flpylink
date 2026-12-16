@@ -54,7 +54,10 @@ searches tabs, actions and copy-only SSH snippets. Split the terminal and
 its files, switch the layout with **Ctrl+Shift+L**, or navigate per-tab folder
 marks with **Ctrl+Shift+B**. The built-in file editor compares the current
 draft with the last synchronized snapshot without contacting the server.
-See [candidate notes and shortcuts](docs/releases/v0.21.0.md) before upgrading.
+Use **Ctrl+Shift+M** in the manager to filter activity, take over SSH
+input or revoke a single tab’s file grant. In file tabs, AI directory
+transfers now show live counts and a stop control separate from the manual
+queue. See [candidate notes and shortcuts](docs/releases/v0.21.0.md) before upgrading.
 These features may be newer than the latest published release.
 
 ## Highlights

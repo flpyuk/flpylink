@@ -3,12 +3,16 @@
 # uploaded file are disposable. No remote endpoint or user profile is used.
 set -euo pipefail
 umask 077
+count="${FLPYLINK_TEST_TREE_FILES:-96}"
+flat="${FLPYLINK_TEST_TREE_FLAT:-0}"
+[[ "$count" =~ ^[1-9][0-9]{0,3}$ && "$count" -le 2000 && "$flat" =~ ^[01]$ ]] ||
+    { echo "Expected 1..2000 files and FLPYLINK_TEST_TREE_FLAT=0 or 1" >&2; exit 2; }
 build="$(realpath "$1")"
 [[ -x "$build/sftp-listing-ui-test" && "$(id -u)" != 0 ]] || exit 77
 for tool in bwrap dbus-run-session sshd ssh-keygen ssh-add ssh-agent python3 getent timeout; do
     command -v "$tool" >/dev/null || { echo "Missing isolated test tool: $tool" >&2; exit 77; }
 done
-bwrap --ro-bind / / -- true 2>/dev/null || { echo 'User namespaces unavailable' >&2; exit 77; }
+bwrap --unshare-net --ro-bind / / -- true 2>/dev/null || { echo 'User namespaces unavailable' >&2; exit 77; }
 user="$(id -un)"
 home="$(getent passwd "$(id -u)" | cut -d: -f6)"
 [[ -d "$home" && "$home" != / ]] || exit 77
@@ -50,12 +54,12 @@ LogLevel VERBOSE
 END
 
 # Overlay the real account home resolved by libssh, not just $HOME.
-bwrap --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
+bwrap --unshare-net --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
     --ro-bind "$build" /tmp/flpy-build --bind "$data" /tmp/flpy-fixture \
     --bind "$data/home" "$home" --tmpfs /run/user --chdir /tmp/flpy-fixture --clearenv \
     --setenv PATH /usr/bin --setenv HOME "$home" --setenv USER "$user" \
     --setenv XDG_RUNTIME_DIR /tmp/flpy-fixture/runtime --setenv LANG C.UTF-8 \
-    --setenv QT_QPA_PLATFORM offscreen --setenv FLPYLINK_TEST_TREE_FILES 96 \
+    --setenv QT_QPA_PLATFORM offscreen --setenv FLPYLINK_TEST_TREE_FILES "$count" --setenv FLPYLINK_TEST_TREE_FLAT "$flat" \
     --setenv FLPYLINK_TEST_LISTING_FIXTURE 1 \
     dbus-run-session --config-file=/tmp/flpy-fixture/bus.conf -- bash -c '
         set -eu
@@ -76,17 +80,4 @@ bwrap --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
             "sftp://$USER@127.0.0.1:$2/tmp/flpy-fixture/remote/"
     ' fixture "$(command -v sshd)" "$port"
 grep -q 'Accepted publickey for' "$data/server.log"
-python3 - "$data/remote" <<'PY'
-from pathlib import Path
-import sys
-root = Path(sys.argv[1])
-site = root / "tree-site"
-expected = [(root / "test-deploy/index.html", b"loopback deployment\n"),
-            (site / "new.txt", b"explicit overwrite"), (site / "extra.txt", b"leave me on server"),
-            (site / ".well-known/hello", b"hidden fixture"), (site / "file ü #.html", bytes.fromhex("000126ff"))]
-for i in range(96):
-    expected.append((site / f"assets/chunk-{i % 8}/index-{i}.dat", f"batch item:{i}\n".encode()))
-if not (site / "assets/empty/sub").is_dir() or any(path.read_bytes() != body for path, body in expected):
-    sys.exit("Transferred fixture did not match the source")
-print("OpenSSH/KIO loopback: verified 391 listed names and 101 byte-exact deployed files")
-PY
+python3 "$(dirname "$0")/verify-transfer-tree.py" "$data/remote" "$count" "$flat" OpenSSH

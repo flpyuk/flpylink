@@ -81,6 +81,13 @@ GUI, without shell access, mouse control, credentials in arguments, or
 an externally listening API. KIO can reuse or open a worker connection as
 needed; this is not a promise of reusing the TCP socket.
 
+The file pane shows the latest recursive batch separately from the manual
+queue: preview mode, current phase, completed writes, in-flight files,
+skips and errors. The progress card observes in-memory job counters. It does
+not add MCP calls, directory listings or file names to the UI. **Stop** cancels
+that batch without changing the grant or reverting completed writes. Changing
+or revoking the scope clears the card.
+
 1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
    Use `tab_id` for file operations and check `file_agent_allowed` and
    `file_agent_local_allowed`. The approved directories, when present, are

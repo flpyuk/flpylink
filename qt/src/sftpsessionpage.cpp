@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "agenttransfercard.h"
 #include "sshdirectoryreport.h"
 #include "remotetexteditor.h"
 #include <QSharedPointer>
@@ -659,7 +660,7 @@ void SftpSessionPage::setupUi()
     transferPaneLayout->setSpacing(0);
 
     m_transfers = new QTreeWidget(transferPane);
-    m_transfers->setAccessibleName(tr("文件传输队列"));
+    m_transfers->setAccessibleName(tr("手动文件传输队列"));
     m_transfers->setObjectName(QStringLiteral("sftpTransferQueue"));
     m_transfers->setHeaderLabels({tr("操作"), tr("名称"), tr("大小"), tr("已传输"),
                                   tr("速度"), tr("ETA"), tr("进度"), tr("状态")});
@@ -681,7 +682,7 @@ void SftpSessionPage::setupUi()
     m_cancelTransfer = new QPushButton(QIcon::fromTheme("process-stop"), tr("终止"), this);
     m_parallelDownloads = new QCheckBox(tr("并行下载"), this);
     m_parallelDownloads->setObjectName(QStringLiteral("sftpParallelDownloads"));
-    m_parallelDownloads->setToolTip(tr("启用后，兼容的单文件下载会使用多连接 SFTP；不兼容时自动回退普通 SFTP。"));
+    m_parallelDownloads->setToolTip(tr("仅针对手动下载的单个文件。兼容时使用多连接 SFTP；不影响 AI 批量传输。"));
     m_parallelDownloads->setChecked(
         QSettings().value(QStringLiteral("sftp/parallelDownloadEnabled"), true).toBool());
     m_parallelDownloads->setVisible(usesSshTransport());
@@ -697,6 +698,8 @@ void SftpSessionPage::setupUi()
     splitter->setStretchFactor(1, 1);
     root->addWidget(splitter, 1);
     setupFileDetails(root);
+    m_treeTransfer = new AgentTransferCard(this);
+    root->addWidget(m_treeTransfer);
 
     QSettings splitterSettings;
     const QByteArray splitterState = splitterSettings.value(
@@ -741,7 +744,7 @@ void SftpSessionPage::setupUi()
     });
     const auto refreshQueue = [this, queueToggle] {
         const int count = m_transfers->topLevelItemCount();
-        queueToggle->setText(tr("传输队列 · %1").arg(count));
+        queueToggle->setText(tr("手动队列 · %1").arg(count));
         if (!count) queueToggle->setChecked(false);
     };
     connect(m_transfers->model(), &QAbstractItemModel::rowsInserted, queueToggle,
@@ -3216,6 +3219,7 @@ void SftpSessionPage::stopAgentFileJobs()
         if (const auto job = m_agentFileJobs.value(id)) job->kill(KJob::Quietly);
         finishAgentFileJob(id, QStringLiteral("cancelled"));
     }
+    m_treeTransfer->clear();
 }
 
 namespace {
@@ -3375,6 +3379,11 @@ QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, con
             [this](const QString &file) { return validateAgentLocalPath(file, true); }, authenticate, this);
     }
     m_agentFileJobs.insert(id, job);
+    m_treeTransfer->begin(id, download, preview, overwrite, [pending = QPointer<AgentTreeJob>(job)] {
+        return pending ? pending->snapshot() : QJsonObject();
+    }, [this, id] {
+        agentFileOperation(QStringLiteral("file_cancel"), {{QStringLiteral("job_id"), id}});
+    });
     emit agentFileActivityChanged(id, true);
     connect(job, &KJob::result, this, [this, id, job](KJob *) {
         if (m_agentFileJobs.value(id) != job) return;
@@ -3512,6 +3521,7 @@ void SftpSessionPage::finishAgentFileJob(const QString &id, const QString &state
     result.insert(QStringLiteral("state"), state);
     result.insert(QStringLiteral("ok"), state == QStringLiteral("completed"));
     if (errorCode) result.insert(QStringLiteral("worker_error_code"), errorCode);
+    m_treeTransfer->finish(id, result);
     emit agentFileActivityChanged(id, false);
 }
 

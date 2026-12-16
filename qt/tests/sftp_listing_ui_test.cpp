@@ -313,6 +313,17 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
             if (active) ++start;
             else ++finish;
         });
+    auto *banner = page.findChild<QWidget *>(QStringLiteral("agentTreeTransfer"));
+    auto *title = page.findChild<QLabel *>(QStringLiteral("agentTreeTitle"));
+    auto *detail = page.findChild<QLabel *>(QStringLiteral("agentTreeSummary"));
+    auto *meter = page.findChild<QProgressBar *>(QStringLiteral("agentTreeProgress"));
+    auto *stop = page.findChild<QPushButton *>(QStringLiteral("agentTreeStop"));
+    const auto shots = qEnvironmentVariable("FLPYLINK_TEST_TREE_SHOT_PREFIX");
+    bool seenProgress = false;
+    bool shotFailed = false;
+    const auto capture = [&](const QString &name) {
+        if (!shots.isEmpty() && !page.grab().save(shots + name + QStringLiteral(".png"))) shotFailed = true;
+    };
     const auto call = [&](const QString &operation, QJsonObject args, bool timed = false) {
         auto result = page.agentFileOperation(operation, args);
         const auto id = result.value(jobKey).toString();
@@ -322,12 +333,18 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
             app.processEvents();
             QThread::msleep(3);
             result = page.agentFileOperation(status, {{jobKey, id}});
+            if (timed && !seenProgress && !meter->isHidden() &&
+                meter->value() > 0 && meter->value() < meter->maximum()) {
+                seenProgress = true;
+                capture(QStringLiteral("-upload"));
+            }
         }
         if (timed || operation == tool) qInfo() << "tree fixture" << timer.elapsed() << "ms" << result;
         return result;
     };
     const QJsonObject args{{path, remoteParent}, {local, tree}};
     const auto test = [&]() {
+        if (!banner || !title || !detail || !meter || !stop) return false;
         auto previewArgs = args;
         previewArgs.insert(QStringLiteral("preview"), true);
         const auto preview = call(tool, previewArgs);
@@ -337,7 +354,15 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
             preview.value(QStringLiteral("files_total")).toInt() != count + 2 ||
             preview.value(QStringLiteral("files_uploaded")).toInt() || preview.value(QStringLiteral("folders_created")).toInt() ||
             call(QStringLiteral("file_stat"), {{path, remoteParent}}).value(ok).toBool()) return false;
+        if (banner->isHidden() || !title->text().contains(QStringLiteral("预览"))
+            || !detail->text().contains(QString::number(count + 2)) || !meter->isHidden()
+            || detail->text().contains(tree) || title->text().contains(remoteParent)) return false;
+        capture(QStringLiteral("-preview"));
         const auto result = call(tool, args, true);
+        if (!title->text().contains(QStringLiteral("已完成")) || meter->value() != count + 2
+            || meter->maximum() != count + 2 || meter->isHidden() || !stop->isEnabled()
+            || stop->text() != QStringLiteral("收起")) return false;
+        capture(QStringLiteral("-done"));
         if (!result.value(ok).toBool() || result.value(QStringLiteral("files_uploaded")).toInt() != count + 2 ||
             result.value(QStringLiteral("directory_listings")).toInt() != 1) return false;
 
@@ -351,6 +376,11 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
             repeated.value(QStringLiteral("files_skipped_existing")).toInt() != count + 2 ||
             repeated.value(QStringLiteral("files_uploaded")).toInt() != 1 ||
             repeated.value(QStringLiteral("directory_listings")).toInt() < 2) return false;
+
+        if (!title->text().contains(QStringLiteral("跳过")) || meter->value() != 1
+            || meter->maximum() != count + 3 || !detail->text().contains(QStringLiteral("跳过 %1").arg(count + 2)))
+            return false;
+        capture(QStringLiteral("-skipped"));
 
         const auto patch = localRoot + QStringLiteral("/patch-scope");
         if (!QDir().mkpath(patch) || !write(patch + QStringLiteral("/new.txt"), "explicit overwrite")) return false;
@@ -377,6 +407,16 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
         if (cancelled.value(state).toString() != QStringLiteral("cancelled") ||
             call(QStringLiteral("file_stat"), {{path, QStringLiteral("cancelled-tree")}}).value(ok).toBool()) return false;
 
+        auto userCancel = page.agentFileOperation(tool, cancelArgs);
+        const auto stopId = userCancel.value(jobKey).toString();
+        if (stopId.isEmpty() || stop->text() != QStringLiteral("停止")) return false;
+        stop->click();
+        userCancel = page.agentFileOperation(status, {{jobKey, stopId}});
+        if (userCancel.value(state).toString() != QStringLiteral("cancelled")
+            || !title->text().contains(QStringLiteral("已停止")) || !page.agentFileAccessAllowed()
+            || page.agentLocalScope().isEmpty()) return false;
+        stop->click();
+        if (!banner->isHidden() || !title->text().isEmpty() || !detail->text().isEmpty()) return false;
         auto revokedArgs = args;
         revokedArgs.insert(path, QStringLiteral("revoked-tree"));
         if (page.agentFileOperation(tool, revokedArgs).value(jobKey).toString().isEmpty()) return false;
@@ -386,6 +426,8 @@ static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString
         const auto denied = page.agentFileOperation(tool, revokedArgs);
         if (denied.value(ok).toBool() || denied.value(QStringLiteral("reason_code")) != QStringLiteral("local_access_off") ||
             call(QStringLiteral("file_stat"), {{path, QStringLiteral("revoked-tree")}}).value(ok).toBool()) return false;
+        if (shotFailed || !banner->isHidden() || !title->text().isEmpty() || !detail->text().isEmpty()) return false;
+        if (!shots.isEmpty()) qInfo() << "Live transfer progress observed:" << seenProgress;
         return validToken && start == finish;
     }();
     QObject::disconnect(connection);
@@ -424,6 +466,10 @@ static bool downloadWorkflow(QApplication &app, SftpSessionPage &page, const QSt
         preview.value(QStringLiteral("files_total")).toInt() != count + 4 ||
         QFileInfo::exists(target)) return false;
     const auto first = call({{path, remoteParent}, {local, target}});
+    auto *title = page.findChild<QLabel *>(QStringLiteral("agentTreeTitle"));
+    auto *meter = page.findChild<QProgressBar *>(QStringLiteral("agentTreeProgress"));
+    if (!title || !meter || !title->text().contains(QStringLiteral("下载")) || meter->isHidden()
+        || meter->value() != count + 4 || meter->maximum() != count + 4) return false;
     if (!first.value(ok).toBool() || first.value(QStringLiteral("files_downloaded")).toInt() != count + 4 ||
         !QFileInfo(target + QStringLiteral("/assets/empty/sub")).isDir() ||
         read(target + QStringLiteral("/.well-known/hello")) != "hidden fixture" ||
@@ -1030,8 +1076,9 @@ int main(int argc, char **argv)
     args.insert(QStringLiteral("overwrite"), true);
     if (!run(upload, args).value(ok).toBool()) return 35;
     if (started != finished || started < 7) return 36;
-    if (!treeWorkflow(app, page, localRoot, QStringLiteral("tree-site"), 40)) return 56;
-    if (!downloadWorkflow(app, page, localRoot, QStringLiteral("tree-site"), 40)) return 65;
+    const int volume = qBound(40, qEnvironmentVariableIntValue("FLPYLINK_TEST_LOCAL_BATCH"), 2000);
+    if (!treeWorkflow(app, page, localRoot, QStringLiteral("tree-site"), volume)) return 56;
+    if (!downloadWorkflow(app, page, localRoot, QStringLiteral("tree-site"), volume)) return 65;
     if (!QFileInfo(populated + QStringLiteral("/tree-site/assets/empty/sub")).isDir() ||
         !QFileInfo::exists(populated + QStringLiteral("/tree-site/extra.txt"))) return 57;
     if (!page.setAgentLocalScope(localRoot)) return 58;

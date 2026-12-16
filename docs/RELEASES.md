@@ -80,6 +80,25 @@ bash qt/tests/run-sftp-passphrase-loopback.sh build-qt
 bash qt/tests/run-sftp-transfers-loopback.sh build-qt
 ```
 
+The optional FTP fixture needs Python 3.9+ with `pyftpdlib` installed for
+the test interpreter, or a read-only test dependency directory supplied
+as `FLPYLINK_TEST_FTP_SITE`. Both file fixtures run the actual Qt/KIO client
+and disposable server in the same **private network namespace**. No outside
+server, GUI session, password store or production files are used. A larger,
+flat directory can be tested explicitly:
+
+```bash
+export FLPYLINK_TEST_TREE_FILES=1517 FLPYLINK_TEST_TREE_FLAT=1
+bash qt/tests/run-sftp-transfers-loopback.sh build-qt
+bash qt/tests/run-ftp-transfers-loopback.sh build-qt
+```
+
+The two tests check 391 paged directory entries, preview, recursive upload,
+skip-existing, explicit overwrite, cancellation through both MCP and Qt,
+revocation, recursive download and file content. The larger fixture verifies
+1,522 deployed files per transport (including five fixed controls). These
+are optional local integration checks, not a hosted CI or WAN speed claim.
+
 ## Candidate review and publication
 
 The Linux workflow requires both builds, both clean installs and both upgrades.
