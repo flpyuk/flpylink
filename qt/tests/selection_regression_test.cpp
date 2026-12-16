@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
+#include <QDebug>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QMenu>
@@ -43,6 +45,13 @@ int main(int argc, char **argv)
         return 2;
 
     QApplication app(argc, argv);
+    // Offscreen Qt on a minimal distribution may have no font at all.
+    // Never let that turn a pixel-level regression into an unexplained exit 19.
+    if (QFontDatabase::families().isEmpty() || !QFontMetrics(app.font()).inFont(QLatin1Char('R'))) {
+        qCritical("The connection-card test needs a font with Latin glyphs. "
+                  "Install noto-fonts-cjk (Arch) or fonts-noto-cjk (Debian).");
+        return 39;
+    }
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, temp.path());
     app.setWindowIcon(QIcon(QStringLiteral(":/flpylink/flpylink.png")));
     bool hasWidth = false;
@@ -193,7 +202,11 @@ int main(int argc, char **argv)
     const QImage normalCard = render(false);
     if (normalCard == render(true)) return 18;
     sample.setData(sample.index(0, 0), QStringLiteral("Workstation"));
-    if (normalCard == render(false)) return 19;
+    if (normalCard == render(false)) {
+        qCritical() << "Changing the profile name did not affect the rendered card"
+                    << "card" << normalCard.size() << "font" << option.font.toString();
+        return 19;
+    }
     const auto *delegate = connections->itemDelegate();
     const auto normalSize = delegate->sizeHint(option, first);
     option.font.setPointSize(qMax(20, option.font.pointSize() + 8));

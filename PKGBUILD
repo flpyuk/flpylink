@@ -1,5 +1,5 @@
 pkgname=flpylink
-pkgver=0.20.1
+pkgver=0.21.0
 pkgrel=1
 pkgdesc='FlpyLink, a remote workspace for people and agents'
 arch=('x86_64')
@@ -23,7 +23,8 @@ makedepends=(
   'cmake'
   'ninja'
 )
-checkdepends=('python' 'dbus')
+# The selection test compares rendered connection names, not just geometry.
+checkdepends=('python' 'dbus' 'noto-fonts-cjk')
 provides=("remmina-qt=$pkgver")
 conflicts=('remmina-qt' 'remmina')
 replaces=('remmina-qt')
