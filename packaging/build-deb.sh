@@ -73,6 +73,7 @@ Priority: optional
 Architecture: $arch
 Maintainer: ifloppy <ifloppy@users.noreply.github.com>
 Depends: $depends
+Suggests: fonts-noto-cjk, fonts-dejavu-core
 Provides: remmina-qt (= $version)
 Conflicts: remmina-qt, remmina, remmina-common
 Replaces: remmina-qt, remmina, remmina-common

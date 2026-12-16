@@ -31,6 +31,10 @@ makedepends=(
 )
 # The selection test compares rendered connection names, not just geometry.
 checkdepends=('python' 'dbus' 'noto-fonts-cjk')
+optdepends=(
+  'noto-fonts-cjk: Chinese interface text on minimal desktops'
+  'ttf-dejavu: Fixed-pitch terminal font on minimal desktops'
+)
 provides=("remmina-qt=$pkgver")
 conflicts=('remmina-qt' 'remmina')
 replaces=('remmina-qt')

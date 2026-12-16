@@ -53,7 +53,14 @@ python3 ci/release.py assets "$FLPYLINK_DIST"
 Keep the same ref and checkout for verification. Append `debian13` or
 `archlinux` to `build`, `verify`, `smoke`, `upgrade` or `check` to target one.
 `check` builds, runs the required suite without skipped tests, then installs
-in fresh roots. `check both` also assembles the manifest; for independent builds
+in fresh roots. Both fresh installs and upgrades use the installed
+`flpylink` / `flpylink mcp` launchers with a private D-Bus, an offscreen GUI
+and a synthetic SSH process to check tab reuse, hidden startup and reattachment.
+This requires `dbus-run-session` and `dbus-send` when testing extracted packages.
+On minimal systems install a CJK font for the interface and a fixed-pitch face
+for terminals (suggested packages: `fonts-noto-cjk` and `fonts-dejavu-core`
+on Debian, `noto-fonts-cjk` and `ttf-dejavu` on Arch).
+`check both` also assembles the manifest; for independent builds
 run `bash ci/linux-packages.sh bundle` after checking both.
 
 Test real upgrades as a separate gate using the **public** RC packages:

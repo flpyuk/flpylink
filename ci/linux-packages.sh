@@ -30,10 +30,15 @@ case "$action" in
     *) fail "usage: $0 metadata|build|verify|smoke|upgrade|check|bundle [debian13|archlinux|both]" ;;
 esac
 
-build() {
+build() (
     mkdir -p "$out"
-    # No .git, checkout credentials, old packages, or chown on the host workspace.
-    local run=(docker run --rm "${limits[@]}" -i -e CMAKE_BUILD_PARALLEL_LEVEL -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$out:/out" -w /src)
+    local stage
+    stage="$(mktemp -d)"
+    trap 'rm -rf -- "$stage"' EXIT
+    # Builders may write only into an empty, temporary output mount. Publish
+    # the exact validated triplet as this user, never root-owned files from a
+    # container or an entire previous distribution directory.
+    local run=(docker run --rm "${limits[@]}" -i -e CMAKE_BUILD_PARALLEL_LEVEL -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$stage:/out" -w /src)
     if [[ "$1" == debian13 ]]; then
         git archive "$FLPYLINK_SOURCE_COMMIT" | "${run[@]}" debian:13 bash -euc '
             tar -xf -
@@ -56,7 +61,12 @@ build() {
             for pkg in flpylink-*.pkg.tar.zst; do sha256sum "$pkg" > "$pkg.sha256"; done
         '
     fi
-}
+    python3 ci/release.py record "$stage" "$1"
+    set -C
+    for name in "$2"{,.sha256,.build.json}; do
+        cat -- "$stage/$name" > "$out/$name"
+    done
+)
 
 # Mount only test sources from the package commit, never the active editor's
 # working tree or absent files from ignored folders.
@@ -67,19 +77,19 @@ if [[ "$action" == check || "$action" == smoke || "$action" == upgrade ]]; then
 fi
 
 smoke() {
-    local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$out:/dist:ro" -v "$tests/qt:/qt:ro")
+    local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER --mount "type=bind,src=$out/$2,dst=/dist/$2,readonly" -v "$tests/qt:/qt:ro")
     if [[ "$1" == debian13 ]]; then
         "${run[@]}" debian:13 bash -euc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get -o Acquire::Retries=5 update >/dev/null
-            apt-get -o Acquire::Retries=5 install -y --no-install-recommends "/dist/$1" python3 >/dev/null
+            apt-get -o Acquire::Retries=5 install -y --no-install-recommends "/dist/$1" python3 dbus-bin dbus-daemon >/dev/null
             version="$(dpkg-query -W -f="\${Version}" flpylink)"
             test "$1" = "flpylink_${version}_amd64.deb"
             bash /qt/tests/verify-linux-package.sh /
         ' bash "$2"
     else
         "${run[@]}" archlinux:base bash -euc '
-            pacman -Syu --noconfirm --needed python >/dev/null
+            pacman -Syu --noconfirm --needed python dbus >/dev/null
             pacman -U --noconfirm "/dist/$1" >/dev/null
             version="$(pacman -Q flpylink)"
             test "$1" = "flpylink-${version#flpylink }-x86_64.pkg.tar.zst"
@@ -101,17 +111,17 @@ upgrade() {
     [[ -f "$previous/$host" && ! -L "$previous/$host" ]] || fail "missing public baseline $host"
     local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH
                -e FLPYLINK_PREVIEW_NUMBER -e FLPYLINK_UPGRADE_CONTAINER=1
-               -v "$out:/dist:ro" -v "$tests/qt:/qt:ro" -v "$(realpath "$previous/$host"):$guest:ro")
+               --mount "type=bind,src=$out/$2,dst=/dist/$2,readonly" -v "$tests/qt:/qt:ro" -v "$(realpath "$previous/$host"):$guest:ro")
     if [[ "$1" == debian13 ]]; then
         "${run[@]}" debian:13 bash -euc '
             export DEBIAN_FRONTEND=noninteractive
             apt-get -o Acquire::Retries=5 update >/dev/null
-            apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 >/dev/null
+            apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 dbus-bin dbus-daemon >/dev/null
             python3 /qt/tests/upgrade_linux.py debian13 "$1"
         ' bash "$2"
     else
         "${run[@]}" archlinux:base bash -euc '
-            pacman -Syu --noconfirm --needed python >/dev/null
+            pacman -Syu --noconfirm --needed python dbus >/dev/null
             python3 /qt/tests/upgrade_linux.py archlinux "$1"
         ' bash "$2"
     fi
@@ -133,11 +143,9 @@ for platform in "${platforms[@]}"; do
     if [[ "$action" == build || "$action" == check ]]; then
         existing=("$out"/*."$suffix"{,.sha256,.build.json})
         (( ${#existing[@]} == 0 )) || fail "existing $suffix output; select an empty FLPYLINK_DIST"
-        build "$platform"
-        python3 ci/release.py record "$out" "$platform"
-    else
-        python3 ci/release.py verify "$out" "$platform"
+        build "$platform" "$package"
     fi
+    python3 ci/release.py verify "$out" "$platform"
     files=("$out"/*."$suffix"{,.sha256,.build.json})
     (( ${#files[@]} == 3 )) || fail "unexpected or stale $suffix files"
     if [[ "$action" == smoke || "$action" == check ]]; then smoke "$platform" "$package"; fi

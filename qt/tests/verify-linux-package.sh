@@ -45,4 +45,10 @@ fi
 export FLPYLINK_PACKAGE_VERSION="$version"
 python3 "$tests/mcp_stdio_test.py" "$bin/flpylink" mcp
 python3 "$tests/mcp_stdio_test.py" "$bin/remmina-qt-mcp"
-echo "$actual: package launchers, desktop icon, runtime dependencies and stdio tests passed"
+# Exercise the packaged executable pair, not the build directory. Never attach
+# to a real desktop, activate its wallet, or contact a remote SSH endpoint.
+command -v dbus-send >/dev/null || fail "install dbus-send for the hidden-host and attach test"
+command -v dbus-run-session >/dev/null || fail "install dbus-run-session for the isolated GUI test"
+dbus-run-session --config-file="$tests/isolated-wallet-bus.conf" -- \
+    python3 "$tests/mcp_gui_integration_test.py" "$bin/flpylink" "$bin/flpylink" --mcp-subcommand
+echo "$actual: package launchers, desktop icon, runtime dependencies, stdio and shared GUI sessions passed"

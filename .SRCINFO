@@ -22,6 +22,8 @@ pkgbase = flpylink
 	depends = lftp
 	depends = systemd
 	depends = util-linux
+	optdepends = noto-fonts-cjk: Chinese interface text on minimal desktops
+	optdepends = ttf-dejavu: Fixed-pitch terminal font on minimal desktops
 	provides = remmina-qt=0.21.0
 	conflicts = remmina-qt
 	conflicts = remmina
