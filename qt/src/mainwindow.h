@@ -97,6 +97,7 @@ private:
 
     QAction *m_connectAction = nullptr;
     QAction *m_sftpAction = nullptr;
+    QAction *m_pinAction = nullptr;
     QAction *m_editAction = nullptr;
     QAction *m_duplicateAction = nullptr;
     QAction *m_deleteAction = nullptr;

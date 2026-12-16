@@ -2,6 +2,7 @@
 #include "preferencesdocument.h"
 #include <QStandardPaths>
 
+#include <QAction>
 #include <QAbstractItemDelegate>
 #include <QApplication>
 #include <QDir>
@@ -143,6 +144,12 @@ int main(int argc, char **argv)
         }
     }
     if (!foundRegression) return 8;
+    search->setText(QStringLiteral("  lab   SSH  ARM regression "));
+    QApplication::processEvents();
+    if (connections->model()->rowCount() != 1) return 40;
+    search->setText(QStringLiteral("lab SFTP ARM"));
+    QApplication::processEvents();
+    if (connections->model()->rowCount() != 0) return 41;
     search->clear();
     QApplication::processEvents();
 
@@ -213,6 +220,55 @@ int main(int argc, char **argv)
     option.fontMetrics = QFontMetrics(option.font);
     if (delegate->sizeHint(option, first).height() <= normalSize.height()) return 20;
 
+    // Favorites are local presentation state only. Use two profiles with
+    // different names so that a pin must actually change the order.
+    {
+        QFile extra(QDir(profileDir).filePath("favorite.remmina"));
+        if (!extra.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 42;
+        extra.write("[remmina]\nname=ZZ-Last\ngroup=My Favorites\nserver=pin.invalid\nprotocol=SFTP\n");
+        extra.close();
+        QMetaObject::invokeMethod(&window, "reloadProfiles");
+        for (auto *filter : window.findChildren<QListWidget *>()) filter->setCurrentRow(0);
+        auto *favorite = window.findChild<QAction *>(QStringLiteral("pinProfileAction"));
+        auto *compact = window.findChild<QAction *>(QStringLiteral("compactProfilesAction"));
+        auto *recent = window.findChild<QAction *>(QStringLiteral("recentProfilesAction"));
+        if (!favorite || !compact || !recent) return 43;
+        const auto model = connections->model();
+        connections->setCurrentIndex(model->index(model->rowCount() - 1, 0));
+        if (!favorite->isEnabled() || connections->currentIndex().data().toString() != "ZZ-Last") return 44;
+        favorite->trigger();
+        if (model->index(0, 0).data().toString() != "ZZ-Last" ||
+            !model->index(0, 0).data(Qt::AccessibleDescriptionRole).toString().contains(QStringLiteral("已收藏"))) return 45;
+        const auto stored = QSettings().value(QStringLiteral("frontend/pinnedProfiles")).toStringList();
+        if (stored.size() != 1 || stored.first().size() != 64 || stored.first().contains("favorite")) return 46;
+        compact->trigger();
+        recent->trigger();
+        {
+            MainWindow restored(QStringLiteral("/bin/true"));
+            auto *groups = restored.findChild<QListWidget *>();
+            QListView *view = nullptr;
+            for (auto *candidate : restored.findChildren<QListView *>())
+                if (candidate->model() && candidate->model()->columnCount() >= 2) view = candidate;
+            if (!groups || !view || view->model()->index(0, 0).data().toString() != "ZZ-Last" ||
+                !restored.findChild<QAction *>("compactProfilesAction")->isChecked() ||
+                !restored.findChild<QAction *>("recentProfilesAction")->isChecked()) return 47;
+            groups->setCurrentRow(1);
+            QMetaObject::invokeMethod(&restored, "reloadProfiles");
+            if (groups->currentRow() != 1 || view->model()->rowCount() != 1) return 48;
+        }
+        auto *groups = window.findChild<QListWidget *>();
+        groups->setCurrentRow(1);
+        connections->setCurrentIndex(model->index(0, 0));
+        favorite->trigger();
+        if (model->rowCount() || !QSettings().value(QStringLiteral("frontend/pinnedProfiles")).toStringList().isEmpty())
+            return 49;
+        compact->trigger();
+        recent->trigger();
+        groups->setCurrentRow(0);
+        if (!extra.remove()) return 50;
+        QMetaObject::invokeMethod(&window, "reloadProfiles");
+    }
+
     if (!screenshot.isEmpty()) {
         if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_DEMO")) {
             // Presentation data is deliberately synthetic. Keep the long-name
@@ -241,7 +297,14 @@ int main(int argc, char **argv)
         else
             connections->setFocus();
         QCoreApplication::processEvents();
+        auto *favorite = window.findChild<QAction *>("pinProfileAction");
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_DEMO")) favorite->trigger();
         if (!capture(window, screenshot)) return 14;
+        auto *compact = window.findChild<QAction *>("compactProfilesAction");
+        compact->trigger();
+        if (!capture(window, qEnvironmentVariable("FLPYLINK_TEST_CONNECTION_COMPACT_SCREENSHOT"))) return 51;
+        compact->trigger();
+        if (qEnvironmentVariableIntValue("FLPYLINK_TEST_CONNECTION_DEMO")) favorite->trigger();
     }
 
     QItemSelectionModel *selection = connections->selectionModel();
