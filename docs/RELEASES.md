@@ -53,7 +53,13 @@ python3 ci/release.py assets "$FLPYLINK_DIST"
 Keep the same ref and checkout for verification. Append `debian13` or
 `archlinux` to `build`, `verify`, `smoke`, `upgrade` or `check` to target one.
 `check` builds, runs the required suite without skipped tests, then installs
-in fresh roots. Both fresh installs and upgrades use the installed
+in fresh roots. `ci/native_tests.py` checks the CTest inventory and a new
+JUnit report against the same names. Linux has 28 requirements including
+the private SFTP worker and mock wallet; the Mac profile shares 26. The
+release gate rejects omitted, disabled, failed, skipped and duplicate cases.
+A test of a relocated `.app`-style settings layout on Linux is not a Mac run.
+
+Both fresh installs and upgrades use the installed
 `flpylink` / `flpylink mcp` launchers with a private D-Bus, an offscreen GUI
 and a synthetic SSH process to check tab reuse, hidden startup and reattachment.
 This requires `dbus-run-session` and `dbus-send` when testing extracted packages.
@@ -142,6 +148,24 @@ Unix sockets/process management, QTermWidget, KIO and desktop D-Bus. Shipping a
 native Windows client needs a tested platform port and installer, not a Linux
 archive renamed as a Windows artifact. RDP and VNC support are remote
 protocols, not claims about the client OS.
+
+`ci/linux-packages.sh` rejects unsupported targets even for `metadata`.
+The release allowlist also rejects extra executables, Windows archives and
+Mac disk images from the Linux bundle. Do not add a Windows upload job until
+all of the following are true:
+
+1. A native Qt build can start the paired GUI and stdio subcommand from an
+   installed path containing spaces, without `/proc/self/exe`, `execv` or
+   a POSIX compatibility layer. Windows terminal lifetime, resize, key events
+   and transport ownership need a native implementation, not just `forkpty`.
+2. Secret storage, no-prompt behavior, desktop IPC and per-tab authorization
+   have native equivalents with a tested path for missing credentials.
+   The KIO/SSH, terminal, RDP and VNC dependency set is deployable on the
+   target CPU without a developer PATH.
+3. A clean Windows runner and a standard-user desktop pass install, GUI,
+   SSH/SFTP, MCP, upgrade, preferences preservation, uninstall, architecture,
+   checksum and signing checks on the actual installer. A successful WSL
+   build is a Linux result only.
 
 ## Earlier milestones
 

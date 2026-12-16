@@ -9,6 +9,7 @@ namespace DialogFixture {
 inline void isolate(const QTemporaryDir &scratch)
 {
     qputenv("HOME", scratch.path().toUtf8());
+    qputenv("CFFIXED_USER_HOME", scratch.path().toUtf8());
     qputenv("XDG_DATA_HOME", scratch.path().toUtf8());
     qputenv("XDG_CONFIG_HOME", scratch.path().toUtf8());
     qputenv("XDG_CACHE_HOME", scratch.path().toUtf8());

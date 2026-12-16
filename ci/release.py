@@ -35,6 +35,14 @@ def exact(path, payload, create=False):
             f"wrong content in {path.name}; check the digest, commit and version")
 
 
+def read_record(path):
+    require(isinstance(path, Path) and not path.is_symlink() and path.is_file()
+            and 0 < path.stat().st_size <= 8192, "expected a small regular inspection record")
+    value = json.loads(path.read_bytes())
+    require(isinstance(value, dict), "expected an object in the inspection record")
+    return value
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -129,7 +137,7 @@ class Release:
         exact(dist / (name + ".build.json"), encode({**self.source(), "artifact": item}), record)
         return item
 
-    def internal_macos(self, dist, arch, record=False):
+    def internal_macos(self, dist, arch, record=False, inspection=None):
         """Keep ad-hoc artifacts out of both Linux channels, even on a tag."""
         require(self.channel == "candidate" and arch in {"arm64", "x86_64"},
                 "expected an internal single-architecture Mac candidate")
@@ -146,10 +154,25 @@ class Release:
         exact(dist / (name + ".sha256"), f"{digest}  {name}\n".encode())
         allowed = {name, name + ".sha256", name + ".build.json"}
         require({item.name for item in dist.iterdir()} <= allowed, "stale internal Mac output")
-        item = {"schema": 1, **self.source(), "channel": "internal", "signing": "ad-hoc",
+        build = dist / (name + ".build.json")
+        # A UDIF trailer alone says nothing about the CPU or source inside.
+        # Require the mounted app's report. This is build evidence, not a
+        # substitute for independently verifying a publisher signature.
+        report = read_record(inspection) if record else read_record(build).get("inspection")
+        require(isinstance(report, dict), "missing mounted-app inspection")
+        count = report.get("macho_files")
+        tree = report.get("bundle_sha256")
+        require(type(count) is int and count >= 12 and isinstance(tree, str)
+                and re.fullmatch(r"[a-f0-9]{64}", tree), "invalid bundle digest or component count")
+        require(report == {"architecture": arch, "bundle_id": "uk.flpy.FlpyLink",
+                           "minimum_macos": "15.0", "version": self.version,
+                           "source_commit": self.commit, "macho_files": count, "bundle_sha256": tree},
+                "Mac inspection is for a different CPU, source or app version")
+        item = {"schema": 2, **self.source(), "channel": "internal", "signing": "ad-hoc",
+                "inspection": report,
                 "notarized": False, "artifact": {"filename": name, "platform": "macos",
                 "architecture": arch, "size_bytes": path.stat().st_size, "sha256": digest}}
-        exact(dist / (name + ".build.json"), encode(item), record)
+        exact(build, encode(item), record)
         return name
 
     def bundle(self, dist, create=False):
@@ -180,11 +203,21 @@ def main():
                                            "record-macos", "verify-macos"))
     parser.add_argument("dist", nargs="?", type=Path, default=ROOT / "dist")
     parser.add_argument("platform", choices=(*PLATFORMS, "arm64", "x86_64"), nargs="?")
+    parser.add_argument("--inspection", type=Path, help="mounted-bundle report, only for record-macos")
     args = parser.parse_args()
+    if args.action != "record-macos":
+        require(not args.inspection, "--inspection is only for record-macos")
     if args.action in ("record-macos", "verify-macos"):
+        if args.action == "record-macos":
+            require(sys.platform == "darwin" and os.uname().machine == args.platform and args.inspection,
+                    "record-macos requires a native Mac and a mounted-app inspection")
         candidate = Release.checkout(ref="")
-        print(candidate.internal_macos(args.dist, args.platform, args.action == "record-macos"))
+        print(candidate.internal_macos(args.dist, args.platform, args.action == "record-macos", args.inspection))
         return
+    if args.action in ("record", "verify"):
+        require(args.platform in PLATFORMS, "specify a supported Linux platform")
+    else:
+        require(args.platform is None, "this command takes no platform argument")
     release = Release.checkout()
     if args.action == "plan":
         print(release.version, release.revision, release.commit, release.epoch, release.preview,
@@ -210,7 +243,6 @@ def main():
         require(current == release.commit, "upstream tag moved after checkout")
         subprocess.run(command + assets, check=True)
     elif args.action in ("record", "verify"):
-        require(args.platform, "specify a platform")
         item = release.check_package(args.dist, args.platform, args.action == "record")
         print(f'{item["filename"]}: SHA-256 and source revision verified')
     else:

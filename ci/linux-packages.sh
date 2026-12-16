@@ -4,8 +4,15 @@ set -euo pipefail
 shopt -s nullglob
 cd "$(dirname "$0")/.."
 fail() { echo "FlpyLink: $*" >&2; exit 1; }
+(( $# <= 2 )) || fail "expected an action and at most one Linux target"
 action="${1:-metadata}"
 target="${2:-both}"
+case "$target" in
+    debian13|archlinux) platforms=("$target") ;;
+    both) platforms=(debian13 archlinux) ;;
+    *) fail "unknown platform: $target" ;;
+esac
+if [[ "$action" == bundle && "$target" != both ]]; then fail "Linux bundles require both platforms"; fi
 out="$(realpath -m "${FLPYLINK_DIST:-dist}")"
 limits=()
 if [[ "${CMAKE_BUILD_PARALLEL_LEVEL:-}" =~ ^[1-9][0-9]*$ ]]; then
@@ -127,11 +134,6 @@ upgrade() {
     fi
 }
 
-case "$target" in
-    debian13|archlinux) platforms=("$target") ;;
-    both) platforms=(debian13 archlinux) ;;
-    *) fail "unknown platform: $target" ;;
-esac
 for platform in "${platforms[@]}"; do
     if [[ "$platform" == debian13 ]]; then
         package="${release[5]}"

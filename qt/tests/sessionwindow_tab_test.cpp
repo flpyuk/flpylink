@@ -1,4 +1,7 @@
 #include "sessionwindow.h"
+#include "dialogfixture.h"
+#include "preferencesdocument.h"
+#include <QFileInfo>
 #include "sshsessionpage.h"
 
 #include <QAction>
@@ -63,10 +66,10 @@ static bool waitForTerminalStop(SshSessionPage *page)
 
 int main(int argc, char **argv)
 {
-    const QString configRoot = QDir::temp().filePath(
-        QStringLiteral("remmina-qt-session-tabs-%1").arg(QCoreApplication::applicationPid()));
-    QDir().mkpath(configRoot + QStringLiteral("/remmina"));
-    qputenv("XDG_CONFIG_HOME", configRoot.toUtf8());
+    QTemporaryDir home;
+    if (!home.isValid()) return 1;
+    DialogFixture::isolate(home);
+    const QString configRoot = home.path();
     const QString sshCounter = configRoot + QStringLiteral("/ssh-runs.txt");
     const QString fakeSsh = configRoot + QStringLiteral("/fake-ssh.sh");
     QFile fakeSshFile(fakeSsh);
@@ -78,13 +81,16 @@ int main(int argc, char **argv)
     qputenv("REMMINA_QT_SSH", fakeSsh.toUtf8());
     qputenv("REMMINA_QT_TEST_COUNTER", sshCounter.toUtf8());
 
-    QFile pref(configRoot + QStringLiteral("/remmina/remmina.pref"));
-    if (!pref.open(QIODevice::WriteOnly | QIODevice::Text))
+    QApplication app(argc, argv);
+    QFile pref(PreferencesDocument::defaultPath());
+    const QString relative = QDir(configRoot).relativeFilePath(pref.fileName());
+    if (QDir::isAbsolutePath(relative) || relative.startsWith(QStringLiteral("../")) ||
+        !QDir().mkpath(QFileInfo(pref).absolutePath()) ||
+        !pref.open(QIODevice::WriteOnly | QIODevice::NewOnly | QIODevice::Text))
         return 1;
     QTextStream(&pref) << "[remmina_pref]\ntab_mode=0\n";
     pref.close();
 
-    QApplication app(argc, argv);
     RemminaProfile first;
     first.name = QStringLiteral("First");
     first.group = QStringLiteral("Same Group");
@@ -216,7 +222,6 @@ int main(int argc, char **argv)
         }
     }
 
-    QDir(configRoot).removeRecursively();
     const bool ok = sessionWindowCount == 1 && initialTabCount == 2 &&
                     clonedTabCount == 3 && middleClosedTabCount == 2 &&
                     terminalDisplayFound && terminalDropDisabled && terminalContextMenu &&

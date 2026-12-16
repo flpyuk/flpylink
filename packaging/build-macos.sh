@@ -12,7 +12,15 @@ out="${1:-$repo/dist/macos-$arch}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd -P)"
 state="$(mktemp -d)"
-trap 'rm -rf -- "$state"' EXIT
+mounted=""
+cleanup() {
+    if [[ -n "$mounted" ]] && ! hdiutil detach -quiet "$mounted"; then
+        echo "DMG still mounted at $mounted; retaining the temporary directory" >&2
+        return 1
+    fi
+    rm -rf -- "$state"
+}
+trap cleanup EXIT
 build="$state/build"
 app="$state/stage/FlpyLink.app"
 export PATH="$prefix/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -21,6 +29,8 @@ export QT_QPA_PLATFORM=offscreen
 export LC_ALL=en_US.UTF-8
 export PYTHONNOUSERSITE=1
 fail() { echo "macOS build: $*" >&2; exit 1; }
+
+[[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" != 1 ]] || fail "build from a native shell, not Rosetta"
 
 # A DMG is always internal. Do not mix stale images or mislabel uncommitted code.
 [[ -z "$(ls -A "$out")" ]] || fail "choose an empty output directory"
@@ -67,15 +77,7 @@ cmake -S "$repo/qt" -B "$build" -G Ninja \
     -DFLPYLINK_MACOS_DISTRIBUTION=ON -DBUILD_TESTING=ON
 cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 dbusrun="$(tool dbus-run-session)"
-"$dbusrun" --config-file="$repo/qt/tests/isolated-wallet-bus.conf" -- \
-    ctest --test-dir "$build" -R '^(sshagent-password-sftp-isolation|sshagent-private-session-reuse|flpylink-mcp-live-file-tabs|remmina-mcp-stdio|flpylink-mcp-subcommand|remmina-mcp-remote-operations|remote-file-sftp-only-and-ftp-modes|sessionwindow-groups-ssh-tabs|sessionworkspace-ssh-files|sftp-listing-animation-empty-cache|terminal-keyboard-semantics|ssh-askpass-in-window-dialog|remmina-mcp-shared-gui-session(-fontless)?|profileeditor-protocol-tabs|selection-transition-does-not-crash)$' \
-        --output-on-failure --no-tests=error
-# Do not let CMake quietly drop a foundational test.
-for test in flpylink-mcp-live-file-tabs remmina-mcp-stdio flpylink-mcp-subcommand \
-            sessionworkspace-ssh-files sftp-listing-animation-empty-cache \
-            ssh-askpass-in-window-dialog remmina-mcp-shared-gui-session; do
-    ctest --test-dir "$build" -N -R "^${test}$" | grep -Eq 'Total Tests: 1$' || fail "missing $test"
-done
+python3 -B "$repo/ci/native_tests.py" macos "$build" --dbus "$dbusrun"
 
 if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
     bash "$repo/ci/macos-loopback.sh" "$build/sftp-listing-ui-test"
@@ -133,26 +135,42 @@ test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib" || fail "Cocoa platfor
 # smoke below is authoritative about whether Qt can actually load it.
 compgen -G "$app/Contents/Frameworks/libdbus-1*.dylib" >/dev/null ||
     fail "libdbus-1 client is missing; QtDBus and bundled dbus-daemon must share a deployed native library"
-python3 "$repo/packaging/verify-macos-macho.py" "$app" "$arch"
 
 # Internal testing on Apple Silicon needs ad hoc signatures after modifying
 # Mach-O load commands. This is not a Developer ID signature or notarization.
 codesign --force --deep --sign - "$app"
-codesign --verify --deep --strict "$app"
 mkdir "$state/Relocated App"
 mv "$app" "$state/Relocated App/FlpyLink.app"
 app="$state/Relocated App/FlpyLink.app"
+version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$repo/qt/CMakeLists.txt")"
+check_app() {
+    codesign --verify --deep --strict "$1"
+    python3 "$repo/packaging/verify-macos-macho.py" "$1" "$arch" \
+        --commit "$commit" --version "$version" --report "$2"
+}
+check_app "$app" "$state/staged.json"
 bash "$repo/packaging/verify-macos-app.sh" "$app"
 
-version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$repo/qt/CMakeLists.txt")"
 dmg="FlpyLink-$version-macos-$arch-internal.dmg"
 stage="$(dirname "$app")"
 ln -s /Applications "$stage/Applications"
 hdiutil create -quiet -volname FlpyLink -format UDZO -srcfolder "$stage" "$state/$dmg"
 hdiutil verify "$state/$dmg"
+
+# hdiutil verify checks the disk image, not which .app is inside it. Inspect
+# the *mounted*, signed payload and compare its complete content with the
+# relocated app whose GUI and stdio tests just ran. Never launch from it.
+mounted="$state/Read Only Image"
+mkdir "$mounted"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mounted" "$state/$dmg"
+[[ "$(readlink "$mounted/Applications")" == /Applications ]] || fail "missing Applications shortcut"
+check_app "$mounted/FlpyLink.app" "$state/mounted.json"
+cmp -s "$state/staged.json" "$state/mounted.json" || fail "DMG contents differ from the tested app"
+hdiutil detach -quiet "$mounted"
+mounted=""
 mv "$state/$dmg" "$out/"
 (cd "$out" && shasum -a 256 "$dmg" > "$dmg.sha256" && shasum -a 256 -c "$dmg.sha256")
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$commit" ]] || fail "source changed during build"
 git -C "$repo" diff --quiet "$commit" -- || fail "tracked files changed during build"
-python3 "$repo/ci/release.py" record-macos "$out" "$arch"
+python3 "$repo/ci/release.py" record-macos "$out" "$arch" --inspection "$state/mounted.json"
 printf '%s\n' "$out/$dmg"

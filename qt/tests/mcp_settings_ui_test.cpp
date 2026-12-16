@@ -16,22 +16,24 @@
 #include <QTabWidget>
 
 namespace {
-int checkInstallLayout(const QString &dir)
+int checkInstallLayout(const QString &dir, bool bundle)
 {
     // Use this test binary in place of a GUI; no helper is ever started.
     QDir stage(dir);
-    if (!stage.mkpath(QStringLiteral("bin")) || !stage.mkpath(QStringLiteral("libexec/remmina-qt"))) return 10;
-    const auto gui = stage.filePath(QStringLiteral("libexec/remmina-qt/remmina-qt"));
-    const auto launcher = stage.filePath(QStringLiteral("bin/flpylink"));
-    const auto helper = stage.filePath(QStringLiteral("libexec/remmina-qt/remmina-qt-mcp"));
+    const QString parent = bundle ? QStringLiteral("Relocated App/FlpyLink.app/Contents/MacOS/")
+                                  : QStringLiteral("libexec/remmina-qt/");
+    if (!stage.mkpath(QStringLiteral("bin")) || !stage.mkpath(parent)) return 10;
+    const auto gui = stage.filePath(parent + QStringLiteral("remmina-qt"));
+    const auto launcher = stage.filePath(bundle ? parent + QStringLiteral("flpylink") : QStringLiteral("bin/flpylink"));
+    const auto helper = stage.filePath(parent + QStringLiteral("remmina-qt-mcp"));
     const auto unrelated = stage.filePath(QStringLiteral("bin/remmina-qt-mcp"));
     if (!QFile::copy(QCoreApplication::applicationFilePath(), gui)
         || !QFile::link(gui, launcher) || !QFile::link(gui, unrelated)) return 11;
     qputenv("PATH", stage.filePath(QStringLiteral("bin")).toUtf8() + ":" + qgetenv("PATH"));
-    const auto run = [&gui](const QString &mode) {
+    const auto run = [&gui, bundle](const QString &mode) {
         QProcess child;
         child.setProcessChannelMode(QProcess::ForwardedChannels);
-        child.start(gui, {mode});
+        child.start(gui, {mode, bundle ? QStringLiteral("--bundle") : QStringLiteral("--linux")});
         return child.waitForFinished(15000) && child.exitStatus() == QProcess::NormalExit
             ? child.exitCode() : 12;
     };
@@ -49,7 +51,10 @@ int main(int argc, char **argv)
     DialogFixture::isolate(scratch);
     QApplication app(argc, argv);
     if (app.platformName() != QStringLiteral("offscreen")) return 15;
-    if (argc == 1) return checkInstallLayout(scratch.path());
+    if (argc == 1) {
+        if (const int code = checkInstallLayout(scratch.filePath(QStringLiteral("linux")), false)) return code;
+        return checkInstallLayout(scratch.filePath(QStringLiteral("bundle")), true);
+    }
     DialogFixture::setStyle(app, qEnvironmentVariableIntValue("FLPYLINK_TEST_SETTINGS_FONT_PT"),
                            qEnvironmentVariableIntValue("FLPYLINK_TEST_SETTINGS_DARK"));
     PreferencesDialog dialog;
@@ -86,7 +91,9 @@ int main(int argc, char **argv)
     const QJsonObject entry = settings.object().value(QStringLiteral("mcpServers")).toObject()
         .value(QStringLiteral("flpylink")).toObject();
     const auto command = entry.value(QStringLiteral("command")).toString();
-    if (!command.endsWith(QStringLiteral("/bin/flpylink"))
+    const auto suffix = app.arguments().contains(QStringLiteral("--bundle"))
+        ? QStringLiteral("/Relocated App/FlpyLink.app/Contents/MacOS/flpylink") : QStringLiteral("/bin/flpylink");
+    if (!command.endsWith(suffix)
         || QFileInfo(command).canonicalFilePath() != QFileInfo(app.applicationFilePath()).canonicalFilePath()
         || entry.value(QStringLiteral("args")).toArray() != QJsonArray{QStringLiteral("mcp")}) return 3;
     copy->click();

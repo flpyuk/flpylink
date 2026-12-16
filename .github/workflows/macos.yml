@@ -26,6 +26,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check offline package policy before provisioning
+        run: python3 -B ci/test-release.py
+
       - name: Check CPU and provision native dependencies
         env:
           REQUESTED: ${{ inputs.architecture }}

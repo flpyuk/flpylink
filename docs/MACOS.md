@@ -1,6 +1,7 @@
 # macOS release candidate
 
-This is a native Qt 6 build, not a Linux VM or an Electron shell. The candidate
+This target is a native Qt 6 application, not a Linux VM or an Electron shell.
+Offline fixture passes do not establish that a working Mac DMG exists. The candidate
 target is macOS 15+ on Apple Silicon. Intel can run the same workflow on
 `macos-15-intel`, but needs its own tested dependency set and DMG. Do not promise
 Universal 2 until Qt, KIO plugins/helpers, FreeRDP, LibVNCServer, QTermWidget, D-Bus
@@ -17,8 +18,10 @@ The workflow has read-only repository permissions and retains only an
 explicitly named **internal** DMG, its SHA-256 and a CPU-specific
 `*.dmg.build.json` record. It never uses release credentials, tags or
 publishes an asset. Use a clean Git checkout and empty output folder.
-The app's Resources include the source commit. An ad hoc build record is
-not proof of notarization, Keychain behavior or a successful native run.
+The app's Resources include the source commit. The schema-2 build record
+also retains the inspected CPU, minimum OS, Mach-O count and app-tree SHA-256.
+This is a consistency check, **not** a trusted signature, notarization,
+Keychain test or proof of a successful native end-user install.
 
 For a matching local macOS development environment:
 
@@ -43,6 +46,52 @@ local-file, FTP and SFTP plugin files, Cocoa plugin, lftp, the KIO subprocess an
 private D-Bus helper. It checks every Mach-O architecture and link path,
 moves the app to a path with spaces, and tests both stdio launches from it.
 It never falls back to a build with SSH or SFTP disabled.
+
+### What the gate checks
+
+* A native shell and an empty output directory are required. The CTest
+  inventory has 26 shared requirements, including the draft editor, terminal
+  preview, activity control, profile preservation and MCP pair. CTest runs
+  all configured tests; the fresh JUnit report must contain every planned name
+  exactly once without a disabled, skipped or failed result. The KWallet
+  fixture and Linux-only KIO auth worker are not macOS tests. The Fontconfig
+  variant does not simulate missing CoreText fonts.
+* The app must have a matching plist, commit stamp, launcher alias, icon,
+  QTermWidget data, six native programs, Cocoa and offscreen Qt platforms,
+  three KIO plugins, and a D-Bus library. Only thin 64-bit Mach-O images for
+  the selected CPU are accepted. Their deployment targets must be macOS
+  15.0 or earlier. Dependencies resolve through the relevant executable and
+  loader, not a pooled list of paths from unrelated helpers. Shared-library
+  targets must be Mach-O dylibs; an arbitrary file with that name is not
+  sufficient. Broken, absolute and out-of-bundle symlinks are rejected.
+* After ad hoc signing, the relocated app is checked and exercised. The DMG
+  is then verified, mounted read-only without Finder browsing, and checked
+  again. Its Applications shortcut, embedded signature and app report must
+  agree with the staged copy. The tree digest includes path names, relative
+  symlink targets, executable bits and file bytes, not timestamps or extended
+  attributes. The mounted copy is never launched. A failed detach leaves the
+  temporary directory untouched to allow manual cleanup.
+* The native build driver alone records the mounted-app inspection in the
+  internal artifact. Verification can run without a Mac, using the
+  **same** checkout: `python3 ci/release.py verify-macos dist/macos arm64`
+  (or `x86_64`). Do not combine CPU targets in one output folder.
+
+### Offline developer tests
+
+```bash
+python3 -B ci/test-release.py
+# Optional: requires clang, ld64.lld, llvm-otool and llvm-lipo on PATH.
+python3 -B ci/test_macos.py --llvm
+```
+
+The first command exercises policy with synthetic loader metadata. The
+second builds tiny SDK-free, non-running Intel and arm64 fixtures and reads
+their real Mach-O load commands. It tests relocation, missing or incorrect
+components, mismatched source, target OS, architecture, development paths
+and cross-process lookup mistakes. Neither command builds FlpyLink for
+macOS, runs a Mac, mounts a disk image, or contacts a release service.
+
+### Runtime
 
 A Mac can register the inside-bundle command
 `/Applications/FlpyLink.app/Contents/MacOS/flpylink` with arguments `["mcp"]`.

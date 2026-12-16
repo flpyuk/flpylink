@@ -3,13 +3,52 @@
 import hashlib
 import json
 from pathlib import Path
-import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
+from native_tests import REQUIRED, check_results, inventory
 from release import PLATFORMS, ROOT, Release
+from test_macos import MacMetadata
+
+
+class NativeSuite(unittest.TestCase):
+    def test_native_test_inventory_is_explicit(self):
+        for platform, expected in (("macos", 26), ("linux", 28)):
+            with self.subTest(platform=platform):
+                tests = [{"name": t} for t in sorted(REQUIRED[platform])]
+                self.assertEqual(len(inventory(tests, platform)), expected)
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    inventory(tests[:-1], platform)
+                with self.assertRaisesRegex(ValueError, "Duplicate"):
+                    inventory(tests + [tests[-1]], platform)
+                tests[0]["properties"] = [{"name": "DISABLED", "value": True}]
+                with self.assertRaisesRegex(ValueError, "disabled"):
+                    inventory(tests, platform)
+        self.assertEqual(REQUIRED["linux"] - REQUIRED["macos"],
+                         {"ssh-askpass-wallet-persistence", "sftp-separate-auth-workers"})
+
+    def test_native_junit_matches_all_planned_names(self):
+        names = {"first", "second"}
+        ok = ET.fromstring('<testsuite><testcase name="first"/><testcase name="second"/></testsuite>')
+        check_results(ok, names)
+        for bad in ("", '<testcase name="first"/>', '<testcase name="second" status="notrun"/>',
+                    '<testcase name="second"><skipped/></testcase>',
+                    '<testcase name="second"><failure/></testcase>', '<testcase name="second"><error/></testcase>'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check_results(ET.fromstring(f'<testsuite><testcase name="first"/>{bad}</testsuite>'), names)
+
+    def test_linux_cannot_check_off_mac_tests_or_create_a_dmg_record(self):
+        if not sys.platform.startswith("linux"):
+            return
+        for command, expected in ((["ci/native_tests.py", "macos", "missing"], "Cannot certify"),
+                                  (["ci/release.py", "record-macos", "missing", "arm64"], "native Mac")):
+            result = subprocess.run([sys.executable, "-B", *command], cwd=ROOT, capture_output=True,
+                                    text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(expected, result.stderr)
 
 
 class Gates(unittest.TestCase):
@@ -90,11 +129,24 @@ class Gates(unittest.TestCase):
                 payload = b"fixture" * 100 + b"koly" + bytes(508)
                 path.write_bytes(payload)
                 (folder / (name + ".sha256")).write_text(f"{hashlib.sha256(payload).hexdigest()}  {name}\n")
-                self.assertEqual(self.candidate.internal_macos(folder, arch, record=True), name)
+                report = self.dist / "inspection.json"
+                inspection = {"architecture": arch, "bundle_id": "uk.flpy.FlpyLink", "minimum_macos": "15.0",
+                              "source_commit": self.candidate.commit, "version": self.version, "macho_files": 12,
+                              "bundle_sha256": "a" * 64}
+                with self.assertRaises(ValueError):
+                    self.candidate.internal_macos(folder, arch, record=True)
+                for bad in ({"architecture": "other"}, {"source_commit": "0"*40}, {"macho_files": 8},
+                            {"bundle_sha256": "bad"}, {"version": "outdated"}, {"unexpected": True}):
+                    report.write_text(json.dumps({**inspection, **bad}))
+                    with self.subTest(bad=bad), self.assertRaises(ValueError):
+                        self.candidate.internal_macos(folder, arch, record=True, inspection=report)
+                report.write_text(json.dumps(inspection))
+                self.assertEqual(self.candidate.internal_macos(folder, arch, record=True, inspection=report), name)
                 manifest = json.loads((folder / (name + ".build.json")).read_text())
                 self.assertEqual(manifest["channel"], "internal")
                 self.assertEqual(manifest["source_commit"], self.candidate.commit)
                 self.assertFalse(manifest["notarized"])
+                self.assertEqual(manifest["inspection"], inspection)
                 self.assertEqual(self.candidate.internal_macos(folder, arch), name)
                 with self.assertRaises(ValueError):
                     self.tagged(f"preview-{self.version}-rc.1").internal_macos(folder, arch)
@@ -103,6 +155,25 @@ class Gates(unittest.TestCase):
                 path.write_bytes(b"invalid" * 100)
                 with self.assertRaises(ValueError):
                     self.candidate.internal_macos(folder, arch)
+
+    def test_unavailable_platforms_cannot_silently_get_linux_outputs(self):
+        for command, expected in (
+                (["bash", "ci/linux-packages.sh", "metadata", "windows"], "unknown platform"),
+                (["bash", "ci/linux-packages.sh", "bundle", "macos"], "unknown platform"),
+                (["bash", "ci/linux-packages.sh", "bundle", "debian13"], "require both"),
+                ([sys.executable, "-B", "ci/release.py", "plan", str(self.dist), "arm64"], "no platform"),
+                ([sys.executable, "-B", "ci/release.py", "verify", str(self.dist), "x86_64"], "Linux platform")):
+            with self.subTest(command=command):
+                result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+        with self.assertRaises(ValueError):
+            self.candidate.filename("windows")
+        self.packages(self.candidate)
+        (self.dist / "FlpyLink.exe").write_bytes(b"MZ" + bytes(16384))
+        with self.assertRaisesRegex(ValueError, "unexpected files"):
+            self.candidate.bundle(self.dist, create=True)
+        self.assertFalse((self.dist / "SHA256SUMS").exists())
 
     def test_mixed_source_commits(self):
         r = self.candidate
@@ -153,42 +224,6 @@ class Gates(unittest.TestCase):
         (self.dist / self.candidate.filename("debian13")).unlink()
         with self.assertRaises(ValueError):
             self.candidate.bundle(self.dist, create=True)
-
-
-class MacMetadata(unittest.TestCase):
-    """Feed synthetic otool/lipo output into the real validator on Linux."""
-    def exercise(self, arch="arm64", native="arm64", library="@rpath/lib0.dylib",
-                 search="@executable_path/../Frameworks"):
-        with tempfile.TemporaryDirectory() as state:
-            app = Path(state) / "Test App.app"
-            exe, libs = app / "Contents/MacOS", app / "Contents/Frameworks"
-            exe.mkdir(parents=True)
-            libs.mkdir()
-            for item in [exe / "FlpyLink", *(libs / f"lib{i}.dylib" for i in range(7))]:
-                item.write_bytes(bytes.fromhex("cffaedfe"))
-
-            def metadata(argv, **kwargs):
-                if argv[:2] == ("lipo", "-archs"):
-                    return native + "\n"
-                if argv[:2] == ("otool", "-l"):
-                    return f"  cmd LC_RPATH\n   path {search} (offset 12)\n"
-                self.assertEqual(argv[:2], ("otool", "-L"))
-                return f"image:\n\t{library} (compatibility version 1.0.0, current version 1.0.0)\n"
-
-            script = str(ROOT / "packaging/verify-macos-macho.py")
-            with patch.object(sys, "argv", [script, str(app), arch]), \
-                    patch("subprocess.check_output", side_effect=metadata):
-                runpy.run_path(script)
-
-    def test_macos_valid_metadata(self):
-        self.exercise()
-        self.exercise(arch="x86_64", native="x86_64", library="/usr/lib/libSystem.B.dylib")
-
-    def test_macos_missing_library_wrong_cpu_or_nonportable_search_path(self):
-        for args in ({"library": "@rpath/missing.dylib"}, {"native": "x86_64"},
-                     {"search": "/opt/homebrew/lib"}, {"library": "/usr/local/lib/host-only.dylib"}):
-            with self.subTest(args=args), self.assertRaises(SystemExit):
-                self.exercise(**args)
 
 
 if __name__ == "__main__":
