@@ -3,6 +3,7 @@
 // only the privileges of the desktop user who explicitly launches this process.
 #include "profileconnection.h"
 #include "mcpoperations.h"
+#include "agentfilelisting.h"
 #include "macosruntime.h"
 
 #include <QCoreApplication>
@@ -97,9 +98,21 @@ QJsonArray tools()
     result.append(tool(QStringLiteral("tab_list"),
         QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
+    const auto pageSize = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                      {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), AgentFileListing::MaxPage},
+                                      {QStringLiteral("default"), AgentFileListing::MaxPage}};
     result.append(tool(QStringLiteral("file_list"),
-        QStringLiteral("List an approved FTP/SFTP directory (default: its root). Poll file_status with job_id for up to 250 entries. If truncated=true, omitted names may still exist; check a known path with file_stat."),
-        schema({QStringLiteral("tab_id")}, {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}}), true));
+        QStringLiteral("List an approved FTP/SFTP directory (default: root). Poll file_status until completed. Pages contain 1..250 entries; pass next_offset to file_list_page with the same IDs. If truncated and omitted_entries>0, the snapshot is incomplete: use file_stat for known paths."),
+        schema({QStringLiteral("tab_id")}, {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
+                                            {QStringLiteral("page_size"), pageSize}}), true));
+    result.append(tool(QStringLiteral("file_list_page"),
+        QStringLiteral("Read a completed file_list snapshot immediately, without re-listing. Use the same tab_id and job_id, and offset=next_offset until has_more=false. If listing_expired, restart file_list. Never infer absence when omitted_entries>0."),
+        schema({QStringLiteral("tab_id"), QStringLiteral("job_id"), QStringLiteral("offset")},
+               {{QStringLiteral("tab_id"), tab},
+                {QStringLiteral("job_id"), stringProperty(QStringLiteral("Completed file_list job ID in this tab."))},
+                {QStringLiteral("offset"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
+                                                       {QStringLiteral("minimum"), 1},
+                                                       {QStringLiteral("maximum"), AgentFileListing::MaxRows - 1}}}}), true));
     result.append(tool(QStringLiteral("file_stat"),
         QStringLiteral("Start a metadata query on a path in an authorized FTP/SFTP tab; use file_status for the result."),
         schema({QStringLiteral("tab_id"), QStringLiteral("remote_path")},
@@ -462,6 +475,21 @@ private:
             if (tabId.isEmpty() || tabId.size() > 200)
                 return resultText(QStringLiteral("A valid tab_id from tab_list is required."), true);
             QJsonObject clean;
+            if (name == QStringLiteral("file_list") && args.contains(QStringLiteral("page_size"))) {
+                const int size = args.value(QStringLiteral("page_size")).toInt(-1);
+                if (size < 1 || size > AgentFileListing::MaxPage)
+                    return diagnosed(QStringLiteral("page_size must be an integer from 1 to 250."), QStringLiteral("invalid_page_size"));
+                clean.insert(QStringLiteral("page_size"), size);
+            }
+            if (name == QStringLiteral("file_list_page")) {
+                const auto job = args.value(QStringLiteral("job_id")).toString();
+                const int offset = args.value(QStringLiteral("offset")).toInt(-1);
+                if (job.isEmpty() || job.size() > 200)
+                    return diagnosed(QStringLiteral("A completed file_list job_id is required."), QStringLiteral("invalid_job_id"));
+                if (offset < 1 || offset >= AgentFileListing::MaxRows)
+                    return diagnosed(QStringLiteral("Use the next_offset returned by the previous page."), QStringLiteral("invalid_offset"));
+                clean.insert(QStringLiteral("offset"), offset);
+            }
             for (const auto &key : {QStringLiteral("remote_path"), QStringLiteral("local_path"),
                                     QStringLiteral("job_id"), QStringLiteral("preview"), QStringLiteral("overwrite")}) {
                 if (!args.contains(key)) continue;
@@ -479,7 +507,8 @@ private:
             if (!parsed.isObject()) return resultText(QStringLiteral("Invalid response from the file tab."), true);
             auto payload = parsed.object();
             QString body = reply.value();
-            if ((name == QStringLiteral("file_upload_tree") || name == QStringLiteral("file_download_tree")) &&
+            if ((name == QStringLiteral("file_upload_tree") || name == QStringLiteral("file_download_tree") ||
+                 name == QStringLiteral("file_list_page")) &&
                 payload.value(QStringLiteral("ok")).isBool() &&
                 !payload.value(QStringLiteral("ok")).toBool() &&
                 payload.value(QStringLiteral("error")).toString() == QStringLiteral("Unknown file operation.") &&

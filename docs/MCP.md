@@ -96,7 +96,19 @@ needed; this is not a promise of reusing the TCP socket.
    corresponding permission is missing.
 2. `file_list` / `file_stat`: Read structured directory entries and metadata.
    Specify `remote_path` relative to the approved directory (`.` for the
-   directory itself). Lists return up to 250 entries with a truncation flag.
+   directory itself). Optional `page_size` is an integer from 1 to 250 (default
+   250). Poll `file_status` until completed for the first page. While `has_more`,
+   call `file_list_page` with the **same tab_id and job_id** and set `offset` to
+   the previous `next_offset`. Pages are immediate, stable for this job and
+   do not issue another remote read. The snapshot is listing order, not a
+   transaction: start a new list to see later changes. The tab retains at most
+   four multi-page snapshots, subject to job eviction and scope revocation.
+   Restart on `listing_expired`. Each snapshot stores up to 8,192 rows and
+   2 MiB of metadata; names over 400 UTF-16 units are not retained.
+   `total_entries` counts observations; `omitted_entries` counts entries not
+   retained. If the latter is nonzero, even the last page is incomplete.
+   `truncated` indicates more pages or omitted entries. Never infer absence
+   from an incomplete list. Use `file_stat` for known paths.
 3. `file_mkdir`: Create a directory (parent must exist).
    `file_upload` / `file_download`: Transfer one file, with an explicit
    absolute local path and a remote path relative to the approved directory.

@@ -2990,6 +2990,22 @@ void configureAgentFileJob(KIO::Job *job)
 #include "agentuploadtreejob.inc"
 #include "agentdownloadtreejob.inc"
 
+void SftpSessionPage::reserveAgentFileResult(const QString &id)
+{
+    // Do not let randomized QHash iteration evict a just-completed transfer
+    // or an active listing. Four jobs can run, so a retired slot always exists.
+    if (m_agentFileOrder.size() >= 64) {
+        for (auto it = m_agentFileOrder.begin(); it != m_agentFileOrder.end(); ++it) {
+            if (m_agentFileJobs.contains(*it)) continue;
+            m_agentFileListings.remove(*it);
+            m_agentFileResults.remove(*it);
+            m_agentFileOrder.erase(it);
+            break;
+        }
+    }
+    m_agentFileOrder.append(id);
+}
+
 void SftpSessionPage::stopAgentFileJobs()
 {
     const auto ids = m_agentFileJobs.keys();
@@ -3020,6 +3036,8 @@ bool SftpSessionPage::setAgentTransferScope(const QUrl &expectedRemote, const QS
     if (m_agentRoot != remote || m_agentLocalRoot != local) {
         stopAgentFileJobs();
         m_agentFileResults.clear();
+        m_agentFileOrder.clear();
+        m_agentFileListings.clear();
         m_agentRoot = remote;
         m_agentLocalRoot = local;
     }
@@ -3072,10 +3090,14 @@ bool SftpSessionPage::setAgentFileAccess(bool enabled)
         m_agentLocalRoot.clear();
         stopAgentFileJobs();
         m_agentFileResults.clear();
+        m_agentFileOrder.clear();
+        m_agentFileListings.clear();
         return true;
     }
     const QUrl remote = agentTransferCandidate();
     if (!remote.isValid()) return false;
+    if (m_agentRoot != remote)
+        setAgentFileAccess(false); // never carry grants or snapshots to a different root
     m_agentRoot = remote;
     return true;
 }
@@ -3127,7 +3149,7 @@ QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, con
             return agentFileError(QStringLiteral("Unsupported target path segment."), QStringLiteral("invalid_remote_path"));
     }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    if (m_agentFileResults.size() >= 64) m_agentFileResults.erase(m_agentFileResults.begin());
+    reserveAgentFileResult(id);
     m_agentFileResults.insert(id, {{QStringLiteral("ok"), true},
                                   {QStringLiteral("job_id"), id},
                                   {QStringLiteral("state"), QStringLiteral("running")},
@@ -3175,6 +3197,18 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
         return agentFileError(QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once."), QStringLiteral("file_access_off"));
     const auto idKey = QStringLiteral("job_id");
     const auto okKey = QStringLiteral("ok");
+    if (operation == QStringLiteral("file_list_page")) {
+        const QString id = args.value(idKey).toString();
+        const auto *snapshot = m_agentFileListings.object(id);
+        if (!snapshot || !m_agentFileResults.contains(id))
+            return agentFileError(QStringLiteral("No completed listing snapshot for this tab. Start file_list again."),
+                                  QStringLiteral("listing_expired"));
+        const int offset = args.value(QStringLiteral("offset")).toInt(-1);
+        if (!snapshot->isContinuation(offset))
+            return agentFileError(QStringLiteral("Use the next_offset returned by the previous page."),
+                                  QStringLiteral("invalid_offset"));
+        return snapshot->page(m_agentFileResults.value(id), offset);
+    }
     if (operation == QStringLiteral("file_status") || operation == QStringLiteral("file_cancel")) {
         const QString id = args.value(idKey).toString();
         if (!m_agentFileResults.contains(id)) return agentFileError(QStringLiteral("Unknown file job for this tab."));
@@ -3191,6 +3225,12 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
     const bool download = operation == QStringLiteral("file_download");
     const bool mkdir = operation == QStringLiteral("file_mkdir");
     const bool list = operation == QStringLiteral("file_list");
+    if (list && args.contains(QStringLiteral("page_size"))) {
+        const int size = args.value(QStringLiteral("page_size")).toInt(-1);
+        if (size < 1 || size > AgentFileListing::MaxPage)
+            return agentFileError(QStringLiteral("page_size must be an integer from 1 to 250."),
+                                  QStringLiteral("invalid_page_size"));
+    }
     if (!tree && !upload && !download && !mkdir && !list && operation != QStringLiteral("file_stat"))
         return agentFileError(QStringLiteral("Unknown file operation."));
     if (tree && !m_agentFileJobs.isEmpty())
@@ -3240,12 +3280,8 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
             !args.value(QStringLiteral("overwrite")).toBool())
             return agentFileError(QStringLiteral("Destination exists. Inspect it and explicitly request overwrite if authorized."));
     }
-    if (m_agentFileResults.size() >= 64) {
-        for (auto it = m_agentFileResults.begin(); it != m_agentFileResults.end(); ++it) {
-            if (!m_agentFileJobs.contains(it.key())) { m_agentFileResults.erase(it); break; }
-        }
-    }
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    reserveAgentFileResult(id);
     m_agentFileResults.insert(id, {{okKey, true}, {idKey, id},
                                   {QStringLiteral("state"), QStringLiteral("running")},
                                   {QStringLiteral("remote_path"), target.path()}});
@@ -3345,22 +3381,26 @@ void SftpSessionPage::startAgentFileJob(const QString &id, const QString &operat
     KIO::Job *job = nullptr;
     if (operation == QStringLiteral("file_list")) {
         auto *listing = KIO::listDir(remote, KIO::HideProgressInfo);
-        connect(listing, &KIO::ListJob::entries, this, [this, id](KIO::Job *, const KIO::UDSEntryList &entries) {
-            if (!m_agentFileJobs.contains(id)) return;
-            auto &result = m_agentFileResults[id];
-            auto items = result.value(QStringLiteral("entries")).toArray();
+        const int size = args.value(QStringLiteral("page_size")).toInt(AgentFileListing::MaxPage);
+        const auto snapshot = QSharedPointer<AgentFileListing>::create(size);
+        connect(listing, &KIO::ListJob::entries, this,
+                [this, id, listing, snapshot](KIO::Job *, const KIO::UDSEntryList &entries) {
+            if (m_agentFileJobs.value(id) != listing) return;
             for (const auto &entry : entries) {
                 const auto name = entry.stringValue(KIO::UDSEntry::UDS_NAME);
                 if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral("..")) continue;
-                if (items.size() >= 250 || name.size() > 400) {
-                    result.insert(QStringLiteral("truncated"), true);
-                    break;
-                }
-                items.append(agentFileEntry(entry));
+                snapshot->append(agentFileEntry(entry));
             }
-            result.insert(QStringLiteral("entries"), items);
         });
-        m_agentFileResults[id].insert(QStringLiteral("entries"), QJsonArray{});
+        // Register before the common completion handler: neither failures nor
+        // cancelled or revoked jobs may expose partial pages as a valid list.
+        connect(listing, &KJob::result, this, [this, id, listing, snapshot](KJob *) {
+            if (m_agentFileJobs.value(id) != listing || listing->error() || !agentFileAccessAllowed()) return;
+            auto &result = m_agentFileResults[id];
+            result = snapshot->page(result, 0);
+            if (snapshot->isContinuation(result.value(QStringLiteral("next_offset")).toInt()))
+                m_agentFileListings.insert(id, new AgentFileListing(*snapshot));
+        });
         job = listing;
     } else if (operation == QStringLiteral("file_stat")) {
         auto *stat = KIO::stat(remote, KIO::StatJob::SourceSide, KIO::StatBasic | KIO::StatTime,

@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
                      "session_send", "session_key", "session_close", "activity_list", "ssh_exec", "ssh_pty_start",
                      "ssh_pty_read", "ssh_pty_write", "ssh_pty_close", "sftp_ls",
                      "sftp_stat", "sftp_cat", "sftp_mkdir", "sftp_rm", "sftp_cp",
-                     "sftp_mv", "sftp_get", "sftp_put", "tab_list", "file_list",
+                     "sftp_mv", "sftp_get", "sftp_put", "tab_list", "file_list", "file_list_page",
                      "file_stat", "file_mkdir", "file_upload", "file_download",
                      "file_status", "file_cancel", "file_upload_tree", "file_download_tree"}, names
     assert "FlpyLink" in by_id[1]["result"]["instructions"]
@@ -83,7 +83,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     descriptions = {tool["name"]: tool["description"] for tool in by_id[3]["result"]["tools"]}
     assert all(field in descriptions["tab_list"] for field in
                ("file_agent_allowed", "file_agent_local_allowed", "file_agent_remote_root", "file_agent_local_root"))
-    assert all(hint in descriptions["file_list"] for hint in ("250", "truncated", "file_stat"))
+    assert all(hint in descriptions["file_list"] for hint in ("250", "truncated", "file_stat", "file_list_page", "next_offset"))
+    assert all(hint in descriptions["file_list_page"] for hint in ("job_id", "has_more", "listing_expired"))
     for name in ("file_upload_tree", "file_download_tree"):
         assert all(hint in descriptions[name] for hint in ("preview", "file_status", "local_path", "resolved_remote_path"))
 print("FlpyLink MCP stdio smoke test passed")

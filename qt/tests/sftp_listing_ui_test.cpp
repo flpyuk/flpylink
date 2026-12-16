@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <QJsonArray>
+#include <QSet>
 #include <QProgressBar>
 #include <QPointer>
 #include <KJob>
@@ -820,6 +821,72 @@ int main(int argc, char **argv)
         return result;
     };
     if (run(QStringLiteral("file_list"), {}).value(QStringLiteral("entries")).toArray().size() != 2) return 25;
+    const auto listOp = QStringLiteral("file_list"), pageOp = QStringLiteral("file_list_page");
+    const auto countKey = QStringLiteral("page_size"), offsetKey = QStringLiteral("offset");
+    QJsonObject continuation;
+    {
+        // A deployment larger than the previous 250-row ceiling. Drop the
+        // directory before paging, proving there is no second remote read.
+        QTemporaryDir site(populated + QStringLiteral("/assets-XXXXXX"));
+        if (!site.isValid()) return 121;
+        const QString relative = QFileInfo(site.path()).fileName();
+        QSet<QString> expected;
+        for (int i = 0; i < 1517; ++i) {
+            const QString name = QStringLiteral("页面 %1.html").arg(i);
+            QFile file(site.filePath(name));
+            if (!file.open(QIODevice::NewOnly | QIODevice::WriteOnly)) return 122;
+            expected.insert(name);
+        }
+        const int before = started;
+        for (const auto &bad : QJsonArray{0, -1, 251, 2.5, true, "40", QJsonValue::Null}) {
+            if (page.agentFileOperation(listOp, {{countKey, bad}}).value("reason_code") != "invalid_page_size")
+                return 123;
+        }
+        if (before != started) return 124;
+        auto batch = run(listOp, {{path, relative}, {countKey, 73}});
+        if (!site.remove() || !batch.value(ok).toBool() || batch.value("total_entries").toInt() != 1517 ||
+            batch.value("omitted_entries").toInt(-1) || !batch.value("truncated").toBool()) return 125;
+        const auto snapshotId = batch.value(job);
+        int observed = 0;
+        for (;;) {
+            if (!batch.value(ok).toBool() || batch.value(job) != snapshotId || batch.value(state) != "completed" ||
+                batch.value(offsetKey).toInt(-1) != observed || batch.value(countKey).toInt() != 73) return 126;
+            const auto entries = batch.value("entries").toArray();
+            if (entries.isEmpty() || entries.size() > 73) return 127;
+            for (const auto &entry : entries)
+                if (!expected.remove(entry.toObject().value("name").toString())) return 128;
+            observed += entries.size();
+            if (!batch.value("has_more").toBool()) break;
+            if (batch.value("next_offset").toInt() != observed) return 129;
+            continuation = {{job, snapshotId}, {offsetKey, observed}};
+            batch = page.agentFileOperation(pageOp, continuation);
+            if (batch != page.agentFileOperation(pageOp, continuation)) return 130;
+        }
+        if (observed != 1517 || !expected.isEmpty() || batch.contains("next_offset") ||
+            batch.value("truncated").toBool(true) || started != before + 1) return 131;
+        for (const auto &bad : QJsonArray{0, 1, -1, 1517, 73.5, "73", true, QJsonValue::Null}) {
+            const auto wrong = page.agentFileOperation(pageOp, {{job, snapshotId}, {offsetKey, bad}});
+            if (wrong.value("reason_code") != "invalid_offset" || wrong.contains("entries")) return 132;
+        }
+        // A fifth multi-page listing expires the least recently visited one.
+        for (int i = 0; i < 4; ++i) {
+            const auto small = run(listOp, {{countKey, 1}});
+            if (!small.value("has_more").toBool()) return 135;
+            if (i == 3) {
+                if (page.agentFileOperation(pageOp, continuation).value("reason_code") != "listing_expired")
+                    return 136;
+                continuation = {{job, small.value(job)}, {offsetKey, 1}};
+                if (!page.agentFileOperation(pageOp, continuation).value(ok).toBool()) return 137;
+            }
+        }
+        AgentFileListing bounded(250);
+        bounded.append({{"name", QString(401, QLatin1Char('x'))}});
+        for (int i = 0; i <= AgentFileListing::MaxRows; ++i)
+            bounded.append({{"name", QString::number(i)}});
+        const auto last = bounded.page({}, 8000);
+        if (last.value("omitted_entries").toInt() != 2 || last.value("has_more").toBool(true) ||
+            !last.value("truncated").toBool() || last.value("entries").toArray().size() != 192) return 133;
+    }
     if (run(QStringLiteral("file_list"), {{path, QStringLiteral("../empty")}}).value(ok).toBool()) return 26;
     if (!QFile::link(scratch.filePath(QStringLiteral("empty")), populated + QStringLiteral("/outside"))) return 27;
     if (run(QStringLiteral("file_list"), {{path, QStringLiteral("outside")}}).value(ok).toBool()) return 28;
@@ -883,6 +950,8 @@ int main(int argc, char **argv)
         page.agentFileOperation(QStringLiteral("file_status"), previous).value(reason) != QStringLiteral("file_access_off")) return 37;
     // A grant on the same tab cannot restore results from the previous scope.
     SftpPageListingTest::enableFixture(page, emptyUrl);
+    const auto oldPage = page.agentFileOperation(pageOp, continuation);
+    if (oldPage.value("reason_code") != "listing_expired" || oldPage.contains("entries")) return 134;
     const auto stale = page.agentFileOperation(QStringLiteral("file_status"), previous);
     if (stale.value(ok).toBool() || stale.contains(path) || stale.contains(local)) return 66;
     if (!SftpPageListingTest::editorWorkflow(page, scratch.filePath(QStringLiteral("draft.txt")))) return 101;

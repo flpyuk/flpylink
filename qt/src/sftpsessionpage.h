@@ -1,5 +1,7 @@
 #pragma once
 
+#include "agentfilelisting.h"
+#include <QCache>
 #include <QUrl>
 #include <QHash>
 #include <QJsonObject>
@@ -187,7 +189,10 @@ private:
     QString m_agentLocalRoot;
     QUrl m_agentRoot;
     QUrl m_verifiedListing;
+    void reserveAgentFileResult(const QString &id);
+    QStringList m_agentFileOrder;
     QHash<QString, QJsonObject> m_agentFileResults;
+    QCache<QString, AgentFileListing> m_agentFileListings{4}; // bounded per-tab LRU
     QHash<QString, QPointer<KJob>> m_agentFileJobs;
     RemminaProfile m_profile;
     QUrl m_currentUrl;

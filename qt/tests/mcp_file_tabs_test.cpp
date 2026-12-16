@@ -43,6 +43,11 @@ public slots:
         if (legacy)
             return json({{"ok", false}, {"error", "Unknown file operation."}});
         const auto args = QJsonDocument::fromJson(arguments.toUtf8()).object();
+        if (op == "file_list" && args.value("page_size").toInt() == 73 && args.value("remote_path") == "assets")
+            return json({{"ok", true}, {"job_id", "listing"}, {"state", "running"}});
+        if (op == "file_list_page" && args.value("job_id") == "listing" && args.value("offset").toInt() == 73)
+            return json({{"ok", true}, {"job_id", "listing"}, {"state", "completed"}, {"has_more", false},
+                         {"entries", QJsonArray{QJsonObject{{"name", "last.html"}}}}});
         if (op == "file_upload_tree" && args.value("preview").toBool() && args.value("remote_path") == "." &&
             args.value("local_path") == "/local/first/static" && !args.contains("overwrite"))
             return json({{"ok", true}, {"job_id", "plan"}, {"state", "running"}});
@@ -137,8 +142,28 @@ int main(int argc, char **argv)
     if (plan.value("state") != "completed" || !plan.value("preview").toBool() ||
         plan.value("resolved_remote_path") != gui.root || plan.value("local_path") != tree.value("local_path")) return 9;
 
+    QJsonObject listing{{"tab_id", "site"}, {"remote_path", "assets"}, {"page_size", 73}};
+    QJsonObject next{{"tab_id", "site"}, {"job_id", "listing"}, {"offset", 73}};
+    const int before = gui.operations;
+    for (const auto &bad : QJsonArray{0, -1, 251, "1", false, 1.5, QJsonValue::Null}) {
+        auto wrong = listing;
+        wrong.insert("page_size", bad);
+        if (call(client, "file_list", wrong).value("reason_code") != "invalid_page_size") return 15;
+    }
+    for (const auto &bad : QJsonArray{0, -1, 8192, "73", true, 1.5, QJsonValue::Null}) {
+        auto wrong = next;
+        wrong.insert("offset", bad);
+        if (call(client, "file_list_page", wrong).value("reason_code") != "invalid_offset") return 16;
+    }
+    if (gui.operations != before || call(client, "file_list", listing).value("job_id") != "listing") return 17;
+    if (call(client, "file_list_page", next).value("entries").toArray().at(0).toObject().value("name") != "last.html")
+        return 18;
+    gui.legacy = true;
+    if (call(client, "file_list_page", next).value("reason_code") != "file_tab_operation_unavailable") return 19;
+    gui.legacy = false;
     // Same tab ID and same MCP process throughout: never cache or restore old grants.
     gui.root.clear();
+    if (call(client, "file_list_page", next).value("reason_code") != "file_access_off") return 20;
     if (!tabsMatch() || call(client, "file_status", poll).value("reason_code") != "file_access_off") return 10;
     gui.root = "/replacement";
     if (!tabsMatch()) return 11;
