@@ -17,6 +17,17 @@
 - SFTP：KIO 文件管理、传输队列、无 SSHFS 挂载的文件管理，同一服务器内复制/移动优先在服务器端完成；
 - Remmina `group=` 分组与 `labels=` 标签；
 - 复用原 Remmina Secret Service 保存的密码。
+
+## 0.21.0 候选版：从连接到部署
+
+以下是当前源码的功能，不代表已发布到 GitHub Latest。完整变更见[候选版说明](docs/releases/v0.21.0.md)。
+
+- **找连接**：Ctrl+K 可把名称、标签和协议等关键词组合搜索。选中连接按 Ctrl+Shift+P 收藏到本机，不改写原配置。
+- **切工作区**：在会话窗口按 Ctrl+Shift+P 搜标签页、操作或命令片段。选择命令只复制到剪贴板，不会发给终端。SSH 里按 Ctrl+Shift+S 切换文件页，打开「同屏」后用 Ctrl+Shift+L 切上下或左右布局。看见 AI 文件权限状态不等于授予权限。
+- **切目录**：在文件页按 Ctrl+D 标记已载入的位置，Ctrl+Shift+B 跳往常用目录或上级目录。每个标签最多保留 16 处，关掉就清除。Ctrl+L 编辑完整地址，Esc 撤销未提交的地址。
+- **改远端文件**：选中文本文件按 F4。Ctrl+H 替换，Ctrl+G 跳到行，Ctrl+Shift+D 对比上次同步的本地快照。Ctrl+S 只存草稿；上传前另行确认目标及冲突。
+- **AI 批量处理**：已授权的 FTP/SFTP 页可用 `file_list_page` 续读同一份目录快照。整站传输优先用 `file_upload_tree` / `file_download_tree`，无需逐个文件询问。
+
 ## 协议状态
 
 | 协议 | 当前状态 |

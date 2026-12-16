@@ -4,7 +4,7 @@ FlpyLink is being migrated incrementally. Compatibility with existing Remmina pr
 
 This roadmap describes direction, not a promise of release dates.
 
-## Current baseline — 0.18 development
+## Current source baseline · 0.21.0 candidate
 
 The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-safe MCP-only automation bridge:
 
@@ -22,7 +22,8 @@ The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-s
 - native direct RDP through FreeRDP 3 with framebuffer, mouse/keyboard, saved password and certificate handling;
 - native VNC through LibVNCClient with framebuffer, mouse/keyboard and saved password;
 - rootless Podman OpenSSH/XRDP/TigerVNC integration fixtures;
-- Debian 13 CI/CD build, tests and `.deb` artifacts.
+- native quick switching, split terminal/file layouts, per-tab folder marks, local draft comparison and bounded MCP listing pages;
+- Debian 13 and Arch Linux builds, fresh installation and upgrade gates, with a separate internal macOS candidate. See the [package policy](RELEASES.md).
 
 ## Milestone 1 — RDP and VNC feature completeness
 

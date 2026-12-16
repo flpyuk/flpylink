@@ -1,54 +1,114 @@
-# Releases
+# Release policy
 
-## Versioning
+See [0.21.0 candidate notes](releases/v0.21.0.md). A branch, a local
+candidate, a workflow artifact and a public release are different things.
 
-During the migration period, FlpyLink uses `0.x.y` versions:
+## Version and channel
 
-- minor releases (`0.x.0`) mark user-visible migration/features;
-- patch releases (`0.x.y`) contain focused fixes that should not change the compatibility contract;
-- Git tags use `vX.Y.Z`; packaging-only revisions may use `vX.Y.Z-N`, where N is the Arch package revision.
+Use `0.x.0` for features and `0.x.y` for focused fixes. A 1.0 release has
+additional [protocol and data-compatibility requirements](ROADMAP.md).
+Update Qt's project version in `qt/CMakeLists.txt` and `pkgver` in
+`PKGBUILD` together. Reset `pkgrel=1` on a new version. For a packaging-only
+change increase `pkgrel`. Refresh `.SRCINFO` on Arch with
+`makepkg --printsrcinfo > .SRCINFO`. Never reuse a published package version.
 
-A 1.0 version is reserved for the Qt-only core-protocol criteria described in [ROADMAP.md](ROADMAP.md).
+| Event or ref (example) | Debian 13 amd64 | Arch x86_64 | Public behavior |
+| --- | --- | --- | --- |
+| Branch / PR | 0.21.0 | 0.21.0-1 | CI artifacts only |
+| `preview-0.21.0-rc.1` | 0.21.0~rc.1 | 0.21.0rc1-1 | Prerelease, never Latest |
+| `v0.21.0` | 0.21.0 | 0.21.0-1 | Stable release |
+| `v0.21.0-2` with `pkgrel=2` | 0.21.0-2 | 0.21.0-2 | Packaging revision |
 
-## Release artifacts
+Only a matching **tag push** to the upstream repository may publish. Even
+a manual run against a tag stops at candidate artifacts. Previews change the
+version reported by the GUI and MCP to `0.21.0-rc.1`. For testers who need to
+upgrade to the stable build, distribute a numbered preview rather than a
+branch build: the branch version may sort equal to the future stable one.
+Use a higher RC number after publishing a preview. Both package managers sort
+the new preview after the previous public 0.20.1 packages and before 0.21.0.
 
-New builds produce `flpylink_VERSION_amd64.deb` (Debian 13) and `flpylink-VERSION-REV-x86_64.pkg.tar.zst` (Arch Linux/CachyOS). Historical release filenames and notes are retained. Binary artifacts are platform-specific and must state the distribution/architecture they were built and tested on. Release notes should include a SHA-256 checksum for manually downloaded packages.
+## Local verification (no tag or publish)
 
-The source tree remains the authoritative source for license and build instructions. Release packages must not silently bundle credentials, user profiles or machine-specific configuration.
+Use a clean checkout, Python ≥3.9, Bash, GNU tools and Docker on x86_64 Linux.
+Builds use `git archive`, disposable Linux roots and distribution dependencies;
+they never install packages on the development machine. Host Git credentials,
+untracked sources and the developer's desktop wallet are not build inputs.
 
-## Release checklist
+```bash
+bash ci/linux-packages.sh metadata
+python3 -B ci/test-release.py
+# Print routes only; these do not run gh, create tags or upload anything.
+GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/preview-0.21.0-rc.1 python3 ci/release.py dry-run
+GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/v0.21.0 python3 ci/release.py dry-run
 
-1. Set the Qt project version and `PKGBUILD` version/revision together. Refresh
-   `.SRCINFO` on Arch with `makepkg --printsrcinfo > .SRCINFO`; run
-   `bash ci/linux-packages.sh metadata`. Do not reuse a published version.
-2. Commit the candidate. Run **FlpyLink Linux CI/CD → Run workflow** on its
-   branch, **without a tag**, or run the same checks locally with Docker:
-   ```bash
-   export FLPYLINK_DIST="$(mktemp -d)"
-   CMAKE_BUILD_PARALLEL_LEVEL=2 bash ci/linux-packages.sh check
-   bash ci/linux-packages.sh verify
-   ```
-   Append `debian13` or `archlinux` for one target. Builds read only tracked
-   files at HEAD. Use a fresh output directory; no host packages are installed.
-3. Require both build and both fresh-install jobs to pass. Download the two
-   packages and both SHA-256 files from **that run**, not a previous build
-   with the same filename. Use `FLPYLINK_DIST=/path/to/files bash ci/linux-packages.sh verify`
-   to check the four files. Confirm the Qt UI and AI workflows on that commit.
-4. Only an explicitly approved **push of a matching version tag** publishes
-   after those checks. Pull requests, branch pushes and manual runs never
-   publish, even if a manual run selects a tag.
+# Run the following in a fresh shell. Omit the next line for branch builds.
+export GITHUB_REF=refs/tags/preview-0.21.0-rc.1
+export FLPYLINK_DIST="$(mktemp -d)"
+CMAKE_BUILD_PARALLEL_LEVEL=4 bash ci/linux-packages.sh check
+bash ci/linux-packages.sh verify
+python3 ci/release.py assets "$FLPYLINK_DIST"
+(cd "$FLPYLINK_DIST" && sha256sum --strict -c SHA256SUMS)
+```
 
-## macOS (separate candidate)
+Keep the same ref and checkout for verification. Append `debian13` or
+`archlinux` to `build`, `verify`, `smoke`, `upgrade` or `check` to target one.
+`check` builds, runs the required suite without skipped tests, then installs
+in fresh roots. `check both` also assembles the manifest; for independent builds
+run `bash ci/linux-packages.sh bundle` after checking both.
 
-See [macOS release candidate and gates](MACOS.md). The manual macOS workflow
-does not add an unnotarized DMG to the Linux Release.
+Test real upgrades as a separate gate using the **public** RC packages:
+```bash
+export FLPYLINK_UPGRADE_FROM="$(mktemp -d)"
+gh release download preview-0.20.1-rc.1 --repo flpyuk/flpylink \
+  --pattern '*.deb' --pattern '*.pkg.tar.zst' --dir "$FLPYLINK_UPGRADE_FROM"
+bash ci/linux-packages.sh upgrade
+```
 
-## First release
+The baseline SHA-256 values are pinned in `qt/tests/upgrade_linux.py` and
+checked **before** installation. The script compares versions with each native
+package manager, opens a synthetic legacy profile via MCP, upgrades, checks the
+installed GUI and helper bytes and reported versions, then compares the profile
+and two preferences files byte-for-byte. This is not a test of a real wallet or
+of replacing an already-running process. Restart the GUI after an upgrade.
 
-- [v0.16.0 release notes](releases/v0.16.0.md)
+For real SSH/SFTP behavior on an isolated Linux test machine, after a native
+Qt build run both tests below as a non-root user with bubblewrap, user
+namespaces, OpenSSH and D-Bus. They use ephemeral keys, a loopback-only server,
+a temporary home and private bus. Exit 77 means unavailable, not passed.
+```bash
+bash qt/tests/run-sftp-passphrase-loopback.sh build-qt
+bash qt/tests/run-sftp-transfers-loopback.sh build-qt
+```
 
-v0.16.0 is the first public Remmina Qt release and establishes the SSH/SFTP-focused baseline before native RDP work begins.
+## Candidate review and publication
 
-## Unified Session Manager
+The Linux workflow requires both builds, both clean installs and both upgrades.
+Download **one** `flpylink-linux-candidate` artifact, not per-platform packages
+from different runs. For offline review, compare `source_commit` in
+`release-manifest.json` with the reviewed Git commit. Verify the SHA-256 values.
+The install-time record is `/usr/libexec/remmina-qt/flpylink-source.txt`:
+some minimal Arch roots intentionally omit `/usr/share/doc`. Build records
+(`*.build.json`) remain internal. Six release files are allowed: the two
+packages, one checksum per package, `release-manifest.json` and `SHA256SUMS`.
+Mixed commits, wrong versions, linked files, stale artifacts, malformed hashes
+and moved tags fail closed. There is no overwrite fallback.
 
-- [v0.20.0 release notes](releases/v0.20.0.md)
+Checksums detect inconsistent files; they are not publisher signatures. Build
+dependencies come from live distribution repositories, so the recorded source
+and epoch do not imply bit-identical package bytes across repository updates.
+Only explicitly approved releases should be tagged.
+
+## Other platforms
+
+[macOS](MACOS.md) stays a separate manual, single-CPU internal candidate.
+Neither an offline metadata test nor a Linux build is a native Mac pass.
+There is no Windows installer: the current session backend uses POSIX PTYs,
+Unix sockets/process management, QTermWidget, KIO and desktop D-Bus. Shipping a
+native Windows client needs a tested platform port and installer, not a Linux
+archive renamed as a Windows artifact. RDP and VNC support are remote
+protocols, not claims about the client OS.
+
+## Earlier milestones
+
+- [v0.16.0: first public Remmina Qt baseline](releases/v0.16.0.md)
+- [v0.20.0: unified Session Manager](releases/v0.20.0.md)

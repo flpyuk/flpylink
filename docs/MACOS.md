@@ -14,8 +14,11 @@ workflow exists on the default branch. For the first run, use an authorized
 QA repository with this implementation on its default branch, or run the
 script on a Mac; do not merge or push solely to enable an unauthorized run.
 The workflow has read-only repository permissions and retains only an
-explicitly named **internal** DMG and its SHA-256. It never uses release
-credentials, tags or publishes an asset.
+explicitly named **internal** DMG, its SHA-256 and a CPU-specific
+`*.dmg.build.json` record. It never uses release credentials, tags or
+publishes an asset. Use a clean Git checkout and empty output folder.
+The app's Resources include the source commit. An ad hoc build record is
+not proof of notarization, Keychain behavior or a successful native run.
 
 For a matching local macOS development environment:
 

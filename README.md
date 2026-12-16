@@ -43,6 +43,17 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - keep session grouping preferences such as `tab_mode`;
 - move user-facing windows, terminals and file management to Qt/KDE;
 - retire the GTK backend only after native protocol pages are ready.
+## 0.21.0 source candidate
+
+In the connection manager, combine search terms with **Ctrl+K** and pin
+profiles with **Ctrl+Shift+P**. In session windows **Ctrl+Shift+P** instead
+searches tabs, actions and copy-only SSH snippets. Split the terminal and
+its files, switch the layout with **Ctrl+Shift+L**, or navigate per-tab folder
+marks with **Ctrl+Shift+B**. The built-in file editor compares the current
+draft with the last synchronized snapshot without contacting the server.
+See [candidate notes and shortcuts](docs/releases/v0.21.0.md) before upgrading.
+These features may be newer than the latest published release.
+
 ## Highlights
 
 - **Qt-native connection manager** with groups, tag filters, search, card-based profiles and KDE Global Menu support.

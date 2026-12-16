@@ -22,13 +22,13 @@ For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the help
 
 ## MCP-only automation
 
-`remmina-qt-mcp` uses saved profile names/paths as credential handles. It does not accept any password parameter, write secrets to `.remmina` fields, or expose wallet values through tools. Passwords are read only by `remmina-qt-askpass` in a subprocess, with `REMMINA_ASKPASS_NO_PROMPT=1` and a scrubbed secret-selection environment. Missing saved password credentials fail before launching remote commands.
+`flpylink mcp` uses saved profile names/paths as credential handles. It does not accept any password parameter, write secrets to `.remmina` fields, or expose wallet values through tools. Passwords are read only by `remmina-qt-askpass` in a subprocess, with `REMMINA_ASKPASS_NO_PROMPT=1` and a scrubbed secret-selection environment. Missing saved password credentials fail before launching remote commands.
 
 The server is a local stdio child process registered by a trusted MCP client; it has no HTTP/TCP listener. The `tools/list` schema identifies read-only versus write-capable operations. GUI-session tools work through the current desktop user's D-Bus service and expose only the visible SSH terminal screen, not scrollback or credentials. Standalone SSH/PTY and remote file tools use OpenSSH/SCP, enforce bounded output and timeouts, and terminate owned PTYs on exit. Agents should obtain authorization for destructive operations.
 
 ## MCP and remembered private-key passphrases
 
-`remmina-qt-mcp` is a subprocess-only stdio server. It has no network
+`flpylink mcp` is a subprocess-only stdio server. It has no network
 listener or separate credential endpoint; the existing D-Bus GUI session
 still limits terminal access to the desktop session. The MCP client must be
 trusted because sending keys/text can run commands on the remote host.
@@ -49,6 +49,15 @@ already forgotten.
 `ProfileDocument` only updates allowlisted non-secret keys and preserves unknown lines. Existing profiles are backed up before edits.
 
 Duplicating a profile copies secrets **inside Secret Service** from the source profile path to the new profile path. Secret values are not routed through the main-window UI and are not serialized into the copied profile.
+
+## Workspace data boundaries
+
+Connection favorites store path-derived hashes in local Qt settings, not
+keys or credentials. Remote directory marks live only for the lifetime of a
+file tab and are shown only on the matching endpoint. A mark cannot grant
+or expand MCP file access. Quick switching reads existing tab labels, not
+terminal output; command snippets are fixed copy-only examples, never history.
+Listing snapshots are bounded and revoked with their tab's authorization.
 
 ## SFTP
 
