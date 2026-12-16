@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Bind Linux artifacts to one Git revision. Only the explicit publish command uses the network."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORMS = ("debian13", "archlinux")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def encode(data):
+    return (json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def exact(path, payload, create=False):
+    """Treat manifests as data, never as lists of filesystem paths to follow."""
+    if create and not path.exists() and not path.is_symlink():
+        with path.open("xb") as stream:
+            stream.write(payload)
+    require(not path.is_symlink() and path.is_file(), f"missing or linked {path.name}")
+    require(path.stat().st_size == len(payload) and path.read_bytes() == payload,
+            f"wrong content in {path.name}; check the digest, commit and version")
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    revision: int
+    commit: str
+    epoch: int
+    channel: str = "candidate"
+    tag: str = ""
+    preview: int = 0
+
+    @classmethod
+    def checkout(cls, root=ROOT, ref=None):
+        def read(name):
+            return (root / name).read_text(encoding="utf-8")
+
+        def unique(pattern, contents, field):
+            found = re.findall(pattern, contents, re.MULTILINE)
+            require(len(found) == 1, f"invalid or ambiguous {field}")
+            return found[0]
+
+        version = unique(r"^project\(RemminaQtShell VERSION (\d+\.\d+\.\d+) LANGUAGES CXX\)$",
+                         read("qt/CMakeLists.txt"), "Qt version")
+        pkgbuild = read("PKGBUILD")
+        require(unique(r"^pkgver=(.+)$", pkgbuild, "pkgver") == version, "PKGBUILD version mismatch")
+        revision = int(unique(r"^pkgrel=([1-9]\d*)$", pkgbuild, "pkgrel"))
+        for key, value in (("pkgver", version), ("pkgrel", str(revision)), ("provides", "remmina-qt=" + version)):
+            require(unique(r"^\t" + key + r" = (.+)$", read(".SRCINFO"), key) == value,
+                    f"refresh .SRCINFO ({key})")
+        ref = os.getenv("GITHUB_REF", "") if ref is None else ref
+        tag, channel, preview = "", "candidate", 0
+        if ref.startswith("refs/tags/"):
+            tag = ref.removeprefix("refs/tags/")
+            release_tags = {f"v{version}-{revision}"}
+            if revision == 1:
+                release_tags.add(f"v{version}")
+            rc = re.fullmatch(rf"preview-{re.escape(version)}-rc\.([1-9][0-9]{{0,3}})", tag)
+            if rc:
+                channel, preview = "preview", int(rc[1])
+            else:
+                require(tag in release_tags, "tag does not match the candidate version and package revision")
+                channel = "stable"
+        commit, epoch = subprocess.check_output(
+            ["git", "-C", str(root), "show", "-s", "--format=%H %ct", "HEAD"], text=True).split()
+        require(re.fullmatch(r"[a-f0-9]{40,64}", commit) and epoch.isdigit(), "invalid Git source")
+        return cls(version, revision, commit, int(epoch), channel, tag, preview)
+
+    def filename(self, platform):
+        require(platform in PLATFORMS, "unknown package target")
+        if platform == "archlinux":
+            rc = f"rc{self.preview}" if self.preview else ""
+            return f"flpylink-{self.version}{rc}-{self.revision}-x86_64.pkg.tar.zst"
+        rev = "" if self.revision == 1 else f"-{self.revision}"
+        rc = f"~rc.{self.preview}" if self.preview else ""
+        return f"flpylink_{self.version}{rc}{rev}_amd64.deb"
+
+    def source(self):
+        return {"project": "FlpyLink", "version": self.version, "package_revision": self.revision,
+                "source_commit": self.commit, "source_date_epoch": self.epoch,
+                "channel": self.channel, "tag": self.tag or None, "preview_number": self.preview or None}
+
+    def publish_plan(self, event):
+        # A manual dispatch *on a tag* still cannot publish. Never use an
+        # upload --clobber fallback: a pre-existing release is a hard stop.
+        if event != "push" or self.channel == "candidate":
+            return []
+        args = ["gh", "release", "create", self.tag, "--repo", "flpyuk/flpylink",
+                "--title", f"FlpyLink {self.tag}", "--verify-tag", "--generate-notes"]
+        if self.channel == "preview":
+            args.extend(["--prerelease", "--latest=false"])
+        return args
+
+    def check_package(self, dist, platform, record=False):
+        name = self.filename(platform)
+        path = dist / name
+        require(not path.is_symlink() and path.is_file() and path.stat().st_size >= 4096,
+                f"missing, linked or empty {name}")
+        magic = b"!<arch>\n" if platform == "debian13" else bytes.fromhex("28b52ffd")
+        with path.open("rb") as stream:
+            require(stream.read(len(magic)) == magic, f"unexpected package format for {name}")
+        digest = sha256(path)
+        exact(dist / (name + ".sha256"), f"{digest}  {name}\n".encode())
+        item = {"filename": name, "platform": platform, "architecture":
+                "amd64" if platform == "debian13" else "x86_64",
+                "size_bytes": path.stat().st_size, "sha256": digest}
+        exact(dist / (name + ".build.json"), encode({**self.source(), "artifact": item}), record)
+        return item
+
+    def bundle(self, dist, create=False):
+        # Both packages and their immutable per-build records must be present
+        # before any candidate is written. Do not glob until after validation.
+        items = [self.check_package(dist, platform) for platform in PLATFORMS]
+        assets = [item["filename"] + suffix for item in items for suffix in ("", ".sha256")]
+        assets.extend(["release-manifest.json", "SHA256SUMS"])
+        legal = set(assets) | {item["filename"] + ".build.json" for item in items}
+        extra = {path.name for path in dist.iterdir()} - legal
+        require(not extra, "unexpected files in candidate directory; start with an empty FLPYLINK_DIST")
+        manifest = encode({"schema": 1, **self.source(), "artifacts": items})
+        sums = "".join(f'{item["sha256"]}  {item["filename"]}\n' for item in items)
+        sums += f"{hashlib.sha256(manifest).hexdigest()}  release-manifest.json\n"
+        # Refuse to overwrite any existing, inconsistent data.
+        for name, data in (("release-manifest.json", manifest), ("SHA256SUMS", sums.encode())):
+            path = dist / name
+            if path.exists() or path.is_symlink():
+                exact(path, data)
+        exact(dist / "release-manifest.json", manifest, create)
+        exact(dist / "SHA256SUMS", sums.encode(), create)
+        return assets
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("plan", "record", "verify", "bundle", "assets", "dry-run", "publish"))
+    parser.add_argument("dist", nargs="?", type=Path, default=ROOT / "dist")
+    parser.add_argument("platform", choices=PLATFORMS, nargs="?")
+    args = parser.parse_args()
+    release = Release.checkout()
+    if args.action == "plan":
+        print(release.version, release.revision, release.commit, release.epoch, release.preview,
+              *(release.filename(p) for p in PLATFORMS), sep="\n")
+    elif args.action in ("dry-run", "publish"):
+        event = os.getenv("GITHUB_EVENT_NAME", "")
+        command = release.publish_plan(event)
+        if args.action == "dry-run":
+            print(encode({**release.source(), "packages": [release.filename(p) for p in PLATFORMS],
+                          "event": event, "command": command}).decode().rstrip())
+            return
+        require(command and os.getenv("GITHUB_ACTIONS") == "true" and
+                os.getenv("GITHUB_REPOSITORY") == "flpyuk/flpylink" and
+                os.getenv("GITHUB_SHA") == release.commit,
+                "publishing requires a matching push to the upstream tag")
+        # No shell interpolation, no path from a downloaded checksum file.
+        assets = [str(args.dist / name) for name in release.bundle(args.dist)]
+        subprocess.run(command + assets, check=True)
+    elif args.action in ("record", "verify"):
+        require(args.platform, "specify a platform")
+        item = release.check_package(args.dist, args.platform, args.action == "record")
+        print(f'{item["filename"]}: SHA-256 and source revision verified')
+    else:
+        for name in release.bundle(args.dist, args.action == "bundle"):
+            print(args.dist / name)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"FlpyLink release check failed: {error}")

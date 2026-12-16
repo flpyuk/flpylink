@@ -3,7 +3,7 @@ name: FlpyLink Linux CI/CD
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', 'preview-*-rc.*']
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +11,23 @@ permissions:
   contents: read
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate version, channel, manifests and offline packaging checks
+        run: |
+          set -euo pipefail
+          bash ci/linux-packages.sh metadata
+          python3 -B ci/test-release.py
+          for script in ci/*.sh packaging/*.sh qt/tests/verify-linux-package.sh; do bash -n "$script"; done
+
   build-debian13:
+    needs: preflight
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -28,9 +44,11 @@ jobs:
           path: |
             dist/*.deb
             dist/*.deb.sha256
+            dist/*.deb.build.json
           if-no-files-found: error
 
   install-debian13:
+    timeout-minutes: 30
     needs: build-debian13
     runs-on: ubuntu-latest
     steps:
@@ -48,6 +66,8 @@ jobs:
         run: bash ci/linux-packages.sh smoke debian13
 
   build-archlinux:
+    needs: preflight
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -64,9 +84,11 @@ jobs:
           path: |
             dist/*.pkg.tar.zst
             dist/*.pkg.tar.zst.sha256
+            dist/*.pkg.tar.zst.build.json
           if-no-files-found: error
 
   install-archlinux:
+    timeout-minutes: 30
     needs: build-archlinux
     runs-on: ubuntu-latest
     steps:
@@ -83,43 +105,86 @@ jobs:
       - name: Verify SHA-256, install and test in fresh Arch Linux
         run: bash ci/linux-packages.sh smoke archlinux
 
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build-debian13, install-debian13, build-archlinux, install-archlinux]
+  upgrade:
+    needs: [build-debian13, build-archlinux]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: debian13
+            artifact: flpylink-debian13-amd64
+            baseline: flpylink_0.20.1_amd64.deb
+          - platform: archlinux
+            artifact: flpylink-archlinux-x86_64
+            baseline: flpylink-0.20.1-1-x86_64.pkg.tar.zst
     steps:
-      - name: Download Debian artifact
-        uses: actions/download-artifact@v7
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+      - name: Fetch public 0.20.1 baseline (hard-pinned SHA-256 checked before install)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ matrix.baseline }}
+        run: |
+          gh release download preview-0.20.1-rc.1 --repo flpyuk/flpylink \
+            --pattern "$BASELINE" --dir "$RUNNER_TEMP/previous"
+      - name: Upgrade without losing profiles or settings
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          FLPYLINK_UPGRADE_FROM: ${{ runner.temp }}/previous
+        run: bash ci/linux-packages.sh upgrade "$PLATFORM"
+
+  candidate:
+    needs: [install-debian13, install-archlinux, upgrade]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
         with:
           name: flpylink-debian13-amd64
           path: dist
-
-      - name: Download Arch Linux artifact
-        uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           name: flpylink-archlinux-x86_64
           path: dist
-
-      - name: Publish GitHub Release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+      - name: Assemble this commit only and preview the publication route
         run: |
           set -euo pipefail
-          (cd dist && sha256sum --strict -c ./*.sha256)
-          assets=(dist/flpylink_*.deb dist/flpylink_*.deb.sha256 dist/flpylink-*.pkg.tar.zst dist/flpylink-*.pkg.tar.zst.sha256)
-          {
-            printf "### FlpyLink %s\n\n" "$TAG"
-            printf "Verified packages and SHA-256 files:\n\n"
-            printf -- '- `%s`\n' "${assets[@]#dist/}"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" \
-              --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" "${assets[@]}" \
-              --title "FlpyLink $TAG" --generate-notes --verify-tag \
-              --repo "$GITHUB_REPOSITORY"
-          fi
+          python3 ci/release.py bundle dist
+          python3 ci/release.py assets dist
+          python3 ci/release.py dry-run
+          cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flpylink-linux-candidate
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.repository == 'flpyuk/flpylink' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: flpylink-linux-candidate
+          path: dist
+      - name: Publish new tag only (preview never changes Latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/release.py publish dist

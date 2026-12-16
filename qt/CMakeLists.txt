@@ -7,6 +7,32 @@ set(CMAKE_AUTOMOC ON)
 include(CTest)
 include(GNUInstallDirs)
 
+set(FLPYLINK_DISPLAY_VERSION "${PROJECT_VERSION}")
+if(DEFINED ENV{FLPYLINK_PREVIEW_NUMBER} AND NOT "$ENV{FLPYLINK_PREVIEW_NUMBER}" STREQUAL "0")
+    set(preview_number "$ENV{FLPYLINK_PREVIEW_NUMBER}")
+    string(LENGTH "${preview_number}" preview_length)
+    if(NOT preview_number MATCHES "^[1-9][0-9]*$" OR preview_length GREATER 4)
+        message(FATAL_ERROR "Invalid FlpyLink preview number")
+    endif()
+    string(APPEND FLPYLINK_DISPLAY_VERSION "-rc.${preview_number}")
+endif()
+
+# CI packages are built from git archive, which has no .git directory. Pass
+# the precise source identity in explicitly instead of stamping a build date.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEFINED ENV{FLPYLINK_SOURCE_COMMIT})
+    set(source_commit "$ENV{FLPYLINK_SOURCE_COMMIT}")
+    set(source_epoch "$ENV{SOURCE_DATE_EPOCH}")
+    string(LENGTH "${source_commit}" commit_length)
+    if(NOT source_commit MATCHES "^[0-9a-f]+$" OR NOT (commit_length EQUAL 40 OR commit_length EQUAL 64)
+       OR NOT source_epoch MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "Malformed FlpyLink source revision or timestamp")
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/flpylink-source.txt"
+        "commit=${source_commit}\nsource_date_epoch=${source_epoch}\nversion=${FLPYLINK_DISPLAY_VERSION}\n")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/flpylink-source.txt"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/flpylink)
+endif()
+
 # Install macOS helpers beside the GUI executable, exactly as with the Linux
 # libexec layout. Finder can start the bundle and both stdio MCP names work
 # without wrappers which start a second Qt GUI or alter stdout.
@@ -64,7 +90,7 @@ qt_add_resources(remmina-qt "flpylink_brand"
 target_link_libraries(remmina-qt PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::DBus Qt6::Network
 )
-target_compile_definitions(remmina-qt PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(remmina-qt PRIVATE REMMINA_QT_VERSION="${FLPYLINK_DISPLAY_VERSION}")
 
 qt_add_executable(remmina-qt-mcp
     src/mcpserver.cpp
@@ -76,7 +102,7 @@ qt_add_executable(remmina-qt-mcp
 )
 target_include_directories(remmina-qt-mcp PRIVATE src)
 target_link_libraries(remmina-qt-mcp PRIVATE Qt6::Core Qt6::DBus)
-target_compile_definitions(remmina-qt-mcp PRIVATE REMMINA_QT_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(remmina-qt-mcp PRIVATE REMMINA_QT_VERSION="${FLPYLINK_DISPLAY_VERSION}")
 if(APPLE)
     set_target_properties(remmina-qt PROPERTIES
         MACOSX_BUNDLE TRUE

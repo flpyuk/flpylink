@@ -11,44 +11,46 @@ limits=()
 if [[ "${CMAKE_BUILD_PARALLEL_LEVEL:-}" =~ ^[1-9][0-9]*$ ]]; then
     limits=(--cpus="$CMAKE_BUILD_PARALLEL_LEVEL")
 fi
-version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\) LANGUAGES CXX)$/\1/p' qt/CMakeLists.txt)"
-revision="$(sed -n 's/^pkgrel=//p' PKGBUILD)"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$revision" =~ ^[1-9][0-9]*$ ]] || fail "invalid version"
-[[ "$(sed -n 's/^pkgver=//p' PKGBUILD)" == "$version" ]] || fail "PKGBUILD / Qt version mismatch"
-for field in "pkgver = $version" "pkgrel = $revision"; do
-    grep -Fxq $'\t'"$field" .SRCINFO || fail "refresh .SRCINFO with makepkg --printsrcinfo"
-done
-if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-    [[ "$GITHUB_REF" == "refs/tags/v$version" || "$GITHUB_REF" == "refs/tags/v$version-$revision" ]] ||
-        fail "expected v$version or v$version-$revision"
-fi
-echo "FlpyLink $version (Arch revision $revision)"
+plan="$(python3 ci/release.py plan)"
+mapfile -t release <<< "$plan"
+(( ${#release[@]} == 7 )) || fail "invalid release plan"
+version="${release[0]}"
+revision="${release[1]}"
+export FLPYLINK_SOURCE_COMMIT="${release[2]}" SOURCE_DATE_EPOCH="${release[3]}" FLPYLINK_PREVIEW_NUMBER="${release[4]}"
+echo "FlpyLink $version (package revision $revision, source $FLPYLINK_SOURCE_COMMIT)"
 case "$action" in
     metadata) exit 0 ;;
-    build|check) git diff --quiet HEAD -- || fail "commit tracked changes first: builds use git archive HEAD" ;;
-    verify|smoke) ;;
-    *) fail "usage: $0 metadata|build|verify|smoke|check [debian13|archlinux|both]" ;;
+    build|check)
+        git diff --quiet "$FLPYLINK_SOURCE_COMMIT" -- || fail "commit tracked changes first: builds use git archive"
+        [[ -z "$(git ls-files --others --exclude-standard -- qt/src qt/tests packaging ci .github/workflows)" ]] ||
+            fail "untracked sources would be missing from the package"
+        ;;
+    verify|smoke|upgrade) ;;
+    bundle) python3 ci/release.py bundle "$out"; exit 0 ;;
+    *) fail "usage: $0 metadata|build|verify|smoke|upgrade|check|bundle [debian13|archlinux|both]" ;;
 esac
 
 build() {
     mkdir -p "$out"
     # No .git, checkout credentials, old packages, or chown on the host workspace.
-    local run=(docker run --rm "${limits[@]}" -i -e CMAKE_BUILD_PARALLEL_LEVEL -v "$out:/out" -w /src)
+    local run=(docker run --rm "${limits[@]}" -i -e CMAKE_BUILD_PARALLEL_LEVEL -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$out:/out" -w /src)
     if [[ "$1" == debian13 ]]; then
-        git archive HEAD | "${run[@]}" debian:13 bash -euc '
+        git archive "$FLPYLINK_SOURCE_COMMIT" | "${run[@]}" debian:13 bash -euc '
             tar -xf -
             bash ci/debian13-build.sh
             cp dist/*.deb dist/*.deb.sha256 /out/
         '
     else
-        git archive HEAD | "${run[@]}" archlinux:base-devel bash -euo pipefail -c '
+        git archive "$FLPYLINK_SOURCE_COMMIT" | "${run[@]}" archlinux:base-devel bash -euo pipefail -c '
             tar -xf -
             useradd -m builder
             chown -R builder:builder /src
-            runuser -u builder -- env HOME=/home/builder makepkg --printsrcinfo | diff -u .SRCINFO -
+            runuser -u builder -- env -u FLPYLINK_PREVIEW_NUMBER HOME=/home/builder makepkg --printsrcinfo | diff -u .SRCINFO -
             mapfile -t deps < <(sed -nE "s/^[[:space:]]*(check|make)?depends = (.*)$/\\2/p" .SRCINFO)
             pacman -Syu --noconfirm --needed -- "${deps[@]}" >/dev/null
-            runuser -u builder -- env HOME=/home/builder makepkg --noconfirm --check --cleanbuild --clean
+            runuser -u builder -- env HOME=/home/builder FLPYLINK_SOURCE_COMMIT="$FLPYLINK_SOURCE_COMMIT" FLPYLINK_PREVIEW_NUMBER="$FLPYLINK_PREVIEW_NUMBER" \
+                SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}" \
+                makepkg --noconfirm --check --cleanbuild --clean
             mv flpylink-*.pkg.tar.zst /out/
             cd /out
             for pkg in flpylink-*.pkg.tar.zst; do sha256sum "$pkg" > "$pkg.sha256"; done
@@ -57,7 +59,7 @@ build() {
 }
 
 smoke() {
-    local run=(docker run --rm "${limits[@]}" -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro")
+    local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH -e FLPYLINK_PREVIEW_NUMBER -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro")
     if [[ "$1" == debian13 ]]; then
         "${run[@]}" debian:13 bash -euc '
             export DEBIAN_FRONTEND=noninteractive
@@ -78,6 +80,35 @@ smoke() {
     fi
 }
 
+upgrade() {
+    local previous="${FLPYLINK_UPGRADE_FROM:?set FLPYLINK_UPGRADE_FROM to the downloaded preview-0.20.1-rc.1 directory}"
+    local host guest
+    if [[ "$1" == debian13 ]]; then
+        host=flpylink_0.20.1_amd64.deb
+        guest=/previous.deb
+    else
+        host=flpylink-0.20.1-1-x86_64.pkg.tar.zst
+        guest=/previous.pkg.tar.zst
+    fi
+    [[ -f "$previous/$host" && ! -L "$previous/$host" ]] || fail "missing public baseline $host"
+    local run=(docker run --rm "${limits[@]}" -e FLPYLINK_SOURCE_COMMIT -e SOURCE_DATE_EPOCH
+               -e FLPYLINK_PREVIEW_NUMBER -e FLPYLINK_UPGRADE_CONTAINER=1
+               -v "$out:/dist:ro" -v "$PWD/qt:/qt:ro" -v "$(realpath "$previous/$host"):$guest:ro")
+    if [[ "$1" == debian13 ]]; then
+        "${run[@]}" debian:13 bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get -o Acquire::Retries=5 update >/dev/null
+            apt-get -o Acquire::Retries=5 install -y --no-install-recommends python3 >/dev/null
+            python3 /qt/tests/upgrade_linux.py debian13 "$1"
+        ' bash "$2"
+    else
+        "${run[@]}" archlinux:base bash -euc '
+            pacman -Syu --noconfirm --needed python >/dev/null
+            python3 /qt/tests/upgrade_linux.py archlinux "$1"
+        ' bash "$2"
+    fi
+}
+
 case "$target" in
     debian13|archlinux) platforms=("$target") ;;
     both) platforms=(debian13 archlinux) ;;
@@ -85,25 +116,25 @@ case "$target" in
 esac
 for platform in "${platforms[@]}"; do
     if [[ "$platform" == debian13 ]]; then
-        package="flpylink_${version}_amd64.deb"
+        package="${release[5]}"
         suffix=deb
     else
-        package="flpylink-$version-$revision-x86_64.pkg.tar.zst"
+        package="${release[6]}"
         suffix=pkg.tar.zst
     fi
     if [[ "$action" == build || "$action" == check ]]; then
-        existing=("$out"/*."$suffix"{,.sha256})
+        existing=("$out"/*."$suffix"{,.sha256,.build.json})
         (( ${#existing[@]} == 0 )) || fail "existing $suffix output; select an empty FLPYLINK_DIST"
         build "$platform"
+        python3 ci/release.py record "$out" "$platform"
+    else
+        python3 ci/release.py verify "$out" "$platform"
     fi
-    (
-        cd "$out"
-        files=(*."$suffix"{,.sha256})
-        [[ ${#files[@]} == 2 && -s "$package" && -f "$package.sha256" &&
-           ! -L "$package" && ! -L "$package.sha256" ]] || fail "expected exactly $package and its SHA-256 file"
-        # Compare the exact filename and digest without following paths supplied by the manifest.
-        sha256sum "$package" | diff -u "$package.sha256" -
-        echo "$package: SHA-256 OK"
-    )
+    files=("$out"/*."$suffix"{,.sha256,.build.json})
+    (( ${#files[@]} == 3 )) || fail "unexpected or stale $suffix files"
     if [[ "$action" == smoke || "$action" == check ]]; then smoke "$platform" "$package"; fi
+    if [[ "$action" == upgrade ]]; then upgrade "$platform" "$package"; fi
 done
+if [[ "$action" == check && "$target" == both ]]; then
+    python3 ci/release.py bundle "$out"
+fi

@@ -9,6 +9,7 @@ bin="$prefix/bin"
 lib="$prefix/libexec/remmina-qt"
 desktop="$prefix/share/applications/uk.flpy.FlpyLink.desktop"
 version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$tests/../CMakeLists.txt")"
+if [[ ${FLPYLINK_PREVIEW_NUMBER:-0} != 0 ]]; then version+="-rc.$FLPYLINK_PREVIEW_NUMBER"; fi
 fail() { echo "Package verification failed: $*" >&2; exit 1; }
 
 for name in flpylink remmina-qt remmina-qt-mcp; do
@@ -34,6 +35,11 @@ export XDG_CACHE_HOME="$state/cache" XDG_RUNTIME_DIR="$state/runtime"
 unset DISPLAY WAYLAND_DISPLAY QT_QPA_PLATFORM DBUS_SESSION_BUS_ADDRESS PYTHONOPTIMIZE
 actual="$(QT_QPA_PLATFORM=offscreen "$bin/flpylink" --version)"
 [[ -n "$version" && "$actual" == "FlpyLink $version" ]] || fail "unexpected version: $actual"
+if [[ -n "${FLPYLINK_SOURCE_COMMIT:-}" ]]; then
+    printf 'commit=%s\nsource_date_epoch=%s\nversion=%s\n' \
+        "$FLPYLINK_SOURCE_COMMIT" "${SOURCE_DATE_EPOCH:?expected build epoch}" "$version" |
+        diff -u "$prefix/share/doc/flpylink/flpylink-source.txt" - || fail "wrong packaged revision"
+fi
 export FLPYLINK_PACKAGE_VERSION="$version"
 python3 "$tests/mcp_stdio_test.py" "$bin/flpylink" mcp
 python3 "$tests/mcp_stdio_test.py" "$bin/remmina-qt-mcp"

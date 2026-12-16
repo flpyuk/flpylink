@@ -1,6 +1,12 @@
 pkgname=flpylink
 pkgver=0.21.0
 pkgrel=1
+# Only a validated preview tag sets this. The checked-in .SRCINFO always
+# describes the base version; vercmp orders 0.x.yrcN before 0.x.y.
+if [[ ${FLPYLINK_PREVIEW_NUMBER:-0} != 0 ]]; then
+  [[ $FLPYLINK_PREVIEW_NUMBER =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  pkgver+="rc$FLPYLINK_PREVIEW_NUMBER"
+fi
 pkgdesc='FlpyLink, a remote workspace for people and agents'
 arch=('x86_64')
 url='https://github.com/flpyuk/flpylink'

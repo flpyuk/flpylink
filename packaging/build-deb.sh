@@ -5,6 +5,14 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 build="${1:-$repo/build-debian13}"
 out="${2:-$repo/dist}"
 version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$repo/qt/CMakeLists.txt")"
+revision="$(sed -n 's/^pkgrel=//p' "$repo/PKGBUILD")"
+[[ "$revision" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid package revision" >&2; exit 2; }
+if [[ ${FLPYLINK_PREVIEW_NUMBER:-0} != 0 ]]; then
+  [[ $FLPYLINK_PREVIEW_NUMBER =~ ^[1-9][0-9]{0,3}$ ]] || exit 2
+  version+="~rc.$FLPYLINK_PREVIEW_NUMBER"
+fi
+# A packaging-only release must also be upgradable by apt.
+if (( revision > 1 )); then version="$version-$revision"; fi
 arch="$(dpkg --print-architecture)"
 work="$(mktemp -d)"
 stage="$work/root"
