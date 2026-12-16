@@ -84,7 +84,8 @@ private:
     QLineEdit *m_gatewayDomain = nullptr;
     QLineEdit *m_clientName = nullptr;
     QLineEdit *m_rdpExec = nullptr;
-    QLineEdit *m_rdpExecPath = nullptr;    QCheckBox *m_multimon = nullptr;
+    QLineEdit *m_rdpExecPath = nullptr;
+    QCheckBox *m_multimon = nullptr;
     QCheckBox *m_forceMultimon = nullptr;
     QCheckBox *m_span = nullptr;
     QCheckBox *m_sharePrinter = nullptr;

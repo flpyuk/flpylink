@@ -21,7 +21,7 @@ FlpyLink's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP
 }
 ```
 
-The same configuration is available in **FlpyLink → 设置 → AI / MCP**, including a copy-to-clipboard button. This screen is for *human setup*, not an additional Agent API; MCP itself remains the only AI bridge.
+The same configuration is available in **FlpyLink → 设置 → AI / MCP**, including a copy-to-clipboard button. The copy button requires an executable GUI/helper pair in the current installation. It will not use a standalone helper found on `PATH`. This screen is for *human setup*, not an additional Agent API; MCP itself remains the only AI bridge.
 
 The subcommand starts the existing headless MCP helper without launching the GUI. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
 

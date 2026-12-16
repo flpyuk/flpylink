@@ -22,6 +22,7 @@
 
 以下是当前源码的功能，不代表已发布到 GitHub Latest。完整变更见[候选版说明](docs/releases/v0.21.0.md)。
 
+- **新建连接**：在空白 SSH / SFTP 表单里点「粘贴地址」，可从 `dev@example.org:2222` 或 `sftp://dev@example.org` 填好主机和用户名。不会自动保存或连接，不接受密码、路径和命令。
 - **找连接**：Ctrl+K 可把名称、标签和协议等关键词组合搜索。选中连接按 Ctrl+Shift+P 收藏到本机，不改写原配置。
 - **切工作区**：在会话窗口按 Ctrl+Shift+P 搜标签页、操作或命令片段。选择命令只复制到剪贴板，不会发给终端。SSH 里按 Ctrl+Shift+S 切换文件页，打开「同屏」后用 Ctrl+Shift+L 切上下或左右布局。看见 AI 文件权限状态不等于授予权限。
 - **切目录**：在文件页按 Ctrl+D 标记已载入的位置，Ctrl+Shift+B 跳往常用目录或上级目录。每个标签最多保留 16 处，关掉就清除。Ctrl+L 编辑完整地址，Esc 撤销未提交的地址。
@@ -45,7 +46,7 @@ Qt-only 包不会捆绑旧 GTK Remmina 后端。`main` 上 SSH、SFTP、直接 R
 
 FlpyLink 统一使用本地 **stdio MCP 服务** `flpylink mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
 
-GUI「设置 → AI / MCP」提供 MCP 配置 JSON 和一键复制说明。
+GUI「设置 → AI / MCP」只提供与当前安装配套的 `flpylink mcp` 配置。缺少组件时无法复制，不会借用其他安装的程序。
 
 在可信任的 MCP 客户端中注册 stdio 服务：命令 `/usr/bin/flpylink`，参数 `["mcp"]`。访问现有 GUI 终端须与 FlpyLink 使用同一桌面用户和 D-Bus 会话。详见 [MCP 文档](docs/MCP.md)。
 

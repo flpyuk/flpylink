@@ -1,4 +1,6 @@
 #include "profileeditor.h"
+#include "dialogfixture.h"
+#include <QClipboard>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -19,16 +21,11 @@ int main(int argc, char **argv)
 {
     QTemporaryDir scratch;
     if (!scratch.isValid()) return 15;
-    qputenv("HOME", scratch.path().toUtf8());
-    qputenv("XDG_DATA_HOME", scratch.path().toUtf8());
+    DialogFixture::isolate(scratch);
     QApplication app(argc, argv);
     const QString prefix = qEnvironmentVariable("FLPYLINK_TEST_PROFILE_SHOT_PREFIX");
     const int pt = qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_FONT_PT");
-    if (pt > 0) {
-        QFont font = app.font();
-        font.setPointSize(pt);
-        app.setFont(font);
-    }
+    DialogFixture::setStyle(app, pt, qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_DARK"));
     ProfileEditor editor(QString(), {QStringLiteral("开发")});
     const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_WIDTH");
     const int height = qEnvironmentVariableIntValue("FLPYLINK_TEST_PROFILE_HEIGHT");
@@ -95,6 +92,47 @@ int main(int argc, char **argv)
     auto *buttons = editor.findChild<QDialogButtonBox *>();
     if (!server || !name || !user || !privateKey || !error || !hint || !buttons ||
         privateKey->isVisible() || rememberKey->isVisible() || !password->isVisible()) return 16;
+    auto *paste = editor.findChild<QPushButton *>(QStringLiteral("pasteProfileAddress"));
+    if (!paste || !paste->isVisible() || !paste->isEnabled()
+        || app.platformName() != QStringLiteral("offscreen")) return 36;
+    for (const auto &invalid : {QStringLiteral("ssh://demo:fixture-secret@host.invalid"),
+                                QStringLiteral("demo@host.invalid:65536"),
+                                QStringLiteral("demo@host.invalid:0"),
+                                QStringLiteral("ssh demo@host.invalid"),
+                                QStringLiteral("ssh://demo@host.invalid/path"),
+                                QStringLiteral("demo@host.invalid\npwd"),
+                                QStringLiteral("demo@host.invalid?x=y"),
+                                QStringLiteral("demo%40test@host.invalid"),
+                                QStringLiteral("ftp://demo@host.invalid"), QString()}) {
+        app.clipboard()->setText(invalid);
+        paste->click();
+        if (editor.result() == QDialog::Accepted || !error->isVisible()
+            || error->text().contains(QStringLiteral("fixture-secret")) || !server->text().isEmpty()
+            || !name->text().isEmpty() || !user->text().isEmpty() || !password->text().isEmpty()
+            || protocol->currentData().toString() != QStringLiteral("SSH")) return 37;
+    }
+    app.clipboard()->setText(QStringLiteral("sftp://demo@[2001:db8::1]:2222"));
+    password->setText(QStringLiteral("test-only"));
+    if (paste->isEnabled()) return 38;
+    password->clear();
+    paste->click();
+    if (error->isVisible() || paste->isEnabled() || editor.result() == QDialog::Accepted
+        || server->text() != QStringLiteral("[2001:db8::1]:2222")
+        || user->text() != QStringLiteral("demo") || name->text() != QStringLiteral("2001:db8::1")
+        || protocol->currentData().toString() != QStringLiteral("SFTP")) return 39;
+    server->clear();
+    user->clear();
+    name->setText(QStringLiteral("保留名称"));
+    app.clipboard()->setText(QStringLiteral("tester@host.invalid:65535"));
+    paste->click();
+    if (server->text() != QStringLiteral("host.invalid:65535") || user->text() != QStringLiteral("tester")
+        || name->text() != QStringLiteral("保留名称")
+        || protocol->currentData().toString() != QStringLiteral("SFTP")) return 40;
+    protocol->setCurrentIndex(protocol->findData(QStringLiteral("SSH")));
+    server->clear();
+    user->clear();
+    name->clear();
+    app.clipboard()->clear();
     tabs->setCurrentIndex(1);
     buttons->button(QDialogButtonBox::Save)->click();
     app.processEvents();
@@ -166,7 +204,7 @@ int main(int argc, char **argv)
     fixture.close();
     ProfileEditor existing(fixture.fileName(), {});
     auto *endpoint = existing.findChild<QLineEdit *>(QStringLiteral("connectionServer"));
-    if (!endpoint) return 25;
+    if (!endpoint || existing.findChild<QPushButton *>(QStringLiteral("pasteProfileAddress"))) return 25;
     endpoint->setText(QStringLiteral("[::1]:2200"));
     QMetaObject::invokeMethod(&existing, "saveProfile");
     if (existing.result() != QDialog::Accepted || !fixture.open(QIODevice::ReadOnly)) return 26;

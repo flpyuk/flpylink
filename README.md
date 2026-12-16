@@ -45,6 +45,9 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - retire the GTK backend only after native protocol pages are ready.
 ## 0.21.0 source candidate
 
+In a blank SSH / SFTP profile click **Paste address** to fill out a connection
+from `dev@example.org:2222` or `sftp://dev@example.org`. This does not save
+or connect; passwords, commands and remote paths are not accepted.
 In the connection manager, combine search terms with **Ctrl+K** and pin
 profiles with **Ctrl+Shift+P**. In session windows **Ctrl+Shift+P** instead
 searches tabs, actions and copy-only SSH snippets. Split the terminal and

@@ -1,6 +1,10 @@
 #include "profileeditor.h"
 #include "protocolhelpers.h"
+#include "dialogchrome.h"
 
+#include <QApplication>
+#include <QClipboard>
+#include <QRegularExpression>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -93,7 +97,7 @@ void ProfileEditor::buildUi(const QStringList &groups)
     heading->addWidget(title);
     heading->addStretch();
     auto *protocolLabel = new QLabel(tr("协议"), this);
-    m_protocol = new QComboBox(this);
+    m_protocol = new DialogChrome::Combo(this);
     m_protocol->setObjectName(QStringLiteral("connectionProtocol"));
     m_protocol->setAccessibleName(protocolLabel->text());
     m_protocol->setMinimumContentsLength(9);
@@ -107,14 +111,23 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_protocol->addItem(QStringLiteral("RDP"), QStringLiteral("RDP"));
     m_protocol->addItem(QStringLiteral("VNC"), QStringLiteral("VNC"));
     m_protocol->addItem(QStringLiteral("SPICE"), QStringLiteral("SPICE"));
+    using WorkspaceIcons::Glyph;
+    for (int i = 0; i < m_protocol->count(); ++i) {
+        const auto key = m_protocol->itemData(i).toString();
+        const auto glyph = key == QStringLiteral("SSH") ? Glyph::Terminal :
+            key == QStringLiteral("SFTP") || key == QStringLiteral("FTP") ? Glyph::Files : Glyph::Desktop;
+        m_protocol->setItemIcon(i, WorkspaceIcons::icon(glyph));
+    }
     root->addLayout(heading);
     m_protocolHint = new QLabel(this);
     m_protocolHint->setObjectName(QStringLiteral("connectionProtocolHint"));
     m_protocolHint->setWordWrap(true);
-    root->addWidget(m_protocolHint);
+    auto *protocolRow = new QHBoxLayout;
+    protocolRow->addWidget(m_protocolHint, 1);
+    root->addLayout(protocolRow);
 
     m_tabs = new QTabWidget(this);
-    m_tabs->setDocumentMode(true);
+    DialogChrome::tabs(m_tabs);
     root->addWidget(m_tabs, 1);
     m_basicScroll = new QScrollArea(m_tabs);
     m_basicScroll->setWidgetResizable(true);
@@ -153,7 +166,7 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_domain = new QLineEdit(basic);
     m_form->addRow(tr("RDP 域"), m_domain);
 
-    m_sshAuth = new QComboBox(basic);
+    m_sshAuth = new DialogChrome::Combo(basic);
     m_sshAuth->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_sshAuth->addItem(tr("密码"), 0);
     m_sshAuth->addItem(tr("SSH 私钥文件"), 1);
@@ -178,13 +191,15 @@ void ProfileEditor::buildUi(const QStringList &groups)
     keyLayout->setContentsMargins(0, 0, 0, 0);
     m_privateKey = new QLineEdit(keyRow);
     auto *browse = new QPushButton(tr("浏览…"), keyRow);
+    browse->setIcon(WorkspaceIcons::icon(Glyph::Folder));
+    DialogChrome::button(browse);
     keyLayout->addWidget(m_privateKey, 1);
     keyLayout->addWidget(browse);
     m_form->addRow(tr("SSH 私钥"), keyRow);
 
     m_privateKey->setObjectName(QStringLiteral("connectionPrivateKey"));
     m_privateKey->setAccessibleName(tr("SSH 私钥"));
-    m_rememberKeyPassphrase = new QCheckBox(tr("记住私钥口令"), basic);
+    m_rememberKeyPassphrase = new DialogChrome::Check(tr("记住私钥口令"), basic);
     m_rememberKeyPassphrase->setToolTip(tr("在系统凭据库中记住私钥口令"));
     m_rememberKeyPassphrase->setObjectName(QStringLiteral("rememberKeyPassphrase"));
     m_form->addRow(QString(), m_rememberKeyPassphrase);
@@ -205,7 +220,7 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_name->setAccessibleName(tr("连接名称"));
     m_name->setPlaceholderText(tr("例如：开发机"));
     m_form->addRow(tr("名称 *"), m_name);
-    m_group = new QComboBox(basic);
+    m_group = new DialogChrome::Combo(basic);
     m_group->setEditable(true);
     m_group->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_group->addItems(groups);
@@ -217,16 +232,14 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_labels->setToolTip(tr("多个标签用英文逗号分隔；与原版 Remmina 的 labels= 字段兼容"));
     m_form->addRow(tr("标签"), m_labels);
 
-    for (auto *edit : basic->findChildren<QLineEdit *>()) {
-        if (edit->parentWidget() != m_group)
-            edit->setMinimumHeight(qMax(34, fontMetrics().height() + 12));
-    }
-    m_group->setMinimumHeight(qMax(34, fontMetrics().height() + 12));
-    m_sshAuth->setMinimumHeight(qMax(34, fontMetrics().height() + 12));
     m_basicScroll->setWidget(basic);
     m_tabs->addTab(m_basicScroll, tr("基本"));
     buildSshTab();
     buildRdpTab();
+    m_tabs->setTabIcon(0, WorkspaceIcons::icon(Glyph::Grid));
+    m_tabs->setTabIcon(m_sshTabIndex, WorkspaceIcons::icon(Glyph::Terminal));
+    m_tabs->setTabIcon(m_rdpTabIndex, WorkspaceIcons::icon(Glyph::Desktop));
+    DialogChrome::fields(this);
 
     m_fieldError = new QLabel(this);
     m_fieldError->setObjectName(QStringLiteral("connectionFieldError"));
@@ -235,20 +248,73 @@ void ProfileEditor::buildUi(const QStringList &groups)
     QFont errorFont = m_fieldError->font();
     errorFont.setBold(true);
     m_fieldError->setFont(errorFont);
+    m_fieldError->setStyleSheet(QStringLiteral(
+        "QLabel { border-left: 3px solid palette(highlight); background: palette(alternate-base);"
+        " padding: 6px 10px; }"));
     m_fieldError->hide();
     root->addWidget(m_fieldError);
+    if (m_originalPath.isEmpty()) {
+        auto *pasteAddress = new QPushButton(WorkspaceIcons::icon(WorkspaceIcons::Glyph::Copy),
+                                             tr("粘贴地址"), this);
+        pasteAddress->setObjectName(QStringLiteral("pasteProfileAddress"));
+        pasteAddress->setToolTip(tr("只读取本次点击的剪贴板文本。支持 dev@host:2222 或 sftp://dev@host，拒绝带密码或命令的内容。"));
+        pasteAddress->setAutoDefault(false);
+        DialogChrome::button(pasteAddress);
+        protocolRow->addWidget(pasteAddress);
+        const auto refresh = [this, pasteAddress] {
+            const auto protocol = m_protocol->currentData().toString();
+            pasteAddress->setVisible(protocol == QStringLiteral("SSH") || protocol == QStringLiteral("SFTP"));
+            pasteAddress->setEnabled(m_server->text().isEmpty() && m_username->text().isEmpty()
+                && m_password->text().isEmpty() && m_keyPassphrase->text().isEmpty()
+                && m_privateKey->text().isEmpty());
+        };
+        for (auto *edit : {m_server, m_username, m_password, m_keyPassphrase, m_privateKey})
+            connect(edit, &QLineEdit::textChanged, this, refresh);
+        connect(m_protocol, &QComboBox::currentIndexChanged, this, refresh);
+        connect(pasteAddress, &QPushButton::clicked, this, [this, pasteAddress] {
+            if (!pasteAddress->isEnabled() || !pasteAddress->isVisible()) return;
+            // Accept only a literal user and host. No commands, URI passwords,
+            // options, escapes, quoted input, paths, or implicit connections.
+            static const QRegularExpression pattern(QStringLiteral(
+                R"(\A(?:((?i:ssh|sftp))://)?([A-Za-z0-9_][A-Za-z0-9_.+-]{0,127})@([A-Za-z0-9][A-Za-z0-9._-]{0,252}|\[[0-9A-Fa-f:.]{2,45}\])(?::([1-9][0-9]{0,4}))?/?\z)"));
+            const auto text = QApplication::clipboard()->text().trimmed();
+            const auto match = pattern.match(text);
+            const auto scheme = match.captured(1).toUpper();
+            const auto port = match.captured(4);
+            const auto server = match.captured(3) + (port.isEmpty() ? QString() : QLatin1Char(':') + port);
+            const auto endpoint = parseRemoteEndpoint(server, 22);
+            if (!match.hasMatch() || !endpoint.valid || (!port.isEmpty() && port.toUInt() > 65535))
+                return showFieldError(m_server, tr("只接受 用户名@主机:端口 或 ssh://、sftp:// 地址，不含密码、路径和命令。"));
+            if (!scheme.isEmpty()) m_protocol->setCurrentIndex(m_protocol->findData(scheme));
+            m_server->setText(server);
+            m_username->setText(match.captured(2));
+            if (m_name->text().isEmpty()) m_name->setText(endpoint.host);
+            m_fieldError->hide();
+            m_tabs->setCurrentIndex(0);
+            m_server->setFocus();
+            m_server->selectAll();
+        });
+        refresh();
+    }
+
     auto *notice = new QLabel(m_originalPath.isEmpty()
         ? tr("密码和口令仅存入系统凭据库。")
         : tr("密码和口令仅存入系统凭据库。留空保留原凭据。"), this);
     notice->setWordWrap(true);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    root->addWidget(notice);
+    auto *bottom = new QHBoxLayout;
+    auto *shield = new QLabel(this);
+    shield->setPixmap(WorkspaceIcons::icon(Glyph::Shield).pixmap(18, 18));
+    bottom->addWidget(shield);
+    bottom->addWidget(notice, 1);
 
     auto *buttons = new QDialogButtonBox(
         QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    root->addWidget(buttons);
+    DialogChrome::finish(buttons);
+    bottom->addWidget(buttons);
+    root->addLayout(bottom);
 
     connect(buttons->button(QDialogButtonBox::Save), &QPushButton::clicked,
             this, &ProfileEditor::saveProfile);
@@ -310,12 +376,12 @@ void ProfileEditor::buildSshTab()
     m_proxyCommand->setPlaceholderText(tr("例如 ssh -W %h:%p jump-host"));
     form->addRow(tr("ProxyCommand"), m_proxyCommand);
 
-    m_sshCompression = new QCheckBox(tr("启用 SSH 压缩"), panel);
-    m_strictHostKey = new QCheckBox(tr("严格检查主机密钥"), panel);
-    m_x11Forward = new QCheckBox(tr("启用 X11 转发"), panel);
-    m_copyOnSelect = new QCheckBox(tr("选中文本时自动复制"), panel);
-    m_allowSshRsa = new QCheckBox(tr("允许 ssh-rsa（不安全，仅兼容旧服务器）"), panel);
-    m_sshForgetPassword = new QCheckBox(tr("使用后不记住密码"), panel);
+    m_sshCompression = new DialogChrome::Check(tr("启用 SSH 压缩"), panel);
+    m_strictHostKey = new DialogChrome::Check(tr("严格检查主机密钥"), panel);
+    m_x11Forward = new DialogChrome::Check(tr("启用 X11 转发"), panel);
+    m_copyOnSelect = new DialogChrome::Check(tr("选中文本时自动复制"), panel);
+    m_allowSshRsa = new DialogChrome::Check(tr("允许 ssh-rsa（不安全，仅兼容旧服务器）"), panel);
+    m_sshForgetPassword = new DialogChrome::Check(tr("使用后不记住密码"), panel);
     form->addRow(QString(), m_sshCompression);
     form->addRow(QString(), m_strictHostKey);
     form->addRow(QString(), m_x11Forward);
@@ -371,18 +437,18 @@ void ProfileEditor::buildRdpTab()
     m_rdpExecPath = new QLineEdit(panel);
     form->addRow(tr("启动路径"), m_rdpExecPath);
 
-    m_multimon = new QCheckBox(tr("启用多显示器"), panel);
-    m_forceMultimon = new QCheckBox(tr("切换时强制多显示器"), panel);
-    m_span = new QCheckBox(tr("跨多个显示器拉伸桌面"), panel);
-    m_sharePrinter = new QCheckBox(tr("重定向打印机"), panel);
-    m_shareSmartcard = new QCheckBox(tr("重定向智能卡"), panel);
-    m_disableClipboard = new QCheckBox(tr("关闭剪贴板同步"), panel);
-    m_ignoreCertificate = new QCheckBox(tr("忽略服务器证书错误"), panel);
-    m_autoReconnect = new QCheckBox(tr("自动重新连接"), panel);
-    m_multitransport = new QCheckBox(tr("启用 UDP Multitransport"), panel);
-    m_websockets = new QCheckBox(tr("启用 RD Gateway WebSocket"), panel);
-    m_allowEmptyPassword = new QCheckBox(tr("允许发送空密码"), panel);
-    m_rdpForgetPassword = new QCheckBox(tr("使用后不记住密码"), panel);
+    m_multimon = new DialogChrome::Check(tr("启用多显示器"), panel);
+    m_forceMultimon = new DialogChrome::Check(tr("切换时强制多显示器"), panel);
+    m_span = new DialogChrome::Check(tr("跨多个显示器拉伸桌面"), panel);
+    m_sharePrinter = new DialogChrome::Check(tr("重定向打印机"), panel);
+    m_shareSmartcard = new DialogChrome::Check(tr("重定向智能卡"), panel);
+    m_disableClipboard = new DialogChrome::Check(tr("关闭剪贴板同步"), panel);
+    m_ignoreCertificate = new DialogChrome::Check(tr("忽略服务器证书错误"), panel);
+    m_autoReconnect = new DialogChrome::Check(tr("自动重新连接"), panel);
+    m_multitransport = new DialogChrome::Check(tr("启用 UDP Multitransport"), panel);
+    m_websockets = new DialogChrome::Check(tr("启用 RD Gateway WebSocket"), panel);
+    m_allowEmptyPassword = new DialogChrome::Check(tr("允许发送空密码"), panel);
+    m_rdpForgetPassword = new DialogChrome::Check(tr("使用后不记住密码"), panel);
 
     form->addRow(QString(), m_multimon);
     form->addRow(QString(), m_forceMultimon);
@@ -511,7 +577,7 @@ void ProfileEditor::updateProtocolUi()
     const bool sftp = protocol == QStringLiteral("SFTP");
     const bool ssh = protocol == QStringLiteral("SSH") || sftp;
     const bool rdp = protocol == QStringLiteral("RDP");
-    m_protocolHint->setVisible(ssh);
+    m_protocolHint->setVisible(true);
 #ifdef REMMINA_HAVE_KIO
     m_protocolHint->setText(sftp ? tr("仅浏览和传输文件，不会打开终端。")
                                  : tr("SSH 终端 · Ctrl+Shift+S 打开文件"));
@@ -519,6 +585,12 @@ void ProfileEditor::updateProtocolUi()
     m_protocolHint->setText(sftp ? tr("仅浏览和传输文件，需要支持 KIO 的版本。")
                                  : tr("打开 SSH 终端。"));
 #endif
+    if (!ssh) {
+        if (protocol == QStringLiteral("FTP")) m_protocolHint->setText(tr("普通 FTP 不加密登录信息和文件。可用时优先选择 SFTP。"));
+        else if (rdp) m_protocolHint->setText(tr("连接远程桌面。高级通道和网关功能仍在完善。"));
+        else if (protocol == QStringLiteral("VNC")) m_protocolHint->setText(tr("打开 VNC 远程桌面，支持画面、键盘和鼠标。"));
+        else m_protocolHint->setText(tr("此协议尚不能在当前客户端中建立会话。"));
+    }
     m_server->setPlaceholderText(ssh ? tr("主机名或 IP，可带端口，例如 host:2222 或 [::1]:22")
                                      : tr("主机名或 IP，可带端口"));
     m_form->setRowVisible(m_domain, rdp);

@@ -1,31 +1,96 @@
 #include "preferencesdialog.h"
+#include "dialogfixture.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabWidget>
+
+namespace {
+int checkInstallLayout(const QString &dir)
+{
+    // Use this test binary in place of a GUI; no helper is ever started.
+    QDir stage(dir);
+    if (!stage.mkpath(QStringLiteral("bin")) || !stage.mkpath(QStringLiteral("libexec/remmina-qt"))) return 10;
+    const auto gui = stage.filePath(QStringLiteral("libexec/remmina-qt/remmina-qt"));
+    const auto launcher = stage.filePath(QStringLiteral("bin/flpylink"));
+    const auto helper = stage.filePath(QStringLiteral("libexec/remmina-qt/remmina-qt-mcp"));
+    const auto unrelated = stage.filePath(QStringLiteral("bin/remmina-qt-mcp"));
+    if (!QFile::copy(QCoreApplication::applicationFilePath(), gui)
+        || !QFile::link(gui, launcher) || !QFile::link(gui, unrelated)) return 11;
+    qputenv("PATH", stage.filePath(QStringLiteral("bin")).toUtf8() + ":" + qgetenv("PATH"));
+    const auto run = [&gui](const QString &mode) {
+        QProcess child;
+        child.setProcessChannelMode(QProcess::ForwardedChannels);
+        child.start(gui, {mode});
+        return child.waitForFinished(15000) && child.exitStatus() == QProcess::NormalExit
+            ? child.exitCode() : 12;
+    };
+    // A PATH helper from a different installation must not enable copying.
+    if (const int code = run(QStringLiteral("--missing"))) return code;
+    if (!QFile::copy(gui, helper)) return 13;
+    return run(QStringLiteral("--paired"));
+}
+} // namespace
 
 int main(int argc, char **argv)
 {
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) return 14;
+    DialogFixture::isolate(scratch);
     QApplication app(argc, argv);
+    if (app.platformName() != QStringLiteral("offscreen")) return 15;
+    if (argc == 1) return checkInstallLayout(scratch.path());
+    DialogFixture::setStyle(app, qEnvironmentVariableIntValue("FLPYLINK_TEST_SETTINGS_FONT_PT"),
+                           qEnvironmentVariableIntValue("FLPYLINK_TEST_SETTINGS_DARK"));
     PreferencesDialog dialog;
     auto *tabs = dialog.findChild<QTabWidget *>();
     auto *config = dialog.findChild<QPlainTextEdit *>(QStringLiteral("remminaMcpConfig"));
     auto *copy = dialog.findChild<QPushButton *>(QStringLiteral("copyMcpConfiguration"));
-    if (!tabs || !config || !copy || !copy->isEnabled() || !config->isReadOnly()) return 1;
-    bool found = false;
-    for (int i = 0; i < tabs->count(); ++i)
-        if (tabs->tabText(i).contains(QStringLiteral("MCP"))) found = true;
-    if (!found) return 2;
+    auto *status = dialog.findChild<QLabel *>(QStringLiteral("mcpServerStatus"));
+    if (!tabs || !config || !copy || !status || !config->isReadOnly()) return 1;
+    const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_SETTINGS_WIDTH");
+    const int height = qEnvironmentVariableIntValue("FLPYLINK_TEST_SETTINGS_HEIGHT");
+    if (width > 0) dialog.resize(width, height > 0 ? height : 548);
+    dialog.show();
+    const auto prefix = qEnvironmentVariable("FLPYLINK_TEST_SETTINGS_SHOT_PREFIX");
+    const bool missing = app.arguments().contains(QStringLiteral("--missing"));
+    const QStringList pages = {QStringLiteral("appearance"), QStringLiteral("sessions"),
+                               QStringLiteral("credentials"), QStringLiteral("mcp")};
+    if (tabs->count() != pages.size() || !tabs->tabText(3).contains(QStringLiteral("MCP"))) return 2;
+    for (int i = 0; i < tabs->count(); ++i) {
+        tabs->setCurrentIndex(i);
+        app.processEvents();
+        auto *page = qobject_cast<QScrollArea *>(tabs->widget(i));
+        if (!page || page->horizontalScrollBar()->isVisible()) return 16 + i;
+        if (prefix.isEmpty() || (missing && i != 3)) continue;
+        const auto suffix = missing ? QStringLiteral("missing") : pages.at(i);
+        if (!dialog.grab().save(prefix + QLatin1Char('-') + suffix + QStringLiteral(".png"))) return 20;
+    }
+    if (missing) {
+        copy->click();
+        return !copy->isEnabled() && config->isHidden() && config->toPlainText().isEmpty()
+            && app.clipboard()->text().isEmpty() && status->text().contains(QStringLiteral("未找到")) ? 0 : 21;
+    }
+    if (!copy->isEnabled() || !config->isVisible()) return 22;
     const QJsonDocument settings = QJsonDocument::fromJson(config->toPlainText().toUtf8());
     const QJsonObject entry = settings.object().value(QStringLiteral("mcpServers")).toObject()
         .value(QStringLiteral("flpylink")).toObject();
-    if (entry.value(QStringLiteral("command")).toString().isEmpty() ||
-        entry.value(QStringLiteral("args")).toArray() != QJsonArray{QStringLiteral("mcp")}) return 3;
+    const auto command = entry.value(QStringLiteral("command")).toString();
+    if (!command.endsWith(QStringLiteral("/bin/flpylink"))
+        || QFileInfo(command).canonicalFilePath() != QFileInfo(app.applicationFilePath()).canonicalFilePath()
+        || entry.value(QStringLiteral("args")).toArray() != QJsonArray{QStringLiteral("mcp")}) return 3;
     copy->click();
-    if (app.clipboard()->text() != config->toPlainText()) return 4;
+    if (app.clipboard()->text() != config->toPlainText() || !copy->text().contains(QStringLiteral("已复制")))
+        return 4;
     return 0;
 }

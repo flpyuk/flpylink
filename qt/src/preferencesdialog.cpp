@@ -1,4 +1,5 @@
 #include "preferencesdialog.h"
+#include "dialogchrome.h"
 #include "profileconnection.h"
 
 #include <QApplication>
@@ -15,22 +16,77 @@
 #include <QDBusConnectionInterface>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QGroupBox>
+#include <QFontDatabase>
+#include <QHBoxLayout>
+#include <QScrollArea>
+#include <QTimer>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QPlainTextEdit>
-#include <QStandardPaths>
 #include <QSettings>
 #include <QTabWidget>
 #include <QVBoxLayout>
+
+namespace {
+QString mcpCommand()
+{
+    const auto executable = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
+    if (executable.isEmpty()) return {};
+    const QDir installDir = QFileInfo(executable).dir();
+    const QFileInfo gui(installDir.filePath(QStringLiteral("remmina-qt")));
+    const QFileInfo helper(installDir.filePath(QStringLiteral("remmina-qt-mcp")));
+    if (!gui.isFile() || !gui.isExecutable() || !helper.isFile() || !helper.isExecutable()
+        || gui.canonicalFilePath() != executable || QFileInfo(helper.canonicalFilePath()).dir() != installDir)
+        return {};
+    // Never advertise a helper directly or use a different installation
+    // from PATH. Packaged Linux and macOS launchers are aliases of this GUI.
+    for (const auto &relative : {QStringLiteral("flpylink"), QStringLiteral("../../bin/flpylink")}) {
+        const QFileInfo branded(QDir::cleanPath(installDir.filePath(relative)));
+        if (branded.isExecutable() && branded.canonicalFilePath() == gui.canonicalFilePath())
+            return branded.absoluteFilePath();
+    }
+    return gui.canonicalFilePath();
+}
+
+QLabel *heading(const QString &text, QWidget *parent)
+{
+    auto *caption = new QLabel(text, parent);
+    auto font = caption->font();
+    font.setBold(true);
+    font.setPointSizeF(qMax(11.0, font.pointSizeF() * 1.18));
+    caption->setFont(font);
+    caption->setWordWrap(true);
+    return caption;
+}
+
+void addPage(QTabWidget *tabs, QWidget *page, WorkspaceIcons::Glyph glyph, const QString &title)
+{
+    auto *scroll = new QScrollArea(tabs);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    page->setBackgroundRole(QPalette::Base);
+    page->setForegroundRole(QPalette::Text);
+    page->layout()->setSpacing(12);
+    page->layout()->setContentsMargins(18, 14, 18, 14);
+    for (auto *form : page->findChildren<QFormLayout *>()) {
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setLabelAlignment(Qt::AlignVCenter | Qt::AlignLeading);
+        form->setHorizontalSpacing(18);
+        form->setVerticalSpacing(9);
+    }
+    scroll->setWidget(page);
+    tabs->addTab(scroll, WorkspaceIcons::icon(glyph), title);
+}
+} // namespace
 
 PreferencesDialog::PreferencesDialog(QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("FlpyLink 设置"));
     setModal(true);
-    resize(620, 470);
+    resize(700, 548);
     buildUi();
 
     QString error;
@@ -39,64 +95,76 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
         return;
     }
     loadValues();
-}void PreferencesDialog::buildUi()
+}
+
+void PreferencesDialog::buildUi()
 {
+    using WorkspaceIcons::Glyph;
     auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(22, 18, 22, 16);
+    root->setSpacing(12);
     auto *tabs = new QTabWidget(this);
+    DialogChrome::tabs(tabs);
     root->addWidget(tabs, 1);
 
     auto *appearance = new QWidget(tabs);
     auto *appearanceLayout = new QVBoxLayout(appearance);
+    appearanceLayout->addWidget(heading(tr("主窗口"), appearance));
     auto *appearanceForm = new QFormLayout;
     appearanceLayout->addLayout(appearanceForm);
 
-    m_theme = new QComboBox(appearance);
-    m_theme->addItem(tr("跟随 KDE 系统设置"), 0);
+    m_theme = new DialogChrome::Combo(appearance);
+    m_theme->addItem(tr("跟随系统"), 0);
     m_theme->addItem(tr("浅色"), 1);
     m_theme->addItem(tr("深色"), 2);
     appearanceForm->addRow(tr("颜色模式"), m_theme);
 
-    m_showSearch = new QCheckBox(tr("显示搜索 / 快速连接栏"), appearance);
-    m_showToolbar = new QCheckBox(tr("显示主窗口工具栏"), appearance);
-    m_rememberView = new QCheckBox(tr("记住主窗口视图模式"), appearance);
-    m_showQtTray = new QCheckBox(tr("显示 FlpyLink 托盘图标"), appearance);
-    m_showBackendTray = new QCheckBox(tr("允许旧 Remmina 后端显示自己的托盘图标"), appearance);
+    m_showSearch = new DialogChrome::Check(tr("显示搜索 / 快速连接栏"), appearance);
+    m_showToolbar = new DialogChrome::Check(tr("显示主窗口工具栏"), appearance);
+    m_rememberView = new DialogChrome::Check(tr("记住主窗口视图模式"), appearance);
+    m_showQtTray = new DialogChrome::Check(tr("显示 FlpyLink 托盘图标"), appearance);
+    m_showBackendTray = new DialogChrome::Check(tr("显示旧 Remmina 后端托盘图标"), appearance);
     appearanceLayout->addWidget(m_showSearch);
     appearanceLayout->addWidget(m_showToolbar);
     appearanceLayout->addWidget(m_rememberView);
+    appearanceLayout->addWidget(heading(tr("系统托盘"), appearance));
     appearanceLayout->addWidget(m_showQtTray);
     appearanceLayout->addWidget(m_showBackendTray);
     appearanceLayout->addStretch(1);
-    tabs->addTab(appearance, tr("界面"));
+    addPage(tabs, appearance, Glyph::Grid, tr("界面"));
 
     auto *sessions = new QWidget(tabs);
-    auto *sessionsLayout = new QVBoxLayout(sessions);    m_confirmClose = new QCheckBox(tr("关闭活动连接前确认"), sessions);
-    m_startFullscreen = new QCheckBox(tr("新连接默认全屏"), sessions);
-    m_fullscreenOnAuto = new QCheckBox(tr("自动分辨率连接进入全屏"), sessions);
+    auto *sessionsLayout = new QVBoxLayout(sessions);
+    sessionsLayout->addWidget(heading(tr("连接行为"), sessions));
+    m_confirmClose = new DialogChrome::Check(tr("关闭活动连接前确认"), sessions);
+    m_startFullscreen = new DialogChrome::Check(tr("新连接默认全屏"), sessions);
+    m_fullscreenOnAuto = new DialogChrome::Check(tr("自动分辨率连接进入全屏"), sessions);
     sessionsLayout->addWidget(m_confirmClose);
     sessionsLayout->addWidget(m_startFullscreen);
     sessionsLayout->addWidget(m_fullscreenOnAuto);
 
+    sessionsLayout->addWidget(heading(tr("标签与快捷操作"), sessions));
     auto *sessionForm = new QFormLayout;
-    m_tabMode = new QComboBox(sessions);
+    m_tabMode = new DialogChrome::Combo(sessions);
     m_tabMode->addItem(tr("按分组放入同一窗口"), 0);
     m_tabMode->addItem(tr("按协议放入同一窗口"), 1);
     m_tabMode->addItem(tr("所有连接放入同一窗口"), 2);
     m_tabMode->addItem(tr("每个连接独立窗口"), 3);
     sessionForm->addRow(tr("连接标签分组"), m_tabMode);
 
-    m_defaultAction = new QComboBox(sessions);
+    m_defaultAction = new DialogChrome::Combo(sessions);
     m_defaultAction->addItem(tr("双击直接连接"), 0);
     m_defaultAction->addItem(tr("双击打开编辑器"), 1);
     sessionForm->addRow(tr("双击连接"), m_defaultAction);
     sessionsLayout->addLayout(sessionForm);
     sessionsLayout->addStretch(1);
-    tabs->addTab(sessions, tr("会话"));
+    addPage(tabs, sessions, Glyph::Terminal, tr("会话"));
 
     auto *credentials = new QWidget(tabs);
     auto *credentialsLayout = new QVBoxLayout(credentials);
+    credentialsLayout->addWidget(heading(tr("系统凭据库"), credentials));
     auto *credentialsForm = new QFormLayout;
-    m_credentialBackend = new QComboBox(credentials);
+    m_credentialBackend = new DialogChrome::Combo(credentials);
 #if defined(Q_OS_MACOS)
     m_credentialBackend->addItem(tr("macOS 钥匙串"), QStringLiteral("auto"));
     m_credentialBackend->setEnabled(false);
@@ -118,87 +186,96 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     credentialHint->setWordWrap(true);
     credentialsLayout->addWidget(credentialHint);
 
+    credentialsLayout->addWidget(heading(tr("可用性检查"), credentials));
     m_credentialStatus = new QLabel(credentials);
+    m_credentialStatus->setTextFormat(Qt::PlainText);
     m_credentialStatus->setWordWrap(true);
     m_credentialStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     credentialsLayout->addWidget(m_credentialStatus);
     m_refreshCredentialStatus = new QPushButton(tr("重新检测凭据存储"), credentials);
+    m_refreshCredentialStatus->setIcon(WorkspaceIcons::icon(Glyph::Refresh));
+    m_refreshCredentialStatus->setAutoDefault(false);
+    DialogChrome::button(m_refreshCredentialStatus);
     credentialsLayout->addWidget(m_refreshCredentialStatus, 0, Qt::AlignLeft);
     credentialsLayout->addStretch(1);
-    tabs->addTab(credentials, tr("凭据"));
+    addPage(tabs, credentials, Glyph::Shield, tr("凭据"));
 
     auto *ai = new QWidget(tabs);
     auto *aiLayout = new QVBoxLayout(ai);
-    auto *intro = new QLabel(tr("FlpyLink 通过本地 MCP 服务向 AI Agent 提供远程标签页发现、现有终端控制以及获授权文件标签中的 FTP/SFTP 操作。"
-                                "服务不会自行开启网络端口，也不会暴露已保存的密码。"), ai);
-    intro->setWordWrap(true);
-    aiLayout->addWidget(intro);
-    aiLayout->addWidget(new QLabel(tr("在支持 MCP stdio 的 AI 客户端中添加以下服务器配置："), ai));
-    auto *config = new QPlainTextEdit(ai);
-    config->setObjectName(QStringLiteral("remminaMcpConfig"));
-    config->setReadOnly(true);
-    config->setLineWrapMode(QPlainTextEdit::NoWrap);
-    config->setMaximumHeight(145);
-    const QFileInfo sourceBinary(QCoreApplication::applicationFilePath());
-    const QDir installDir = QFileInfo(sourceBinary.canonicalFilePath()).dir();
-    const QString siblingHelper = installDir.filePath(QStringLiteral("remmina-qt-mcp"));
-    const QString siblingGui = installDir.filePath(QStringLiteral("remmina-qt"));
-    QString mcpPath;
-    bool useSubcommand = QFileInfo(siblingGui).isExecutable() && QFileInfo(siblingHelper).isExecutable();
-    if (useSubcommand) {
-        const QString branded = QStandardPaths::findExecutable(QStringLiteral("flpylink"));
-        mcpPath = !branded.isEmpty() && QFileInfo(branded).canonicalFilePath() == QFileInfo(siblingGui).canonicalFilePath()
-            ? branded : siblingGui;
-    } else {
-        mcpPath = QStandardPaths::findExecutable(QStringLiteral("remmina-qt-mcp"));
-        if (mcpPath.isEmpty() && QFileInfo(siblingHelper).isExecutable()) mcpPath = siblingHelper;
-    }
-    const bool available = !mcpPath.isEmpty();
-    QJsonObject entry{{QStringLiteral("command"), available ? mcpPath : QStringLiteral("/usr/bin/flpylink")}};
-    if (useSubcommand || !available)
-        entry.insert(QStringLiteral("args"), QJsonArray{QStringLiteral("mcp")});
-    const QJsonObject settings{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("flpylink"), entry}}}};
-    config->setPlainText(QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Indented)));
-    aiLayout->addWidget(config);
-    auto *copyMcp = new QPushButton(tr("复制 MCP 配置 JSON"), ai);
-    copyMcp->setObjectName(QStringLiteral("copyMcpConfiguration"));
-    copyMcp->setEnabled(available);
-    aiLayout->addWidget(copyMcp, 0, Qt::AlignLeft);
-    connect(copyMcp, &QPushButton::clicked, ai, [config] {
-        QApplication::clipboard()->setText(config->toPlainText());
-    });
+    auto *aiTitle = new QHBoxLayout;
+    aiTitle->addWidget(heading(tr("本地 AI 客户端"), ai), 1);
+    aiLayout->addLayout(aiTitle);
+    const auto command = mcpCommand();
+    const bool available = !command.isEmpty();
     auto *serverInfo = new QLabel(available
-        ? tr("已找到 MCP 服务：%1").arg(useSubcommand ? mcpPath + QStringLiteral(" mcp") : mcpPath)
-        : tr("未找到 FlpyLink MCP 服务，请确认是否安装了完整的 FlpyLink 软件包。"), ai);
+        ? tr("把下方 JSON 合并到客户端的 stdio MCP 配置，保存后重新连接。")
+        : tr("未找到成套安装的 FlpyLink 程序。请重新安装完整软件包，再复制配置。"), ai);
     serverInfo->setObjectName(QStringLiteral("mcpServerStatus"));
+    serverInfo->setTextFormat(Qt::PlainText);
     serverInfo->setWordWrap(true);
     serverInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
     aiLayout->addWidget(serverInfo);
-    auto *guide = new QLabel(tr("配置步骤：① 在 AI 客户端中添加 stdio MCP 服务；② 粘贴配置并保存；"
-                                "③ 重新连接或重启 AI 客户端，使其发现工具。"
-                                "访问现有 FlpyLink GUI 终端时，AI 客户端应以相同桌面用户及 D-Bus 会话启动。"
-                                "这里提供配置说明，不会擅自注册或启动 AI 客户端。"), ai);
+    auto *config = new QPlainTextEdit(ai);
+    config->setObjectName(QStringLiteral("remminaMcpConfig"));
+    config->setAccessibleName(tr("FlpyLink MCP 配置 JSON"));
+    config->setReadOnly(true);
+    config->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    config->setStyleSheet(QStringLiteral(
+        "QPlainTextEdit { background: palette(alternate-base); border-radius: 8px;"
+        " border: 1px solid palette(midlight); padding: 5px 8px; }"
+        "QPlainTextEdit:focus { border-color: palette(highlight); }"));
+    config->setMinimumHeight(qMax(128, config->fontMetrics().lineSpacing() * 7 + 24));
+    if (available) {
+        const QJsonObject entry{{QStringLiteral("command"), command},
+                                {QStringLiteral("args"), QJsonArray{QStringLiteral("mcp")}}};
+        const QJsonObject settings{{QStringLiteral("mcpServers"), QJsonObject{{QStringLiteral("flpylink"), entry}}}};
+        config->setPlainText(QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Indented)).trimmed());
+    }
+    config->setVisible(available);
+    auto *copyMcp = new QPushButton(WorkspaceIcons::icon(Glyph::Copy), tr("复制 MCP 配置"), ai);
+    copyMcp->setObjectName(QStringLiteral("copyMcpConfiguration"));
+    copyMcp->setAutoDefault(false);
+    copyMcp->setEnabled(available);
+    DialogChrome::button(copyMcp);
+    aiTitle->addWidget(copyMcp);
+    auto *feedback = new QTimer(copyMcp);
+    feedback->setSingleShot(true);
+    connect(feedback, &QTimer::timeout, copyMcp, [copyMcp] { copyMcp->setText(tr("复制 MCP 配置")); });
+    connect(copyMcp, &QPushButton::clicked, ai, [config, copyMcp, feedback] {
+        QApplication::clipboard()->setText(config->toPlainText());
+        copyMcp->setText(tr("已复制配置"));
+        feedback->start(2000);
+    });
+    auto *guide = new QLabel(tr("只接入可信客户端。同一桌面用户及 D-Bus 会话下，手动打开的 SSH 终端默认共享输入，可在「活动会话」接管。"
+                                "文件标签页传输须另行授权。复制不会启动客户端或导出凭据。"), ai);
     guide->setWordWrap(true);
+    guide->setStyleSheet(QStringLiteral("QLabel { border-left: 3px solid palette(highlight); padding-left: 8px; }"));
     aiLayout->addWidget(guide);
-    aiLayout->addStretch(1);
-    tabs->addTab(ai, tr("AI / MCP"));
+    aiLayout->addWidget(config, 1);
+    if (!available) aiLayout->addStretch(1);
+    addPage(tabs, ai, Glyph::Connect, tr("AI / MCP"));
+    DialogChrome::fields(this);
 
     connect(m_refreshCredentialStatus, &QPushButton::clicked,
             this, &PreferencesDialog::refreshCredentialStatus);
     connect(m_credentialBackend, &QComboBox::currentIndexChanged,
             this, &PreferencesDialog::refreshCredentialStatus);
 
-    auto *notice = new QLabel(
-        tr("这里只修改经过白名单审核的常用设置。主密码、解锁密码、主机密钥和协议私有参数不会被 Qt 设置页解析或改写。"),
-        this);
+    auto *bottom = new QHBoxLayout;
+    auto *shield = new QLabel(this);
+    shield->setPixmap(WorkspaceIcons::icon(Glyph::Shield).pixmap(18, 18));
+    bottom->addWidget(shield);
+    auto *notice = new QLabel(tr("保存不改动密码、主机密钥和协议参数。"), this);
     notice->setWordWrap(true);
-    root->addWidget(notice);
+    bottom->addWidget(notice, 1);
 
     auto *buttons = new QDialogButtonBox(
         QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    root->addWidget(buttons);
+    DialogChrome::finish(buttons);
+    bottom->addWidget(buttons);
+    root->addLayout(bottom);
 
     connect(buttons->button(QDialogButtonBox::Save), &QPushButton::clicked,
             this, &PreferencesDialog::savePreferences);
@@ -225,7 +302,8 @@ void PreferencesDialog::loadValues()
     refreshCredentialStatus();
     m_confirmClose->setChecked(m_document.booleanValue(QStringLiteral("confirm_close"), true));
     m_startFullscreen->setChecked(m_document.booleanValue(QStringLiteral("start_fullscreen"), false));
-    m_fullscreenOnAuto->setChecked(m_document.booleanValue(QStringLiteral("fullscreen_on_auto"), true));    int index = m_tabMode->findData(m_document.integerValue(QStringLiteral("tab_mode"), 0));
+    m_fullscreenOnAuto->setChecked(m_document.booleanValue(QStringLiteral("fullscreen_on_auto"), true));
+    int index = m_tabMode->findData(m_document.integerValue(QStringLiteral("tab_mode"), 0));
     m_tabMode->setCurrentIndex(index >= 0 ? index : 0);
     index = m_defaultAction->findData(m_document.integerValue(QStringLiteral("default_action"), 0));
     m_defaultAction->setCurrentIndex(index >= 0 ? index : 0);
@@ -265,7 +343,8 @@ void PreferencesDialog::savePreferences()
     m_document.setBoolean(QStringLiteral("dark_theme_auto"), theme == 0);
     m_document.setBoolean(QStringLiteral("dark_theme"), theme == 2);
     m_document.setBoolean(QStringLiteral("hide_searchbar"), !m_showSearch->isChecked());
-    m_document.setBoolean(QStringLiteral("hide_toolbar"), !m_showToolbar->isChecked());    m_document.setBoolean(QStringLiteral("save_view_mode"), m_rememberView->isChecked());
+    m_document.setBoolean(QStringLiteral("hide_toolbar"), !m_showToolbar->isChecked());
+    m_document.setBoolean(QStringLiteral("save_view_mode"), m_rememberView->isChecked());
     QSettings frontendSettings;
     frontendSettings.setValue(QStringLiteral("frontend/showTray"), m_showQtTray->isChecked());
     frontendSettings.setValue(QStringLiteral("credentials/backend"),
