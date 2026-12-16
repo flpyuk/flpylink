@@ -90,4 +90,10 @@ ssh-add "$tmp/client"
 grep -Fq 'Accepted publickey for' "$tmp/server.log"
 test "$(shasum -a 256 "$tmp/remote/test-deploy/index.html" |cut -d' ' -f1)" = \
      "$(printf 'loopback deployment\n' |shasum -a 256 |cut -d' ' -f1)"
-echo 'Native KIO SFTP authenticated and uploaded/downloaded a byte-exact fixture on loopback'
+test "$(shasum -a 256 "$tmp/remote/manual-site/index.html" |cut -d' ' -f1)" = \
+     "$(printf 'approved revision' |shasum -a 256 |cut -d' ' -f1)"
+test "$(shasum -a 256 "$tmp/remote/manual-site/图标 ü #.svg" |cut -d' ' -f1)" = \
+     "$(printf 'fixture icon' |shasum -a 256 |cut -d' ' -f1)"
+[[ -d "$tmp/remote/manual-site/empty" && ! -e "$tmp/remote/manual-site/.git" &&
+   ! -e "$tmp/remote/manual-site/.env" && ! -e "$tmp/remote/manual-site/after-review.txt" ]]
+echo 'Native KIO SFTP verified the manual merge and byte-exact MCP round trip on loopback'

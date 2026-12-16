@@ -59,6 +59,16 @@ or expand MCP file access. Quick switching reads existing tab labels, not
 terminal output; command snippets are fixed copy-only examples, never history.
 Listing snapshots are bounded and revoked with their tab's authorization.
 
+The interactive directory-content upload is not an MCP grant. It holds a
+separate in-memory review in the selected tab, excludes hidden entries,
+rejects symlinks, and does not delete extra target files. Overwrite is
+opt-in and unavailable when the required remote metadata is missing.
+Before writing, it re-plans against the reviewed paths, types, sizes and
+reported modification times. This detects many changes, not all: timestamps
+can be coarse, a file can change after the check, and no server lock or
+content hash is taken. A stop does not roll back files already written.
+The MCP upload contract remains separate and can include hidden files.
+
 ## SFTP
 
 If a native SFTP profile is in private-key mode without a path, FlpyLink asks the user to select the local key before contacting the server. It does not evaluate arbitrary SSH config commands or search the account's keys for an unlockable one. If selected, the app saves only the chosen path to the connection profile after successful local key unlock; canceling either dialog leaves the profile unchanged. Users can keep a selection limited to one tab.

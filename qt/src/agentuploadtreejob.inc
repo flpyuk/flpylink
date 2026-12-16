@@ -30,10 +30,33 @@ public:
         setCapabilities(KJob::Killable);
     }
 
+    // Human reviews are in-memory only, never registered with the agent.
+    // Relative paths and metadata are compared independent of listing order.
+    struct ReviewEntry {
+        bool directory;
+        bool existing;
+        qint64 size;
+        qint64 modified;
+        qint64 priorSize;
+        qint64 priorModified;
+        bool operator==(const ReviewEntry &) const = default;
+    };
+    using Review = QMap<QString, ReviewEntry>;
+
+    void requireReview(const Review &approved, std::function<bool()> currentScope)
+    {
+        manual = true;
+        expected = approved;
+        stillCurrent = std::move(currentScope);
+    }
+    const Review &review() const { return observed; }
+    bool changedSinceReview() const { return changed; }
+
     void start() override
     {
-        iter = std::make_unique<QDirIterator>(source,
-            QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+        auto filters = QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot;
+        if (!manual) filters |= QDir::Hidden; // keep the existing MCP contract
+        iter = std::make_unique<QDirIterator>(source, filters,
             QDirIterator::Subdirectories); // deliberately no FollowSymlinks
         later(&AgentUploadTreeJob::scan);
     }
@@ -79,8 +102,11 @@ protected:
 private:
     struct Entry { QString name; QString relative; bool directory; qint64 size; QDateTime modified; };
     struct Dir { QString remote; QString local; int prefix; bool missing; };
-    struct File { QString remote; Entry local; };
-    struct RemoteEntry { bool directory; bool link; };
+    struct File { QString remote; Entry local; bool replace; };
+    struct RemoteEntry { bool directory; bool link; qint64 size; qint64 modified; };
+    Review expected, observed;
+    std::function<bool()> stillCurrent;
+    bool manual = false, changed = false;
 
     static constexpr int maxEntries = 30000;
     static constexpr qint64 maxBytes = qint64(512) * 1024 * 1024 * 1024;
@@ -157,6 +183,8 @@ private:
             const QString relative = QDir(source).relativeFilePath(absolute);
             const auto name = info.fileName();
             const auto slash = relative.lastIndexOf(QLatin1Char('/'));
+            if (manual && (info.isHidden() || relative.startsWith(QLatin1Char('.')) ||
+                           relative.contains(QStringLiteral("/.")))) continue;
             if (!validSegment(name) || relative.size() > 1024 ||
                 relative.count(QLatin1Char('/')) + destination.size() >= 32 ||
                 info.isSymLink() || (!info.isDir() && !info.isFile()) ||
@@ -205,6 +233,15 @@ private:
     {
         if (pendingDirectories.isEmpty()) {
             if (dryRun) { complete(); return; }
+            if (manual) {
+                // A fresh pass must exactly match what was displayed. Do not
+                // create even the first directory on a stale or unsafe review.
+                if (!stillCurrent() || observed != expected) {
+                    changed = true;
+                    report(QStringLiteral("."), QStringLiteral("Directory contents changed since preview."));
+                }
+                if (errors || expected.isEmpty()) { complete(); return; }
+            }
             phase = QStringLiteral("creating_folders");
             later(&AgentUploadTreeJob::createNext);
             return;
@@ -237,9 +274,13 @@ private:
                 if (wanted->contains(n)) {
                     const auto previous = seen->constFind(n);
                     // An inconsistent listing is not a trusted file identity.
-                    const bool link = e.isLink() || (previous != seen->cend() &&
+                    const bool unsupported = manual && !e.isDir() &&
+                        !S_ISREG(e.numberValue(KIO::UDSEntry::UDS_FILE_TYPE, 0));
+                    const bool link = e.isLink() || unsupported || (previous != seen->cend() &&
                         (previous->link || previous->directory != e.isDir()));
-                    seen->insert(n, {e.isDir(), link});
+                    seen->insert(n, {e.isDir(), link,
+                        e.numberValue(KIO::UDSEntry::UDS_SIZE, -1),
+                        e.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, -1)});
                 }
             }
         });
@@ -273,24 +314,37 @@ private:
             if (!queueDir(dir.remote, destination.at(dir.prefix), {}, dir.prefix + 1)) return;
         } else {
             for (const auto &entry : manifest.value(dir.local)) {
+                const auto existing = seen.constFind(entry.name);
+                const bool present = existing != seen.cend();
+                if (manual) {
+                    const bool regular = present && !entry.directory && !existing->link && !existing->directory;
+                    observed.insert(entry.relative, {entry.directory, present, entry.size,
+                        entry.directory ? 0 : entry.modified.toMSecsSinceEpoch(),
+                        regular ? existing->size : -1, regular ? existing->modified : -1});
+                    if (overwrite && regular && (existing->size < 0 || existing->modified < 0))
+                        report(entry.relative, QStringLiteral("Remote file metadata unavailable."));
+                }
                 if (entry.directory) {
                     if (!queueDir(dir.remote, entry.name, entry.relative, dir.prefix)) return;
                     continue;
                 }
-                const auto existing = seen.constFind(entry.name);
                 const QString remote = child(dir.remote, entry.name);
-                if (existing != seen.cend()) {
+                if (present) {
                     if (existing->link || existing->directory) {
                         report(remote, QStringLiteral("Refused to replace a symbolic link or directory."));
                         continue;
                     }
                     if (!overwrite) {
                         ++skipped;
-                        report(remote, QStringLiteral("Existing file left unchanged."), 0, true);
+                        // Human review already lists each skipped file. Keep its
+                        // error samples reserved for actual problems.
+                        if (!manual) report(remote, QStringLiteral("Existing file left unchanged."), 0, true);
                         continue;
                     }
                 }
-                files.append({remote, entry});
+                // A new name appearing after a human review must not be
+                // silently overwritten, even if other rows were approved.
+                files.append({remote, entry, overwrite && (!manual || present)});
             }
         }
         later(&AgentUploadTreeJob::preflight);
@@ -338,7 +392,7 @@ private:
                 continue;
             }
             auto flags = KIO::JobFlags(KIO::HideProgressInfo);
-            if (overwrite) flags |= KIO::Overwrite;
+            if (file.replace) flags |= KIO::Overwrite;
             auto *job = KIO::file_copy(QUrl::fromLocalFile(absolute), remoteUrl(file.remote), -1, flags);
             configureAgentFileJob(job);
             workers.insert(job);

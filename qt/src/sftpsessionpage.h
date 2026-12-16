@@ -48,6 +48,7 @@ public:
     void goForward();
     void uploadFiles();
     void uploadFolder();
+    void uploadDirectoryContents();
     void downloadSelected();
     void copySelected();
     void cutSelected();
@@ -145,6 +146,8 @@ private:
     QUrl childUrl(const QString &name) const;
     void setStatus(const QString &status);
     void uploadUrls(const QList<QUrl> &urls, const QUrl &destination = {});
+    void previewDirectoryUpload(const QString &source, const QUrl &target);
+    QPointer<QDialog> m_uploadReview;
     void startKioDownload(const QList<QUrl> &cleanUrls, const QString &folder);
     void startParallelDownload(const QUrl &cleanUrl, const QString &finalPath,
                                qint64 remoteSize, qint64 remoteModified);

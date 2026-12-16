@@ -54,7 +54,10 @@ searches tabs, actions and copy-only SSH snippets. In an SSH tab choose
 **Terminal appearance** to preview a color scheme, mono font and size without
 starting a shell. Save it for new tabs only if desired. Split the terminal and
 its files, switch the layout with **Ctrl+Shift+L**, or navigate per-tab folder
-marks with **Ctrl+Shift+B**. The built-in file editor compares the current
+marks with **Ctrl+Shift+B**. Use **Upload → Preview and upload folder
+contents** to merge a site into the open FTP/SFTP folder without an extra
+wrapper, deletions or an AI grant. Review excludes hidden entries and keeps
+existing files by default. The built-in file editor compares the current
 draft with the last synchronized snapshot without contacting the server.
 Use **Ctrl+Shift+M** in the manager to filter activity, take over SSH
 input or revoke a single tab’s file grant. In file tabs, AI directory

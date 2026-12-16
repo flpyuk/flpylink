@@ -17,6 +17,7 @@ The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-s
 - native SFTP through KIO, including keyboard Enter-to-open navigation;
 - MCP-only profile-based SSH exec/PTY and remote file operations without plaintext credential arguments;
 - transfer queue with speed/ETA/pause/resume/cancel;
+- interactive FTP/SFTP directory-content merges with review and pre-write revalidation;
 - mount-free KIO SFTP browsing, cached navigation, animated loading and explicit downloads;
 - Secret Service compatibility and safe profile duplication;
 - native direct RDP through FreeRDP 3 with framebuffer, mouse/keyboard, saved password and certificate handling;

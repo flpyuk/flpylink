@@ -100,10 +100,12 @@ bash qt/tests/run-sftp-transfers-loopback.sh build-qt
 bash qt/tests/run-ftp-transfers-loopback.sh build-qt
 ```
 
-The two tests check 391 paged directory entries, preview, recursive upload,
+Both tests exercise a manual review before any AI grant: cancellation, a
+changed source, skip-existing, explicit overwrite and hidden-file exclusion.
+They then check 391 paged directory entries, preview, recursive upload,
 skip-existing, explicit overwrite, cancellation through both MCP and Qt,
 revocation, recursive download and file content. The larger fixture verifies
-1,522 deployed files per transport (including five fixed controls). These
+1,524 deployed files per transport (including seven fixed controls). These
 are optional local integration checks, not a hosted CI or WAN speed claim.
 
 ## Candidate review and publication

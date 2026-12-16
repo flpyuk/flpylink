@@ -80,6 +80,10 @@
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QTableView>
+#include <QFormLayout>
+#include <QMap>
+#include <QAbstractTableModel>
+#include <algorithm>
 #include <QToolBar>
 #include <QCollator>
 #include <QResizeEvent>
@@ -150,7 +154,7 @@ public:
 protected:
     void focusInEvent(QFocusEvent *event) override
     {
-        setClearButtonEnabled(true);
+        if (!isReadOnly()) setClearButtonEnabled(true);
         QLineEdit::focusInEvent(event);
     }
     void focusOutEvent(QFocusEvent *event) override
@@ -459,6 +463,7 @@ SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
 
 SftpSessionPage::~SftpSessionPage()
 {
+    if (m_uploadReview) m_uploadReview->reject();
     const auto textJobs = m_textJobs.values();
     for (auto job : textJobs) {
         if (!job) continue;
@@ -558,8 +563,17 @@ void SftpSessionPage::setupUi()
     m_uploadAction = toolbar->addAction(WorkspaceIcons::icon(Glyph::Upload), tr("上传文件…"));
     m_uploadAction->setIconText(tr("上传"));
     toolbar->adapt({m_copyPath, m_filterAction, m_uploadAction});
-    if (auto *upload = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_uploadAction)))
+    if (auto *upload = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_uploadAction))) {
         upload->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        upload->setPopupMode(QToolButton::MenuButtonPopup);
+        auto *choices = new QMenu(upload);
+        choices->addAction(tr("上传文件…"), this, &SftpSessionPage::uploadFiles);
+        choices->addAction(tr("上传整个文件夹…"), this, &SftpSessionPage::uploadFolder);
+        auto *review = choices->addAction(WorkspaceIcons::icon(Glyph::Files),
+            tr("预览并上传目录内容…"), this, &SftpSessionPage::uploadDirectoryContents);
+        review->setObjectName(QStringLiteral("reviewUploadAction"));
+        upload->setMenu(choices);
+    }
 
     m_listingNotice = new QWidget(this);
     m_listingNotice->setObjectName(QStringLiteral("sftpListingNotice"));
@@ -3268,16 +3282,17 @@ bool SftpSessionPage::setAgentLocalScope(const QString &directory)
     return true;
 }
 
-QString SftpSessionPage::validateAgentLocalPath(const QString &path, bool upload) const
+namespace {
+QString validateScopedLocalPath(const QString &localRoot, const QString &path, bool upload)
 {
-    if (m_agentLocalRoot.isEmpty()) return QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once.");
+    if (localRoot.isEmpty()) return QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once.");
     // Reject a symlink introduced after the user chose the scope as well as a
     // replaced/substituted directory path. Snapshot checks are not a kernel sandbox.
-    if (QFileInfo(m_agentLocalRoot).canonicalFilePath() != m_agentLocalRoot)
+    if (QFileInfo(localRoot).canonicalFilePath() != localRoot)
         return QStringLiteral("The approved local directory changed. In this tab, reopen File → Allow AI file transfers… and verify both directories.");
     const QFileInfo file(path);
     const QString clean = QDir::cleanPath(path);
-    const auto prefix = m_agentLocalRoot + QLatin1Char('/');
+    const auto prefix = localRoot + QLatin1Char('/');
     if (path.isEmpty() || path.size() > 4096 || path.contains(QChar::Null) || !file.isAbsolute() ||
         clean != path || !clean.startsWith(prefix) || file.isSymLink())
         return QStringLiteral("Local path is outside the approved directory or is not a literal file path.");
@@ -3289,6 +3304,74 @@ QString SftpSessionPage::validateAgentLocalPath(const QString &path, bool upload
     if (upload && (!file.isFile() || !file.isReadable()))
         return QStringLiteral("Local source must be a readable regular file.");
     return {};
+}
+}
+
+QString SftpSessionPage::validateAgentLocalPath(const QString &path, bool upload) const
+{
+    return validateScopedLocalPath(m_agentLocalRoot, path, upload);
+}
+
+#include "directoryuploadreview.inc"
+
+void SftpSessionPage::uploadDirectoryContents()
+{
+    const auto target = agentTransferCandidate();
+    if (!target.isValid() || m_currentUrl.path().isEmpty() || target.hasQuery() || target.hasFragment()) {
+        setStatus(tr("请先打开并确认一个远端目录。"));
+        return;
+    }
+    const QPointer<SftpSessionPage> alive(this);
+    const auto local = QFileDialog::getExistingDirectory(this, tr("选择要预览内容的本地目录"),
+        {}, QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+    if (!alive || local.isEmpty()) return;
+    if (agentTransferCandidate() != target) {
+        setStatus(tr("选择期间远端目录已改变，未上传任何内容。"));
+        return;
+    }
+    previewDirectoryUpload(local, target);
+}
+
+void SftpSessionPage::previewDirectoryUpload(const QString &source, const QUrl &target)
+{
+    if (m_uploadReview) {
+        m_uploadReview->raise();
+        m_uploadReview->activateWindow();
+        return;
+    }
+    const auto local = approvedLocalRoot(source);
+    if (local.isEmpty() || QFileInfo(local).isHidden() || !QFileInfo(local).isReadable() ||
+        !QFileInfo(local).isExecutable()) {
+        setStatus(tr("请选择可读的普通目录，不能是主目录、根目录或符号链接。"));
+        return;
+    }
+    // Called with the already-confirmed target. Bind the choice to this
+    // listing, not a mutable address bar and never an agent's grant roots.
+    const auto valid = [this, target, local] {
+        const auto clean = QUrl::RemovePassword | QUrl::NormalizePathSegments;
+        return !m_listingJob && m_currentUrl.adjusted(clean) == target &&
+            m_verifiedListing.adjusted(clean) == target && approvedLocalRoot(local) == local &&
+            m_agentFileJobs.isEmpty() && m_textJobs.isEmpty() &&
+            std::none_of(m_transferJobs.cbegin(), m_transferJobs.cend(), [](KJob *job) { return job; });
+    };
+    if (!valid()) {
+        setStatus(tr("当前目录未就绪或文件任务尚未完成，请稍后重试。"));
+        return;
+    }
+    auto *review = new DirectoryUploadReview(local, target,
+        [this](const QUrl &url) { return authenticatedUrl(url); }, valid, this);
+    m_uploadReview = review;
+    review->setAttribute(Qt::WA_DeleteOnClose);
+    connect(review, &QDialog::finished, this, [this, review, target] {
+        m_uploadReview = nullptr;
+        if (!review->wroteFiles()) return;
+        // A merge can add folders and files in multiple cached subtrees.
+        m_directoryCache.clear();
+        QTimer::singleShot(0, this, [this, target] {
+            if (agentTransferCandidate() == target) refresh();
+        });
+    });
+    review->open();
 }
 
 bool SftpSessionPage::setAgentFileAccess(bool enabled)
@@ -3446,6 +3529,9 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
     }
     if (!tree && !upload && !download && !mkdir && !list && operation != QStringLiteral("file_stat"))
         return agentFileError(QStringLiteral("Unknown file operation."));
+    if (m_uploadReview)
+        return agentFileError(QStringLiteral("A user is reviewing a directory upload in this tab."),
+                              QStringLiteral("manual_upload_busy"));
     if (tree && !m_agentFileJobs.isEmpty())
         return agentFileError(QStringLiteral("Wait for this tab's active jobs before starting a tree transfer."));
     for (const auto &job : std::as_const(m_agentFileJobs)) {

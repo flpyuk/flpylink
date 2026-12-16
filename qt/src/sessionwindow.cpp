@@ -924,6 +924,12 @@ void SessionWindow::setupMenus()
             &QAction::triggered, this, &SessionWindow::sftpUploadFiles);
     connect(m_fileMenu->addAction(QIcon::fromTheme("folder-new"), tr("上传文件夹…")),
             &QAction::triggered, this, &SessionWindow::sftpUploadFolder);
+#ifdef REMMINA_HAVE_KIO
+    connect(m_fileMenu->addAction(WorkspaceIcons::icon(Glyph::Files), tr("预览并上传目录内容…")),
+            &QAction::triggered, this, [this] {
+                if (auto *page = currentSftpPage()) page->uploadDirectoryContents();
+            });
+#endif
     connect(m_fileMenu->addAction(QIcon::fromTheme("document-save"), tr("下载到…")),
             &QAction::triggered, this, &SessionWindow::sftpDownloadSelected);
     m_fileMenu->addSeparator();

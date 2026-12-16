@@ -70,7 +70,7 @@ unlocking or showing a prompt.
   open an interactive SSH terminal, prove text input/output and clean close,
   and in the native files tab list, upload and download a fixture over SFTP;
   compare the file hash. The GitHub-hosted workflow also gates the DMG on a
-  real KIO upload/download against an isolated OpenSSH loopback server and
+  manual merge, KIO upload/download against an isolated OpenSSH loopback server and
   verifies the bytes. This fixture does not touch an existing known_hosts or
   run in a personal login. It does not replace interactive terminal and
   packaged-app checks. Test FTP, RDP and VNC on test endpoints before claiming

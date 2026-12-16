@@ -1,6 +1,7 @@
 #include "sftpsessionpage.h"
 #include "remotetexteditor.h"
 #include <QMessageBox>
+#include <QDialog>
 #include <QPlainTextEdit>
 
 #include <QApplication>
@@ -273,12 +274,159 @@ public:
         return unknownHome && pathOnly;
     }
 
+    static QDialog *review(SftpSessionPage &page, const QString &root, const QUrl &target)
+    {
+        page.previewDirectoryUpload(root, target);
+        return page.m_uploadReview;
+    }
+
     // Only the fixture can inject file://; production authorization forbids it.
     static void enableFixture(SftpSessionPage &page, const QUrl &url)
     {
         page.m_agentRoot = url;
     }
 };
+
+static bool manualReviewWorkflow(QApplication &app, SftpSessionPage &page, const QString &source,
+                                 const QUrl &target)
+{
+    const auto put = [](const QString &file, const QByteArray &body) {
+        QFile f(file);
+        return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(body) == body.size();
+    };
+    const auto get = [](const QString &file) {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto localSite = source + QStringLiteral("/manual-site");
+    const auto index = localSite + QStringLiteral("/index.html");
+    const auto asset = localSite + QStringLiteral("/图标 ü #.svg");
+    const auto hidden = localSite + QStringLiteral("/.env");
+    const auto extra = localSite + QStringLiteral("/after-review.txt");
+    if (!QDir().mkpath(localSite + QStringLiteral("/empty")) ||
+        !QDir().mkpath(localSite + QStringLiteral("/.git")) ||
+        !put(localSite + QStringLiteral("/.git/fixture"), "not included") ||
+        !put(hidden, "not included") || !put(index, "original")) return false;
+
+    const auto wait = [&](auto done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 15000) {
+            app.processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            if (done()) return true;
+            QThread::msleep(8);
+        }
+        return false;
+    };
+    const auto shots = qEnvironmentVariable("FLPYLINK_TEST_REVIEW_SHOT");
+    const bool native = !target.isLocalFile();
+    const auto destination = target.toLocalFile() + QStringLiteral("/manual-site/");
+    if (!page.findChild<QAction *>(QStringLiteral("reviewUploadAction")) || page.agentFileAccessAllowed())
+        return false;
+    int activity = 0;
+    QObject receiver;
+    QObject::connect(&page, &SftpSessionPage::agentFileActivityChanged, &receiver,
+                     [&](const QString &, bool) { ++activity; });
+    QPointer<QDialog> dialog = SftpPageListingTest::review(page, source, target);
+    if (!dialog) return false;
+    const auto width = qEnvironmentVariableIntValue("FLPYLINK_TEST_REVIEW_WIDTH");
+    if (width > 0) dialog->resize(width, dialog->height());
+    auto *refresh = dialog->findChild<QPushButton *>(QStringLiteral("reviewRefresh"));
+    auto *cancel = dialog->findChild<QPushButton *>(QStringLiteral("reviewCancel"));
+    auto *apply = dialog->findChild<QPushButton *>(QStringLiteral("reviewApply"));
+    auto *rows = dialog->findChild<QTableView *>(QStringLiteral("reviewRows"));
+    auto *replace = dialog->findChild<QCheckBox *>(QStringLiteral("reviewOverwrite"));
+    auto *filter = dialog->findChild<QLineEdit *>(QStringLiteral("reviewFilter"));
+    auto *status = dialog->findChild<QLabel *>(QStringLiteral("reviewStatus"));
+    if (!refresh || !apply || !cancel || !rows || !replace || !filter || !status) return false;
+    const auto ready = [&](const char *where) {
+        const auto ok = wait([&] { return refresh->isEnabled(); });
+        qInfo() << "manual" << where << status->text() << rows->model()->rowCount() << "rows";
+        return ok && !page.agentFileAccessAllowed() && page.agentLocalScope().isEmpty() && !activity;
+    };
+    const auto capture = [&](const QString &name) {
+        app.processEvents();
+        return shots.isEmpty() || dialog->grab().save(shots + name + QStringLiteral(".png"));
+    };
+    if (!ready("preview") || !apply->isEnabled() || replace->isChecked() ||
+        rows->model()->rowCount() != 3 || (!native && QFileInfo::exists(destination)) ||
+        page.agentFileOperation(QStringLiteral("file_list"), {}).value("reason_code") != "file_access_off")
+        return false;
+
+    // Neither a stopped operation nor an altered plan may create the first directory.
+    apply->click();
+    cancel->click();
+    if (!ready("stop") || !status->text().contains(QStringLiteral("已停止")) ||
+        (!native && QFileInfo::exists(destination))) return false;
+    refresh->click();
+    if (!ready("retry") || !put(extra, "not in the plan")) return false;
+    apply->click();
+    if (!ready("source changed") || !status->text().contains(QStringLiteral("清单已变化")) ||
+        (!native && QFileInfo::exists(destination)) || !QFile::remove(extra)) return false;
+    refresh->click();
+    if (!ready("confirmed") || !apply->isEnabled()) return false;
+    apply->click();
+    if (!ready("install") || !status->text().contains(QStringLiteral("已上传 1")) ||
+        (!native && (get(destination + QStringLiteral("index.html")) != "original" ||
+        QFileInfo::exists(destination + QStringLiteral(".env")) ||
+        QFileInfo::exists(destination + QStringLiteral(".git"))))) return false;
+
+    if (!put(index, "approved revision") || !put(asset, "fixture icon")) return false;
+    refresh->click();
+    if (!ready("existing") || !replace->isEnabled() || replace->isChecked() ||
+        !apply->isEnabled() || rows->model()->rowCount() != 2 || !capture(QStringLiteral("-preview")))
+        return false;
+    filter->setText(QStringLiteral("index"));
+    if (rows->model()->rowCount() != 1) return false;
+    filter->clear();
+    apply->click();
+    if (!ready("skip") || !status->text().contains(QStringLiteral("保留远端 1")) ||
+        (!native && get(destination + QStringLiteral("index.html")) != "original")) return false;
+    refresh->click();
+    if (!ready("all existing") || apply->isEnabled() || !replace->isEnabled()) return false;
+    replace->click();
+    if (!apply->isEnabled() || !capture(QStringLiteral("-overwrite"))) return false;
+    if (!native) {
+        // A remote change between confirmation and revalidation is a hard stop.
+        if (!put(destination + QStringLiteral("index.html"), "new remote content")) return false;
+        apply->click();
+        if (!ready("remote changed") || !status->text().contains(QStringLiteral("清单已变化")) ||
+            get(destination + QStringLiteral("index.html")) != "new remote content" ||
+            !capture(QStringLiteral("-changed"))) return false;
+        refresh->click();
+        if (!ready("check again") || replace->isChecked() || !replace->isEnabled()) return false;
+        replace->click();
+    }
+    apply->click();
+    if (!ready("explicit overwrite") || !status->text().contains(QStringLiteral("已上传 2")) ||
+        (!native && (get(destination + QStringLiteral("index.html")) != "approved revision" ||
+         get(destination + QStringLiteral("图标 ü #.svg")) != "fixture icon"))) return false;
+    if (!native) {
+        const auto link = localSite + QStringLiteral("/alias");
+        if (!QFile::link(index, link)) return false;
+        refresh->click();
+        if (!ready("reject symbolic link") || apply->isEnabled() ||
+            !status->text().contains(QStringLiteral("alias")) || !QFile::remove(link)) return false;
+    }
+    dialog->reject();
+    if (!wait([&] { return !dialog && (!native || page.agentTransferCandidate() == target); }))
+        return false;
+    if (!native) {
+        // A review is not an implicit authorization, nor a way to expand a
+        // pre-existing grant. Only this fixture injects a file:// scope.
+        const auto different = QUrl::fromLocalFile(source);
+        SftpPageListingTest::enableFixture(page, different);
+        auto *second = SftpPageListingTest::review(page, source, target);
+        if (!second || page.agentFileScope() != different.path() ||
+            page.agentFileOperation(QStringLiteral("file_list"), {}).value("reason_code") != "manual_upload_busy")
+            return false;
+        second->reject();
+        if (page.agentFileScope() != different.path()) return false;
+        page.setAgentFileAccess(false);
+    }
+    return !page.agentFileAccessAllowed() && page.agentLocalScope().isEmpty() && !activity;
+}
 
 static bool treeWorkflow(QApplication &app, SftpSessionPage &page, const QString &localRoot,
                          const QString &remoteParent, int count)
@@ -617,6 +765,8 @@ int main(int argc, char **argv)
             live.setAgentTransferScope(remoteRoot, QStringLiteral("/")) ||
             live.setAgentTransferScope(remoteRoot, QDir::homePath()) ||
             live.agentFileAccessAllowed() || !live.agentLocalScope().isEmpty()) return 54;
+        if (!manualReviewWorkflow(app, live, scratch.filePath(QStringLiteral("manual-source")), remoteRoot))
+            return 139;
         if (!live.setAgentTransferScope(remoteRoot, scratch.path()) ||
             !live.agentFileAccessAllowed() || live.agentLocalScope() != scratch.path()) return 55;
         const auto call = [&](const QString &operation, QJsonObject args) {
@@ -1112,5 +1262,12 @@ int main(int argc, char **argv)
     const auto stale = page.agentFileOperation(QStringLiteral("file_status"), previous);
     if (stale.value(ok).toBool() || stale.contains(path) || stale.contains(local)) return 66;
     if (!SftpPageListingTest::editorWorkflow(page, scratch.filePath(QStringLiteral("draft.txt")))) return 101;
+    page.setAgentFileAccess(false);
+    const auto site = scratch.filePath(QStringLiteral("preview-destination"));
+    if (!QDir().mkpath(site)) return 137;
+    const auto target = QUrl::fromLocalFile(site);
+    SftpPageListingTest::navigate(page, target);
+    if (!waitFor(QStringLiteral("此文件夹为空")) ||
+        !manualReviewWorkflow(app, page, scratch.filePath(QStringLiteral("manual-source")), target)) return 138;
     return 0;
 }
