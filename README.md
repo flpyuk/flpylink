@@ -50,7 +50,9 @@ from `dev@example.org:2222` or `sftp://dev@example.org`. This does not save
 or connect; passwords, commands and remote paths are not accepted.
 In the connection manager, combine search terms with **Ctrl+K** and pin
 profiles with **Ctrl+Shift+P**. In session windows **Ctrl+Shift+P** instead
-searches tabs, actions and copy-only SSH snippets. Split the terminal and
+searches tabs, actions and copy-only SSH snippets. In an SSH tab choose
+**Terminal appearance** to preview a color scheme, mono font and size without
+starting a shell. Save it for new tabs only if desired. Split the terminal and
 its files, switch the layout with **Ctrl+Shift+L**, or navigate per-tab folder
 marks with **Ctrl+Shift+B**. The built-in file editor compares the current
 draft with the last synchronized snapshot without contacting the server.

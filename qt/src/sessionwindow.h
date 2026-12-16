@@ -130,6 +130,8 @@ private:
     QAction *m_transfer = nullptr;
     QAction *m_switchPane = nullptr;
     QAction *m_find = nullptr;
+    QAction *m_appearance = nullptr;
+    QAction *m_resetZoom = nullptr;
     QAction *m_reconnect = nullptr;
     QAction *m_paste = nullptr;
     QHash<QWidget *, QWidget *> m_companions;

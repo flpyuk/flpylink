@@ -10,7 +10,7 @@ required = {"remmina-mcp-stdio", "flpylink-mcp-subcommand", "remmina-mcp-remote-
             "selection-transition-does-not-crash", "remote-text-editor-draft",
             "kio-copy-list-smoke", "sftp-listing-animation-empty-cache", "remote-file-sftp-only-and-ftp-modes",
             "sessionwindow-groups-ssh-tabs", "sessionworkspace-ssh-files", "ssh-agent-shared-session",
-            "terminal-default-is-dark", "terminal-keyboard-semantics",
+            "terminal-default-is-dark", "terminal-keyboard-semantics", "terminal-preview-isolated",
             "sshagent-password-sftp-isolation", "sshagent-private-session-reuse", "ssh-askpass-wallet-persistence",
             "profileconnection-redacts-secrets", "profiledocument-preserves-fields",
             "session-activity-ownership-ui", "mcp-configuration-settings-ui", "profileeditor-protocol-tabs", "preferencesdocument-preserves-secrets"}

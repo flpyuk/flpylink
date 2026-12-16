@@ -6,6 +6,7 @@
 #include <QJsonObject>
 
 #include "profilemodel.h"
+#include "terminalappearance.h"
 
 class QTermWidget;
 class QLocalServer;
@@ -41,6 +42,8 @@ public slots:
     void find();
     void zoomIn();
     void zoomOut();
+    void resetZoom();
+    void editAppearance();
     void focusTerminal();
 
 signals:
@@ -70,6 +73,7 @@ private:
 
     RemminaProfile m_profile;
     QTermWidget *m_terminal = nullptr;
+    TerminalAppearance m_appearance;
     QLocalServer *m_askpassServer = nullptr;
     QString m_askpassToken;
     bool m_askpassDialogOpen = false;

@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QComboBox>
 #include <QDir>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -256,11 +257,42 @@ int main(int argc, char **argv)
     const auto sshId = ssh->agentSessionId();
     ssh->setInputOwner(QStringLiteral("mcp"));
     if (!input->text().contains(QStringLiteral("AI"))) return 8;
+    auto *appearance = window->findChild<QAction *>(QStringLiteral("editTerminalAppearance"));
+    auto *resetZoom = window->findChild<QAction *>(QStringLiteral("terminalZoomReset"));
+    auto *liveTerminal = ssh->findChild<QTermWidget *>();
+    if (!appearance || !resetZoom || !appearance->isEnabled() || !liveTerminal) return 94;
+    const auto pid = liveTerminal->getShellPID();
+    const auto originalFont = liveTerminal->getTerminalFont();
+    for (bool apply : {false, true}) {
+        appearance->trigger();
+        settle(90);
+        QPointer<QDialog> dialog = ssh->findChild<QDialog *>(QStringLiteral("terminalAppearanceDialog"));
+        if (!dialog || !dialog->isVisible()) return 95;
+        auto *points = dialog->findChild<QComboBox *>(QStringLiteral("terminalPoints"));
+        if (!points) return 96;
+        points->setCurrentIndex(points->findData(12));
+        if (liveTerminal->getTerminalFont() != originalFont || liveTerminal->getShellPID() != pid)
+            return 97;
+        if (apply) dialog->accept();
+        else dialog->reject();
+        settle();
+        if (dialog || liveTerminal->getTerminalFont().pointSize() != (apply ? 12 : originalFont.pointSize()) ||
+            TerminalAppearance::load().points != 10 || ssh->agentSessionId() != sshId ||
+            ssh->inputOwner() != QStringLiteral("mcp") || liveTerminal->getShellPID() != pid ||
+            QFile::exists(scratch.filePath(QStringLiteral("unexpected-input")))) return 98;
+    }
+    ssh->zoomIn();
+    resetZoom->trigger();
+    if (liveTerminal->getTerminalFont().pointSize() != 12) return 99;
+    liveTerminal->setTerminalFont(originalFont);
+    window->activateWindow();
     ssh->setInputOwner(QStringLiteral("user"));
     ssh->focusTerminal();
+    settle();
     shortcut(Qt::Key_S);
     QPointer<SftpSessionPage> files = qobject_cast<SftpSessionPage *>(tabs->currentWidget());
     if (!files || tabs->count() != 2 || !permission->isVisible()) return 9;
+    if (appearance->isEnabled() || resetZoom->isEnabled()) return 100;
     SftpPageListingTest::seed(files);
     if (!capture(QStringLiteral("-files"))) return 10;
     const auto original = files->agentTransferCandidate();

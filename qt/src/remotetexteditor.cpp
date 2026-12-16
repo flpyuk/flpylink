@@ -90,6 +90,8 @@ public:
     explicit NumberedText(QWidget *parent) : QPlainTextEdit(parent), m_gutter(new QWidget(this))
     {
         setObjectName(QStringLiteral("remoteText"));
+        WorkspaceChrome::scrollBar(verticalScrollBar());
+        WorkspaceChrome::scrollBar(horizontalScrollBar());
         setFrameShape(QFrame::NoFrame);
         setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         auto codeFont = font();
@@ -658,6 +660,8 @@ void RemoteTextEditor::compareDraft()
         header->setFont(font);
         stack->addWidget(header);
         auto *view = new QPlainTextEdit(pane);
+        WorkspaceChrome::scrollBar(view->verticalScrollBar());
+        WorkspaceChrome::scrollBar(view->horizontalScrollBar());
         view->setAccessibleName(heading);
         view->setReadOnly(true);
         view->setAcceptDrops(false);

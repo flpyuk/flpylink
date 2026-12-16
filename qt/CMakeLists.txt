@@ -325,13 +325,18 @@ if(WITH_QTERMWIDGET)
 endif()
 
 if(REMMINA_QTERMWIDGET_ENABLED)
+    add_library(flpylink-terminal-look STATIC
+        src/terminalappearance.cpp src/terminalappearance.h)
+    target_include_directories(flpylink-terminal-look PUBLIC src ${REMMINA_QTERMWIDGET_INCLUDES})
+    target_link_libraries(flpylink-terminal-look PUBLIC
+        Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
     target_sources(remmina-qt PRIVATE
         src/sessionwindow.cpp src/sessionwindow.h src/sessionmanager.h
         src/sshsessionpage.cpp src/sshsessionpage.h)
     if(REMMINA_QTERMWIDGET_INCLUDES)
         target_include_directories(remmina-qt PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
     endif()
-    target_link_libraries(remmina-qt PRIVATE ${REMMINA_QTERMWIDGET_LIBS})
+    target_link_libraries(remmina-qt PRIVATE flpylink-terminal-look)
     target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_QTERMWIDGET=1)
 
     if(NOT REMMINA_QTERMWIDGET_PRIVATE AND EXISTS "/usr/share/qtermwidget6")
@@ -361,7 +366,7 @@ if(REMMINA_QTERMWIDGET_ENABLED)
             target_include_directories(sessionwindow-tab-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
         endif()
         target_link_libraries(sessionwindow-tab-test PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network flpylink-terminal-look)
         add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
         set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -381,7 +386,7 @@ if(REMMINA_QTERMWIDGET_ENABLED)
                 ${REMMINA_QTERMWIDGET_INCLUDES} ${REMMINA_KIO_INCLUDES})
             target_compile_definitions(sessionworkspace-test PRIVATE REMMINA_HAVE_KIO=1)
             target_link_libraries(sessionworkspace-test PRIVATE flpylink-text-editor Qt6::Core Qt6::Gui
-                Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS} ${REMMINA_KIO_LIBS})
+                Qt6::Widgets Qt6::Network flpylink-terminal-look ${REMMINA_KIO_LIBS})
             add_test(NAME sessionworkspace-ssh-files COMMAND sessionworkspace-test)
             set_tests_properties(sessionworkspace-ssh-files PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8" TIMEOUT 20)
@@ -396,11 +401,17 @@ if(REMMINA_QTERMWIDGET_ENABLED)
             target_include_directories(agent-session-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
         endif()
         target_link_libraries(agent-session-test PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network flpylink-terminal-look)
         add_test(NAME ssh-agent-shared-session COMMAND agent-session-test)
         set_tests_properties(ssh-agent-shared-session PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8")
 
+
+        add_executable(terminal-appearance-test tests/terminal_appearance_test.cpp)
+        target_link_libraries(terminal-appearance-test PRIVATE flpylink-terminal-look)
+        add_test(NAME terminal-preview-isolated COMMAND terminal-appearance-test)
+        set_tests_properties(terminal-preview-isolated PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8" TIMEOUT 10)
 
         add_executable(terminal-style-test tests/terminal_style_test.cpp)
         if(REMMINA_QTERMWIDGET_INCLUDES)
@@ -601,7 +612,7 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
                 target_include_directories(ssh-askpass-gui-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
             endif()
             target_link_libraries(ssh-askpass-gui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets
-                Qt6::Network ${REMMINA_QTERMWIDGET_LIBS})
+                Qt6::Network flpylink-terminal-look)
             add_dependencies(ssh-askpass-gui-test remmina-qt-askpass)
             # This tests the no-saved-secret dialog, not the user's desktop wallet.
             # Don't let an installed wallet auto-activate and block the fake SSH child.

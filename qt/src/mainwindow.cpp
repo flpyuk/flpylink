@@ -53,6 +53,7 @@
 #include <QCryptographicHash>
 #include <QSet>
 #include "workspaceicons.h"
+#include "workspacechrome.h"
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 #include <QToolBar>
@@ -847,6 +848,7 @@ void MainWindow::setupUi()
         label->setFont(font);
         groupsLayout->addWidget(label);
         auto *list = new QListWidget(groupsPane);
+        WorkspaceChrome::scrollBar(list->verticalScrollBar());
         list->setAccessibleName(name);
         list->setFrameShape(QFrame::NoFrame);
         list->viewport()->setAutoFillBackground(false);
@@ -905,6 +907,7 @@ void MainWindow::setupUi()
     contentLayout->addWidget(m_search);
 
     m_list = new QListView(contentPane);
+    WorkspaceChrome::scrollBar(m_list->verticalScrollBar());
     m_list->setAccessibleName(tr("连接列表"));
     m_list->setMinimumWidth(236);
     m_list->setModel(m_proxy);

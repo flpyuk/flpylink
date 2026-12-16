@@ -2,6 +2,8 @@
 #include "sshdirectoryreport.h"
 #include "protocolhelpers.h"
 #include "sshagentenvironment.h"
+#include "workspaceicons.h"
+#include "workspacechrome.h"
 
 #include <qtermwidget.h>
 
@@ -59,17 +61,12 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
     layout->addWidget(m_terminal);
     m_terminal->setHistorySize(10000);
     m_terminal->setScrollBarPosition(QTermWidgetInterface::ScrollBarRight);
-    QFont terminalFont(QStringLiteral("Hack"));
-    terminalFont.setStyleHint(QFont::Monospace);
-    terminalFont.setFixedPitch(true);
-    terminalFont.setPointSize(10);
-    m_terminal->setTerminalFont(terminalFont);
-    m_terminal->setBlinkingCursor(true);
-    m_terminal->setMargin(4);
+    m_appearance = TerminalAppearance::load();
+    m_appearance.apply(m_terminal);
+    m_terminal->setMargin(6);
     m_terminal->setAutoClose(false);
-    m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
     QTimer::singleShot(0, m_terminal, [this] {
-        m_terminal->setColorScheme(QStringLiteral("BreezeModified"));
+        m_terminal->setColorScheme(m_appearance.scheme);
         configureTerminalInteraction();
     });
 
@@ -249,6 +246,8 @@ void SshSessionPage::readAskpassRequest(QLocalSocket *socket)
 
 void SshSessionPage::configureTerminalInteraction()
 {
+    for (auto *bar : m_terminal->findChildren<QScrollBar *>())
+        WorkspaceChrome::scrollBar(bar);
     const auto widgets = m_terminal->findChildren<QWidget *>();
     for (QWidget *widget : widgets) {
         const QString className = QString::fromLatin1(widget->metaObject()->className());
@@ -282,6 +281,9 @@ void SshSessionPage::showTerminalContextMenu(QWidget *target, const QPoint &loca
     connect(findAction, &QAction::triggered, m_terminal, &QTermWidget::toggleShowSearchBar);
     auto *clearAction = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), tr("清屏"));
     connect(clearAction, &QAction::triggered, m_terminal, &QTermWidget::clear);
+    auto *appearance = menu.addAction(WorkspaceIcons::icon(WorkspaceIcons::Glyph::Settings),
+                                      tr("终端外观…"));
+    connect(appearance, &QAction::triggered, this, &SshSessionPage::editAppearance);
 
     menu.addSeparator();
     auto *sftpAction = menu.addAction(QIcon::fromTheme(QStringLiteral("folder-remote")), tr("打开 SFTP 文件"));
@@ -606,6 +608,24 @@ void SshSessionPage::paste() { if (m_inputOwner != QStringLiteral("mcp")) m_term
 void SshSessionPage::find() { m_terminal->toggleShowSearchBar(); }
 void SshSessionPage::zoomIn() { m_terminal->zoomIn(); }
 void SshSessionPage::zoomOut() { m_terminal->zoomOut(); }
+void SshSessionPage::resetZoom() { m_terminal->setTerminalFont(m_appearance.font()); }
+
+void SshSessionPage::editAppearance()
+{
+    if (auto *open = findChild<QDialog *>(QStringLiteral("terminalAppearanceDialog"))) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    auto *dialog = new TerminalAppearanceDialog(m_appearance, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, this, [this, dialog] {
+        m_appearance = dialog->selection();
+        m_appearance.apply(m_terminal);
+        if (dialog->useAsDefault()) m_appearance.save();
+    });
+    dialog->open();
+}
 void SshSessionPage::focusTerminal()
 {
     if (m_terminal)

@@ -13,7 +13,7 @@ The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-s
 - single-instance D-Bus activation;
 - shared movable/closable `SessionWindow` tabs honoring `tab_mode`, with cloning, middle-click close and terminal focus restoration;
 - connection-manager access from active session windows;
-- native SSH through QTermWidget + OpenSSH;
+- native SSH through QTermWidget + OpenSSH, isolated terminal style previews and optional local defaults;
 - native SFTP through KIO, including keyboard Enter-to-open navigation;
 - MCP-only profile-based SSH exec/PTY and remote file operations without plaintext credential arguments;
 - transfer queue with speed/ETA/pause/resume/cancel;

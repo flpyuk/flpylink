@@ -109,6 +109,8 @@ inline void finish(QDialogButtonBox *buttons)
 {
     auto *save = buttons->button(QDialogButtonBox::Save);
     auto *cancel = buttons->button(QDialogButtonBox::Cancel);
+    save->setIcon(WorkspaceIcons::icon(WorkspaceIcons::Glyph::Save));
+    cancel->setIcon(WorkspaceIcons::icon(WorkspaceIcons::Glyph::Close));
     save->setMinimumWidth(84);
     cancel->setMinimumWidth(76);
     button(save, true);

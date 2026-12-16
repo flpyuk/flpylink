@@ -123,6 +123,7 @@ SessionActivityDialog::SessionActivityDialog(QWidget *parent) : QDialog(parent)
 
     m_list = new QListWidget(this);
     m_list->setObjectName(QStringLiteral("activityRows"));
+    WorkspaceChrome::scrollBar(m_list->verticalScrollBar());
     m_list->setAccessibleName(tr("当前标签页和独立任务"));
     m_list->setFrameShape(QFrame::NoFrame);
     m_list->setItemDelegate(new ActivityRow(m_list));

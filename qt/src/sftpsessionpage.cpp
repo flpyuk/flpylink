@@ -590,6 +590,8 @@ void SftpSessionPage::setupUi()
     auto *view = new DropTableView(this);
     m_view = view;
     m_view->setAccessibleName(tr("远程文件列表"));
+    WorkspaceChrome::scrollBar(m_view->verticalScrollBar());
+    WorkspaceChrome::scrollBar(m_view->horizontalScrollBar());
     m_filtered = new DirectoryProxy(this);
     m_filtered->setSourceModel(m_model);
     m_filtered->setFilterKeyColumn(0);

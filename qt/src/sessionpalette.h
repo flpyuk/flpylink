@@ -69,6 +69,7 @@ public:
 
         m_rows = new QListWidget(this);
         m_rows->setObjectName(QStringLiteral("sessionPaletteMatches"));
+        WorkspaceChrome::scrollBar(m_rows->verticalScrollBar());
         m_rows->setAccessibleName(tr("匹配结果"));
         m_rows->setUniformItemSizes(true);
         m_rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

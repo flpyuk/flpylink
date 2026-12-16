@@ -1146,6 +1146,18 @@ void SessionWindow::setupMenus()
     auto *zoomOut = viewMenu->addAction(QIcon::fromTheme("zoom-out"), tr("缩小字体"));
     zoomOut->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+-")));
     connect(zoomOut, &QAction::triggered, this, &SessionWindow::zoomOutCurrent);
+    m_resetZoom = viewMenu->addAction(WorkspaceIcons::icon(Glyph::Undo), tr("还原终端字号"));
+    m_resetZoom->setObjectName(QStringLiteral("terminalZoomReset"));
+    m_resetZoom->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+0")));
+    connect(m_resetZoom, &QAction::triggered, this, [this] {
+        if (auto *page = currentSshPage()) page->resetZoom();
+    });
+    m_appearance = viewMenu->addAction(WorkspaceIcons::icon(Glyph::Settings), tr("终端外观…"));
+    m_appearance->setObjectName(QStringLiteral("editTerminalAppearance"));
+    m_appearance->setToolTip(tr("预览配色、等宽字体、字号和光标闪烁"));
+    connect(m_appearance, &QAction::triggered, this, [this] {
+        if (auto *page = currentSshPage()) page->editAppearance();
+    });
     viewMenu->addSeparator();
     auto *fullscreen = viewMenu->addAction(QIcon::fromTheme("view-fullscreen"), tr("全屏"));
     fullscreen->setShortcut(Qt::Key_F11);
@@ -1158,7 +1170,7 @@ void SessionWindow::setupMenus()
     palette->setToolTip(tr("快速切换标签、搜索操作或复制命令片段 (Ctrl+Shift+P)"));
     connect(palette, &QAction::triggered, this, [this, manager, live, zoomIn, zoomOut, fullscreen] {
         QList<QAction *> actions{m_switchPane, m_splitAction, m_sideBySide, m_find, manager, live, fullscreen};
-        if (currentSshPage()) actions << zoomIn << zoomOut;
+        if (currentSshPage()) actions << m_appearance << zoomIn << zoomOut << m_resetZoom;
         showPalette(actions);
     });
 
@@ -1483,6 +1495,8 @@ void SessionWindow::updateWorkspace()
     m_switchPane->setVisible(false);
     m_splitAction->setVisible(false);
 #endif
+    m_appearance->setEnabled(ssh);
+    m_resetZoom->setEnabled(ssh);
     m_find->setEnabled(canSearch);
     m_find->setIconText(files ? tr("筛选") : tr("查找"));
     m_reconnect->setText(files ? tr("刷新") : tr("重新连接"));
