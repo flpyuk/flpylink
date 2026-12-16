@@ -6,6 +6,9 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QLabel>
+#include <QSplitter>
+#include <QTextBlock>
 #include <QInputDialog>
 #include <QToolButton>
 #include <QMessageBox>
@@ -83,7 +86,7 @@ int main(int argc, char **argv)
     auto *send = editor.findChild<QAction *>(QStringLiteral("uploadRemoteDraft"));
     if (!text || !search || !save || !send || save->isEnabled() || send->isEnabled()) return 5;
     const int width = qEnvironmentVariableIntValue("FLPYLINK_TEST_WORKSPACE_WIDTH");
-    if (width > 0) editor.resize(width, 550);
+    if (width > 0) editor.resize(width, 620);
     editor.show();
     editor.activateWindow();
     app.processEvents();
@@ -148,6 +151,111 @@ int main(int argc, char **argv)
     compare->trigger();
     if (!compared || uploads || !editor.pending()) return 27;
     text->undo();
+    // Three separated changes must not tint all the unchanged lines between
+    // them. Merely reviewing the current buffer must not save it or upload.
+    auto amended = original;
+    amended.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    amended.replace(QStringLiteral("\"preview\""), QStringLiteral("\"待发布\""));
+    amended.remove(QStringLiteral("    \"showHidden\": false,\n"));
+    amended.replace(QStringLiteral("    \"tabWidth\": 4,"),
+                    QStringLiteral("    \"wordWrap\": true,\n    \"tabWidth\": 4,"));
+    const auto setBuffer = [&](const QString &copy) {
+        QTextCursor edit(text->document());
+        edit.select(QTextCursor::Document);
+        edit.insertText(copy);
+    };
+    setBuffer(amended);
+    const auto amendedRaw = text->document()->toRawText();
+    QTimer::singleShot(45, &editor, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        if (!dialog || dialog->objectName() != "remoteDraftComparison") qFatal("missing change review");
+        auto *status = dialog->findChild<QLabel *>("comparisonPosition");
+        auto *split = dialog->findChild<QSplitter *>("comparisonPanes");
+        auto *left = dialog->findChild<QPlainTextEdit *>("comparisonSnapshot");
+        auto *right = dialog->findChild<QPlainTextEdit *>("comparisonDraft");
+        auto *go = dialog->findChild<QPushButton *>("locateDraftChange");
+        auto *next = dialog->findChild<QAction *>("nextDraftChange");
+        auto *previous = dialog->findChild<QAction *>("previousDraftChange");
+        if (!status || !split || !go || !left || !right || !next || !previous ||
+            left->document()->toRawText() != original || right->document()->toRawText() != amendedRaw ||
+            !left->isReadOnly() || !right->isReadOnly() || left->acceptDrops() || right->acceptDrops() ||
+            !left->findChild<QWidget *>("remoteLineNumbers") || !right->findChild<QWidget *>("remoteLineNumbers") ||
+            !status->text().contains("1 / 3") || left->extraSelections().size() != 2 ||
+            right->extraSelections().size() != 2) qFatal("invalid change ranges or controls");
+        const auto ranges = [](QPlainTextEdit *view, int last) {
+            const auto marks = view->extraSelections();
+            return marks[0].cursor.blockNumber() == 3 && marks[1].cursor.blockNumber() == last &&
+                   marks[0].cursor.selectionEnd() < marks[1].cursor.selectionStart();
+        };
+        if (!ranges(left, 6) || !ranges(right, 11)) qFatal("unchanged lines included");
+        const auto press = [&](Qt::KeyboardModifiers modifiers) {
+            QKeyEvent down(QEvent::KeyPress, Qt::Key_F7, modifiers);
+            QKeyEvent up(QEvent::KeyRelease, Qt::Key_F7, modifiers);
+            app.sendEvent(right, &down);
+            app.sendEvent(right, &up);
+            app.processEvents();
+        };
+        dialog->activateWindow();
+        right->setFocus();
+        app.processEvents();
+        const auto shot = qEnvironmentVariable("FLPYLINK_TEST_TEXT_HUNKS_SHOT");
+        if (!shot.isEmpty() && !dialog->grab().save(shot)) qFatal("hunk screenshot");
+        press(Qt::NoModifier);
+        if (!status->text().contains("2 / 3") || !status->text().contains("删除") ||
+            left->textCursor().blockNumber() != 6 || right->textCursor().blockNumber() != 6)
+            qFatal("F7 did not select the deletion");
+        press(Qt::ShiftModifier);
+        if (!status->text().contains("1 / 3")) qFatal("Shift+F7 did not move backwards");
+        previous->trigger();
+        if (!status->text().contains("3 / 3") || !status->text().contains("新增") ||
+            right->textCursor().blockNumber() != 11) qFatal("previous did not wrap to the insertion");
+        next->trigger();
+        if (!status->text().contains("1 / 3")) qFatal("next did not wrap");
+        previous->trigger();
+        dialog->resize(490, 650);
+        app.processEvents();
+        if (split->orientation() != Qt::Vertical) qFatal("narrow review did not stack");
+        const auto narrow = qEnvironmentVariable("FLPYLINK_TEST_TEXT_HUNKS_NARROW");
+        if (!narrow.isEmpty() && !dialog->grab().save(narrow)) qFatal("narrow screenshot");
+        dialog->resize(1100, 620);
+        app.processEvents();
+        if (split->orientation() != Qt::Horizontal || !status->text().contains("3 / 3"))
+            qFatal("wide review did not retain the selected change");
+        go->click();
+    });
+    compare->trigger();
+    QFile unchanged(editor.draftPath());
+    if (text->textCursor().blockNumber() != 11 || !editor.pending() || uploads ||
+        text->document()->toRawText() != amendedRaw || !unchanged.open(QIODevice::ReadOnly) ||
+        unchanged.readAll() != bytes) return 32;
+    unchanged.close();
+    text->undo();
+    if (text->document()->toRawText() != original || editor.pending()) return 33;
+    text->moveCursor(QTextCursor::End);
+    auto last = text->textCursor();
+    last.deletePreviousChar();  // Remove only the final newline.
+    QTimer::singleShot(30, &editor, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        if (!dialog) qFatal("missing EOF review");
+        auto *range = dialog->findChild<QLabel *>("comparisonDraftRange");
+        auto *go = dialog->findChild<QPushButton *>("locateDraftChange");
+        if (!range || range->text() != "文件末尾" || !go) qFatal("invalid EOF insertion point");
+        go->click();
+    });
+    compare->trigger();
+    if (!text->textCursor().atEnd() || uploads) return 34;
+    text->undo();
+    setBuffer(QStringLiteral("replacement\n").repeated(500));
+    QTimer::singleShot(35, &editor, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        if (!dialog) qFatal("missing grouped review");
+        auto *note = dialog->findChild<QLabel *>("comparisonNote");
+        if (!note || !note->text().contains("合并")) qFatal("large comparison needs an explicit note");
+        dialog->reject();
+    });
+    compare->trigger();
+    text->undo();
+    if (editor.pending() || uploads || text->document()->toRawText() != original) return 35;
     search->setText(QStringLiteral(" "));
     replacement->setText(QString(20000, QLatin1Char('a')));
     all->click();
@@ -189,6 +297,26 @@ int main(int argc, char **argv)
     answer(QMessageBox::RejectRole);
     send->trigger();
     if (uploads || editor.busy() || !editor.pending()) return 13;
+    bool reviewed = false;
+    QTimer::singleShot(0, &editor, [&] {
+        auto *box = qobject_cast<QMessageBox *>(app.activeModalWidget());
+        if (!box || box->buttonRole(box->defaultButton()) != QMessageBox::RejectRole)
+            qFatal("review must not become the upload default");
+        auto *review = box->findChild<QPushButton *>("reviewBeforeUpload");
+        if (!review || box->buttonRole(review) != QMessageBox::ActionRole) qFatal("no review action");
+        QTimer::singleShot(20, &editor, [&] {
+            auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+            if (!dialog || dialog->objectName() != "remoteDraftComparison" || editor.busy() || uploads)
+                qFatal("review started an upload");
+            reviewed = true;
+            dialog->reject();
+        });
+        review->click();
+    });
+    send->trigger();
+    if (!reviewed || uploads || editor.busy() || !editor.pending() || !send->isEnabled() ||
+        !draft.open(QIODevice::ReadOnly) || draft.readAll() != bytes + "\r\n") return 36;
+    draft.close();
     answer(QMessageBox::AcceptRole);
     send->trigger();
     if (uploads != 1 || !editor.busy() || !text->isReadOnly() || editor.close() || all->isEnabled() ||

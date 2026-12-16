@@ -1,4 +1,6 @@
 #include "remotetexteditor.h"
+#include "draftchanges.h"
+#include "dialogchrome.h"
 #include "workspaceicons.h"
 #include "workspacechrome.h"
 
@@ -85,6 +87,37 @@ protected:
     }
 };
 
+class ComparisonPanes final : public QSplitter {
+public:
+    explicit ComparisonPanes(QWidget *parent) : QSplitter(Qt::Horizontal, parent)
+    {
+        setChildrenCollapsible(false);
+        setHandleWidth(10);
+        setObjectName(QStringLiteral("comparisonPanes"));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        const auto direction = event->size().width() < qMax(690, fontMetrics().height() * 37)
+            ? Qt::Vertical : Qt::Horizontal;
+        if (direction != orientation()) {
+            setOrientation(direction);
+            setSizes({1, 1});
+        }
+        QSplitter::resizeEvent(event);
+    }
+};
+
+QTextCursor lineCursor(QTextDocument *document, int line)
+{
+    if (line < document->blockCount()) return QTextCursor(document->findBlockByNumber(line));
+    // A deletion at EOF has no following line in the draft.
+    QTextCursor cursor(document);
+    cursor.movePosition(QTextCursor::End);
+    return cursor;
+}
+
 class NumberedText final : public QPlainTextEdit {
 public:
     explicit NumberedText(QWidget *parent) : QPlainTextEdit(parent), m_gutter(new QWidget(this))
@@ -106,6 +139,11 @@ public:
         connect(this, &QPlainTextEdit::blockCountChanged, this, [this] { alignGutter(); });
         connect(this, &QPlainTextEdit::updateRequest, this, [this] { m_gutter->update(); });
         connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] {
+            if (isReadOnly()) {
+                // In side-by-side review the ranges, not the caret, own the backgrounds.
+                m_gutter->update();
+                return;
+            }
             QTextEdit::ExtraSelection line;
             line.format.setBackground(palette().brush(QPalette::AlternateBase));
             line.format.setProperty(QTextFormat::FullWidthSelection, true);
@@ -115,6 +153,24 @@ public:
             m_gutter->update();
         });
         alignGutter();
+    }
+
+    void markReview(const DraftChanges::Report &report, bool original)
+    {
+        m_original = original;
+        m_reviewLines.fill(-1, blockCount());
+        for (int i = 0; i < report.changes.size(); ++i) {
+            const auto part = report.changes.at(i);
+            const auto range = original ? part.original : part.draft;
+            for (int row = range.start; row < range.end(); ++row) m_reviewLines[row] = i;
+        }
+        alignGutter();
+    }
+
+    void focusRange(int index)
+    {
+        m_activeRange = index;
+        m_gutter->update();
     }
 
 protected:
@@ -135,6 +191,19 @@ protected:
         while (block.isValid()) {
             const int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
             if (top >= m_gutter->height()) break;
+            const int change = m_reviewLines.value(block.blockNumber(), -1);
+            if (change >= 0) {
+                painter.setOpacity(change == m_activeRange ? 1.0 : 0.75);
+                const bool dark = palette().color(QPalette::Base).lightnessF() < 0.5;
+                const auto tint = m_original ? QColor(dark ? "#ffaaa4" : "#b23732")
+                                             : QColor(dark ? "#7ee2bd" : "#087652");
+                if (change == m_activeRange)
+                    painter.fillRect(0, top, 3, fontMetrics().height(), tint);
+                painter.setPen(QPen(tint, 1.55, Qt::SolidLine, Qt::RoundCap));
+                const int y = top + fontMetrics().height() / 2;
+                painter.drawLine(9, y, 17, y);
+                if (!m_original) painter.drawLine(13, y - 4, 13, y + 4);
+            }
             painter.setPen(palette().color(block.blockNumber() == current ? QPalette::Highlight : QPalette::Text));
             painter.setOpacity(block.blockNumber() == current ? 1.0 : 0.72);
             painter.drawText(0, top, m_gutter->width() - 12, fontMetrics().height(),
@@ -148,11 +217,15 @@ private:
     void alignGutter()
     {
         const int digits = qMax(2, int(QString::number(blockCount()).size()));
-        const int width = fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits + 26;
+        const int width = fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits
+            + (m_reviewLines.isEmpty() ? 26 : 38);
         if (viewportMargins().left() != width) setViewportMargins(width, 0, 0, 0);
         m_gutter->setGeometry(0, viewport()->y(), width, viewport()->height());
     }
     QWidget *m_gutter;
+    QList<int> m_reviewLines;
+    int m_activeRange = -1;
+    bool m_original = false;
 };
 
 // Deliberately lexical, not a parser. No plugins or code execution.
@@ -447,12 +520,16 @@ void RemoteTextEditor::requestUpload()
         QMessageBox::NoButton, this);
     confirm.setObjectName(QStringLiteral("confirmRemoteTextUpload"));
     confirm.setTextFormat(Qt::PlainText);
+    auto *review = confirm.addButton(tr("先对比…"), QMessageBox::ActionRole);
+    review->setObjectName(QStringLiteral("reviewBeforeUpload"));
     auto *upload = confirm.addButton(tr("上传并覆盖"), QMessageBox::AcceptRole);
     auto *cancel = confirm.addButton(tr("取消"), QMessageBox::RejectRole);
     confirm.setDefaultButton(cancel);
     confirm.exec();
     if (confirm.clickedButton() != upload) {
         finishUpload(false);
+        // Returning from review must never continue a pending upload.
+        if (confirm.clickedButton() == review) compareDraft();
         return;
     }
     emit uploadRequested();
@@ -630,76 +707,176 @@ void RemoteTextEditor::compareDraft()
         m_state->setText(tr("无法对比：文本过大或包含超长行。"));
         return;
     }
-    const auto before = QStringView(m_syncedText).split(QLatin1Char('\n'));
-    const auto after = QStringView(current).split(QLatin1Char('\n'));
-    int commonHead = 0, commonTail = 0;
-    const int common = qMin(before.size(), after.size());
-    while (commonHead < common && before.at(commonHead) == after.at(commonHead)) ++commonHead;
-    while (commonHead + commonTail < common &&
-           before.at(before.size() - commonTail - 1) == after.at(after.size() - commonTail - 1))
-        ++commonTail;
+    const auto report = DraftChanges::compare(m_syncedText, current);
+    const int count = int(report.changes.size());
     QDialog preview(this);
     preview.setObjectName(QStringLiteral("remoteDraftComparison"));
     preview.setWindowTitle(tr("对比草稿 · FlpyLink"));
-    preview.resize(qBound(420, width(), 1220), qMax(340, height()));
+    preview.resize(qBound(360, width(), 1220), qMax(390, height()));
     auto *layout = new QVBoxLayout(&preview);
-    auto *note = new QLabel(current == m_syncedText ? tr("内容相同。未重新读取远程文件。")
-        : tr("第 %1 行起有变化。左侧是上次同步的本地快照，不代表远程文件当前内容。").arg(commonHead + 1), &preview);
-    note->setWordWrap(true);
-    layout->addWidget(note);
-    auto *columns = new QSplitter(preview.width() >= 700 ? Qt::Horizontal : Qt::Vertical, &preview);
-    columns->setChildrenCollapsible(false);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(10);
+    auto *bar = new QToolBar(&preview);
+    WorkspaceChrome::toolbar(bar);
+    bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bar->setIconSize(QSize(16, 16));
+    auto *position = new QLabel(bar);
+    position->setObjectName(QStringLiteral("comparisonPosition"));
+    position->setMargin(6);
+    auto font = position->font();
+    font.setWeight(QFont::DemiBold);
+    position->setFont(font);
+    position->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    bar->addWidget(position);
+    auto *previous = bar->addAction(WorkspaceIcons::icon(Glyph::Back), tr("上一处"));
+    auto *next = bar->addAction(WorkspaceIcons::icon(Glyph::Forward), tr("下一处"));
+    previous->setObjectName(QStringLiteral("previousDraftChange"));
+    next->setObjectName(QStringLiteral("nextDraftChange"));
+    previous->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F7));
+    next->setShortcut(QKeySequence(Qt::Key_F7));
+    previous->setToolTip(tr("上一处变化 (Shift+F7)"));
+    next->setToolTip(tr("下一处变化 (F7)"));
+    previous->setVisible(count > 1);
+    next->setVisible(count > 1);
+    layout->addWidget(bar);
+
+    auto *columns = new ComparisonPanes(&preview);
     layout->addWidget(columns, 1);
-    const auto panel = [&](const QString &heading, const QString &content, int count, const QColor &color) {
+    struct Pane {
+        NumberedText *view;
+        QLabel *range;
+    };
+    const auto panel = [&](const QString &heading, const QString &content, const QString &name, bool original) {
         auto *pane = new QWidget(columns);
+        pane->setAutoFillBackground(true);
+        pane->setBackgroundRole(QPalette::Base);
         auto *stack = new QVBoxLayout(pane);
-        stack->setContentsMargins(0, 0, 0, 0);
-        auto *header = new QLabel(tr("%1  ·  %2 行").arg(heading).arg(count), pane);
-        auto font = header->font();
-        font.setBold(true);
-        header->setFont(font);
-        stack->addWidget(header);
-        auto *view = new QPlainTextEdit(pane);
-        WorkspaceChrome::scrollBar(view->verticalScrollBar());
-        WorkspaceChrome::scrollBar(view->horizontalScrollBar());
+        stack->setContentsMargins(0, 0, 0, 2);
+        stack->setSpacing(4);
+        auto *header = new QHBoxLayout;
+        header->setContentsMargins(12, 8, 12, 4);
+        auto *label = new QLabel(heading, pane);
+        label->setFont(font);
+        header->addWidget(label);
+        int lines = 0;
+        for (const auto &part : report.changes)
+            lines += original ? part.original.count : part.draft.count;
+        if (lines && !report.grouped) {
+            const auto delta = original ? tr("− %1").arg(lines) : tr("+ %1").arg(lines);
+            auto *badge = new QLabel(delta, pane);
+            badge->setAccessibleName(original ? tr("减少 %1 行").arg(lines) : tr("增加 %1 行").arg(lines));
+            badge->setStyleSheet(original
+                ? QStringLiteral("padding: 2px 6px; border-radius: 5px; background: rgba(215,78,78,40);")
+                : QStringLiteral("padding: 2px 6px; border-radius: 5px; background: rgba(31,181,133,44);"));
+            header->addWidget(badge);
+        }
+        auto *range = new QLabel(pane);
+        range->setObjectName(name + QStringLiteral("Range"));
+        range->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        header->addWidget(range, 1);
+        stack->addLayout(header);
+        auto *view = new NumberedText(pane);
+        view->setObjectName(name);
         view->setAccessibleName(heading);
         view->setReadOnly(true);
-        view->setAcceptDrops(false);
-        view->setLineWrapMode(QPlainTextEdit::NoWrap);
         view->setFont(m_text->font());
         view->setPlainText(content);
-        view->setMinimumSize(120, 80);
+        view->setMinimumSize(120, 74);
+        view->setUndoRedoEnabled(false);
+        view->markReview(report, original);
+        if (content.size() <= 256 * 1024 && m_text->document()->findChild<QSyntaxHighlighter *>())
+            new ConfigColors(view);
         stack->addWidget(view, 1);
-        // Highlight the changed range (including intervening lines). A
-        // linear prefix/suffix scan avoids quadratic diff cost on 50k lines.
-        auto *doc = view->document();
-        const int end = count - commonTail;
-        if (commonHead < end) {
+        columns->addWidget(pane);
+        return Pane{view, range};
+    };
+    const auto left = panel(tr("上次同步"), m_syncedText, QStringLiteral("comparisonSnapshot"), true);
+    const auto right = panel(tr("当前草稿"), current, QStringLiteral("comparisonDraft"), false);
+
+    auto *note = new QLabel(report.grouped
+        ? tr("大幅修改已按范围合并，可能包含未改动的行。仅对比本地快照，未读取远程文件。")
+        : tr("仅对比上次同步的本地快照，未重新读取远程文件。"), &preview);
+    note->setObjectName(QStringLiteral("comparisonNote"));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &preview);
+    auto *close = buttons->button(QDialogButtonBox::Close);
+    close->setText(tr("关闭"));
+    close->setDefault(true);
+    auto *jump = buttons->addButton(tr("定位到草稿"), QDialogButtonBox::ActionRole);
+    jump->setIcon(WorkspaceIcons::icon(Glyph::Edit));
+    jump->setObjectName(QStringLiteral("locateDraftChange"));
+    jump->setAutoDefault(false);
+    jump->setVisible(count > 0);
+    DialogChrome::button(jump, true);
+    DialogChrome::button(close);
+    close->setMinimumWidth(80);
+    connect(jump, &QPushButton::clicked, &preview, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &preview, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    int index = 0;
+    const auto highlight = [&](const Pane &pane, bool original) {
+        auto *doc = pane.view->document();
+        pane.view->focusRange(index);
+        QList<QTextEdit::ExtraSelection> changes;
+        for (int i = 0; i < count; ++i) {
+            const auto part = report.changes.at(i);
+            const auto span = original ? part.original : part.draft;
+            if (i == index) {
+                QString range;
+                if (!span.count)
+                    range = span.start == doc->blockCount() ? tr("文件末尾") : tr("第 %1 行前").arg(span.start + 1);
+                else if (span.count == 1) range = tr("第 %1 行").arg(span.start + 1);
+                else range = tr("第 %1–%2 行").arg(span.start + 1).arg(span.end());
+                pane.range->setText(range);
+                pane.view->setTextCursor(lineCursor(doc, span.start));
+                pane.view->centerCursor();
+            }
+            if (!span.count) continue;
             QTextEdit::ExtraSelection change;
+            auto color = original ? QColor(221, 78, 76) : QColor(31, 181, 133);
+            color.setAlpha(i == index ? 58 : 26);
             change.format.setBackground(color);
             change.format.setProperty(QTextFormat::FullWidthSelection, true);
-            change.cursor = QTextCursor(doc->findBlockByNumber(commonHead));
-            change.cursor.setPosition(end == count ? doc->characterCount() - 1
-                                                   : doc->findBlockByNumber(end).position() - 1,
-                                      QTextCursor::KeepAnchor);
-            view->setExtraSelections({change});
+            change.cursor = lineCursor(doc, span.start);
+            // A collapsed cursor paints the full line, including blank lines.
+            // Keep a single selection for large spans rather than one per row.
+            if (span.count > 1) {
+                const int last = span.end() == doc->blockCount() ? doc->characterCount() - 1
+                    : doc->findBlockByNumber(span.end()).position() - 1;
+                change.cursor.setPosition(last, QTextCursor::KeepAnchor);
+            }
+            changes.append(change);
         }
-        const int target = current == m_syncedText ? 0 : qMin(commonHead, count - 1);
-        view->setTextCursor(QTextCursor(doc->findBlockByNumber(target)));
-        columns->addWidget(pane);
-        return view;
+        pane.view->setExtraSelections(changes);
     };
-    auto *left = panel(tr("上次同步"), m_syncedText, before.size(), QColor(221, 78, 76, 36));
-    auto *right = panel(tr("当前编辑"), current, after.size(), QColor(31, 181, 133, 38));
-    auto *close = new QDialogButtonBox(QDialogButtonBox::Close, &preview);
-    close->button(QDialogButtonBox::Close)->setText(tr("关闭"));
-    connect(close, &QDialogButtonBox::rejected, &preview, &QDialog::reject);
-    layout->addWidget(close);
+    const auto navigate = [&](int step) {
+        if (count == 0) {
+            position->setText(tr("内容相同"));
+            return;
+        }
+        index = (index + step + count) % count;
+        const auto part = report.changes.at(index);
+        const auto kind = report.grouped ? tr("变化范围")
+            : !part.original.count ? tr("新增")
+            : !part.draft.count ? tr("删除") : tr("修改");
+        position->setText(tr("%1  ·  %2 / %3").arg(kind).arg(index + 1).arg(count));
+        highlight(left, true);
+        highlight(right, false);
+    };
+    connect(previous, &QAction::triggered, &preview, [&] { navigate(-1); });
+    connect(next, &QAction::triggered, &preview, [&] { navigate(1); });
+    navigate(0);
     QTimer::singleShot(0, &preview, [left, right] {
-        left->centerCursor();
-        right->centerCursor();
+        left.view->centerCursor();
+        right.view->centerCursor();
     });
-    preview.exec();
+    if (preview.exec() == QDialog::Accepted && count && !m_busy && current == currentText()) {
+        m_text->setTextCursor(lineCursor(m_text->document(), report.changes.at(index).draft.start));
+        m_text->centerCursor();
+        m_text->setFocus();
+    }
 }
 
 void RemoteTextEditor::done(int result)

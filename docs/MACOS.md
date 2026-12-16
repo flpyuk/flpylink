@@ -50,7 +50,7 @@ It never falls back to a build with SSH or SFTP disabled.
 ### What the gate checks
 
 * A native shell and an empty output directory are required. The CTest
-  inventory has 26 shared requirements, including the draft editor, terminal
+  inventory has 27 shared requirements, including the draft editor, terminal
   preview, activity control, profile preservation and MCP pair. CTest runs
   all configured tests; the fresh JUnit report must contain every planned name
   exactly once without a disabled, skipped or failed result. The KWallet

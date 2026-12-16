@@ -16,7 +16,7 @@ from test_macos import MacMetadata
 
 class NativeSuite(unittest.TestCase):
     def test_native_test_inventory_is_explicit(self):
-        for platform, expected in (("macos", 26), ("linux", 28)):
+        for platform, expected in (("macos", 27), ("linux", 29)):
             with self.subTest(platform=platform):
                 tests = [{"name": t} for t in sorted(REQUIRED[platform])]
                 self.assertEqual(len(inventory(tests, platform)), expected)

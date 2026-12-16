@@ -59,6 +59,9 @@ contents** to merge a site into the open FTP/SFTP folder without an extra
 wrapper, deletions or an AI grant. Review excludes hidden entries and keeps
 existing files by default. The built-in file editor compares the current
 draft with the last synchronized snapshot without contacting the server.
+Press **Ctrl+Shift+D**, cycle through changed regions with **F7** and
+**Shift+F7**, and jump back to the draft. Choosing review in the upload
+prompt cancels the pending upload, so you must confirm separately.
 Use **Ctrl+Shift+M** in the manager to filter activity, take over SSH
 input or revoke a single tab’s file grant. In file tabs, AI directory
 transfers now show live counts and a stop control separate from the manual

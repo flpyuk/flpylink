@@ -54,8 +54,8 @@ Keep the same ref and checkout for verification. Append `debian13` or
 `archlinux` to `build`, `verify`, `smoke`, `upgrade` or `check` to target one.
 `check` builds, runs the required suite without skipped tests, then installs
 in fresh roots. `ci/native_tests.py` checks the CTest inventory and a new
-JUnit report against the same names. Linux has 28 requirements including
-the private SFTP worker and mock wallet; the Mac profile shares 26. The
+JUnit report against the same names. Linux has 29 requirements including
+the private SFTP worker and mock wallet; the Mac profile shares 27. The
 release gate rejects omitted, disabled, failed, skipped and duplicate cases.
 A test of a relocated `.app`-style settings layout on Linux is not a Mac run.
 

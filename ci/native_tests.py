@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = frozenset("""
     sshagent-password-sftp-isolation sshagent-private-session-reuse flpylink-mcp-live-file-tabs
     remmina-mcp-stdio flpylink-mcp-subcommand remmina-mcp-remote-operations remote-text-editor-draft
+    draft-diff-hunks
     kio-copy-list-smoke sftp-listing-animation-empty-cache remote-file-sftp-only-and-ftp-modes
     sessionwindow-groups-ssh-tabs sessionworkspace-ssh-files ssh-agent-shared-session
     terminal-preview-isolated terminal-default-is-dark terminal-keyboard-semantics
