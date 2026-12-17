@@ -1,0 +1,58 @@
+{
+  "KDE-KIO-Protocols": {
+    "flpy-ftp": {
+      "protocol": "flpy-ftp",
+      "Class": ":internet",
+      "Icon": "folder-remote",
+      "input": "none",
+      "output": "filesystem",
+      "maxInstances": 10,
+      "maxInstancesPerHost": 5,
+      "reading": true,
+      "writing": true,
+      "listing": [
+        "Name",
+        "Type",
+        "Size",
+        "Date",
+        "AccessDate",
+        "Access",
+        "Owner",
+        "Group",
+        "Link",
+        "MimeType"
+      ],
+      "deleting": true,
+      "linking": true,
+      "moving": true,
+      "makedir": true
+    },
+    "flpy-sftp": {
+      "protocol": "flpy-sftp",
+      "Class": ":internet",
+      "Icon": "folder-remote",
+      "input": "none",
+      "output": "filesystem",
+      "maxInstances": 10,
+      "maxInstancesPerHost": 5,
+      "reading": true,
+      "writing": true,
+      "listing": [
+        "Name",
+        "Type",
+        "Size",
+        "Date",
+        "AccessDate",
+        "Access",
+        "Owner",
+        "Group",
+        "Link",
+        "MimeType"
+      ],
+      "deleting": true,
+      "linking": true,
+      "moving": true,
+      "makedir": true
+    }
+  }
+}

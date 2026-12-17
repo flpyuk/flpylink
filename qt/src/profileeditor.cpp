@@ -1,4 +1,5 @@
 #include "profileeditor.h"
+#include "profileproxy.h"
 #include "protocolhelpers.h"
 #include "dialogchrome.h"
 
@@ -163,6 +164,17 @@ void ProfileEditor::buildUi(const QStringList &groups)
     m_username->setObjectName(QStringLiteral("connectionUsername"));
     m_username->setAccessibleName(tr("用户名"));
     m_form->addRow(tr("用户名"), m_username);
+    m_proxyMode = new DialogChrome::Combo(basic);
+    m_proxyMode->setObjectName(QStringLiteral("connectionProxyMode"));
+    m_proxyMode->addItem(tr("默认（沿用系统或协议设置）"), QStringLiteral(""));
+    m_proxyMode->addItem(tr("直连（不使用代理）"), QStringLiteral("direct"));
+    m_proxyMode->addItem(QStringLiteral("SOCKS5"), QStringLiteral("socks5"));
+    m_proxyMode->addItem(QStringLiteral("HTTP CONNECT"), QStringLiteral("http"));
+    m_form->addRow(tr("代理服务器"), m_proxyMode);
+    m_proxyAddress = new QLineEdit(basic);
+    m_proxyAddress->setObjectName(QStringLiteral("connectionProxyAddress"));
+    m_proxyAddress->setPlaceholderText(tr("主机:端口，例如 127.0.0.1:7897（无需认证）"));
+    m_form->addRow(tr("代理地址"), m_proxyAddress);
     m_domain = new QLineEdit(basic);
     m_form->addRow(tr("RDP 域"), m_domain);
 
@@ -328,6 +340,8 @@ void ProfileEditor::buildUi(const QStringList &groups)
     };
     connect(m_protocol, &QComboBox::currentIndexChanged, this, changeMode);
     connect(m_sshAuth, &QComboBox::currentIndexChanged, this, changeMode);
+    connect(m_proxyMode, &QComboBox::currentIndexChanged, this, &ProfileEditor::updateProtocolUi);
+    connect(m_proxyAddress, &QLineEdit::textEdited, m_fieldError, &QWidget::hide);
     connect(m_server, &QLineEdit::textEdited, m_fieldError, &QWidget::hide);
     connect(m_name, &QLineEdit::textEdited, m_fieldError, &QWidget::hide);
     connect(m_rememberKeyPassphrase, &QCheckBox::toggled, this, [this](bool remember) {
@@ -470,6 +484,10 @@ void ProfileEditor::loadFields()
 {
     m_name->setText(m_document.value(QStringLiteral("name")));
     m_server->setText(m_document.value(QStringLiteral("server")));
+    const ProfileProxy route{m_document.value(QStringLiteral("flpylink_proxy"))};
+    m_proxyMode->setCurrentIndex(route.custom() ? (route.url().scheme() == "http" ? 3 : 2)
+                                                 : (route.value.isEmpty() ? 0 : 1));
+    if (route.custom() && route.valid()) m_proxyAddress->setText(route.url().authority());
     m_username->setText(m_document.value(QStringLiteral("username")));
     m_domain->setText(m_document.value(QStringLiteral("domain")));
     m_group->setCurrentText(m_document.value(QStringLiteral("group")));
@@ -593,6 +611,11 @@ void ProfileEditor::updateProtocolUi()
     }
     m_server->setPlaceholderText(ssh ? tr("主机名或 IP，可带端口，例如 host:2222 或 [::1]:22")
                                      : tr("主机名或 IP，可带端口"));
+    const bool native = ssh || rdp || protocol == "VNC" || protocol == "FTP";
+    m_form->setRowVisible(m_proxyMode, native);
+    m_form->setRowVisible(m_proxyAddress, native && m_proxyMode->currentIndex() >= 2);
+    m_proxyCommand->setEnabled(m_proxyMode->currentIndex() == 0);
+    m_proxyCommand->setToolTip(tr("仅在代理服务器选择默认时生效"));
     m_form->setRowVisible(m_domain, rdp);
     m_form->setRowVisible(m_sshAuth, ssh);
     m_form->setRowVisible(m_password, usesPassword());
@@ -702,6 +725,14 @@ void ProfileEditor::saveProfile()
     }
     if (name.isEmpty())
         return showFieldError(m_name, tr("请给连接取一个名称。"));
+    QString proxy = m_proxyMode->currentData().toString();
+    if (m_proxyMode->currentIndex() >= 2) {
+        proxy += QStringLiteral("://") + m_proxyAddress->text().trimmed();
+        if (!ProfileProxy{proxy}.valid())
+            return showFieldError(m_proxyAddress, tr("请输入代理主机和端口（1–65535），不含协议、账号、密码或路径。"));
+    }
+    if (proxy != m_document.value(QStringLiteral("flpylink_proxy")) && !m_proxyMode->isHidden())
+        m_document.setValue(QStringLiteral("flpylink_proxy"), proxy);
     const QByteArray sftpKey = nativeSftpKey ? sftpPassphraseStorageKey(m_privateKey->text()) : QByteArray{};
 
     m_document.setValue(QStringLiteral("name"), name);

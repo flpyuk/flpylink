@@ -73,7 +73,9 @@ See [SECURITY.md](SECURITY.md) for the rules that changes in this area must pres
 
 ## Packaging boundary
 
-Release packages install the Qt executable, the sole `remmina-qt-mcp` AI bridge and the askpass helper under `/usr/libexec/remmina-qt`, with `/usr/bin/remmina-qt` and `/usr/bin/remmina-qt-mcp` launchers, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
+Arch packages expose only `/usr/bin/flpylink`. The GUI, MCP and askpass executables live together in `/usr/libexec/flpylink`. The `flpylink mcp` subcommand invokes the private MCP executable.
+
+Debian packages install the Qt executable, the sole `remmina-qt-mcp` AI bridge and the askpass helper under `/usr/libexec/remmina-qt`, with `/usr/bin/remmina-qt` and `/usr/bin/remmina-qt-mcp` launchers, application metadata, QTermWidget resources and the application-private QTermWidget shared library.
 
 The Debian 13 CI package relies on Debian 13 system Qt/KF6/KIO/QTermWidget/FreeRDP/LibVNCClient/OpenSSH libraries and tools. It conflicts with the upstream `remmina` / `remmina-common` packages because the packaged fork is intended to become the installed client rather than silently running two competing desktop entries.
 

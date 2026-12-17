@@ -1,6 +1,8 @@
 #include "preferencesdialog.h"
 #include "dialogfixture.h"
 #include <QApplication>
+#include <QCheckBox>
+#include <QSettings>
 #include <QClipboard>
 #include <QDir>
 #include <QFile>
@@ -50,6 +52,7 @@ int main(int argc, char **argv)
     if (!scratch.isValid()) return 14;
     DialogFixture::isolate(scratch);
     QApplication app(argc, argv);
+    app.setOrganizationName(QStringLiteral("FlpyLinkTest"));
     if (app.platformName() != QStringLiteral("offscreen")) return 15;
     if (argc == 1) {
         if (const int code = checkInstallLayout(scratch.filePath(QStringLiteral("linux")), false)) return code;
@@ -99,5 +102,18 @@ int main(int argc, char **argv)
     copy->click();
     if (app.clipboard()->text() != config->toPlainText() || !copy->text().contains(QStringLiteral("已复制")))
         return 4;
+    auto *access = dialog.findChild<QCheckBox *>("globalAiAccess");
+    if (!access || access->isChecked()) return 23;
+    int changed = 0;
+    QObject::connect(&dialog, &PreferencesDialog::globalAiAccessChanged, [&](bool on) { if (on) ++changed; });
+    access->click();
+    if (QSettings().value("ai/globalAccess", false).toBool()) return 24;
+    if (!QMetaObject::invokeMethod(&dialog, "savePreferences") || changed != 1) return 25;
+    PreferencesDialog reopened;
+    auto *saved = reopened.findChild<QCheckBox *>("globalAiAccess");
+    if (!saved || !saved->isChecked()) return 26;
+    saved->click();
+    if (!QMetaObject::invokeMethod(&reopened, "savePreferences") ||
+        QSettings().value("ai/globalAccess", true).toBool()) return 27;
     return 0;
 }

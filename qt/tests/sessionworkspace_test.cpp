@@ -37,6 +37,8 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QCheckBox>
+#include <QSettings>
 #include <QToolBar>
 
 // No real account, ssh executable, wallet, network or KIO worker. Consume the
@@ -376,6 +378,35 @@ int main(int argc, char **argv)
     settle();
     const auto fileId = tabInfo(1).value(QStringLiteral("tab_id")).toString();
     if (fileId.isEmpty() || fileId == sshId || files->agentFileAccessAllowed()) return 11;
+    // A user can explicitly select the server root without an available LIST.
+    SftpPageListingTest::setLocation(files, {});
+    QTimer::singleShot(40, window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto *root = dialog->findChild<QCheckBox *>("agentUseServerRoot");
+        auto *scope = dialog->findChild<QLineEdit *>("agentFileTransferLocal");
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        if (root && root->isVisible() && scope && buttons) {
+            root->click();
+            scope->setText(QStringLiteral("/"));
+            buttons->button(QDialogButtonBox::Ok)->click();
+        }
+        if (dialog->isVisible()) dialog->reject();
+    });
+    permission->trigger();
+    if (files->agentFileScope() != "/" || files->agentLocalScope() != "/" ||
+        files->hasGlobalAiAccess() || !SessionWindow::revokeTabFileAccess(fileId)) return 120;
+    SftpPageListingTest::setLocation(files, original);
+    SessionWindow::applyGlobalAiAccess(true);
+    const auto automatic = tabInfo(1);
+    if (!automatic.value("file_agent_global").toBool() ||
+        automatic.value("file_agent_remote_root") != "/" ||
+        automatic.value("file_agent_local_root") != "/" ||
+        ssh->inputOwner() != QStringLiteral("user")) return 121;
+    SessionWindow::applyGlobalAiAccess(false);
+    if (files->agentFileAccessAllowed() || !files->agentLocalScope().isEmpty()) return 122;
+    window->activateWindow();
+    settle();
     if (files->metaObject()->indexOfMethod("showFileFilter()") >= 0) {
         if (!find->isEnabled()) return 12;
         auto *table = files->findChild<QTableView *>();
@@ -592,9 +623,13 @@ int main(int argc, char **argv)
     second.name = QStringLiteral("独立环境");
     SessionWindow::openSshSession(second);
     // Even the exact same profile opened independently is never a preview source.
+    QSettings().setValue(QStringLiteral("ai/globalAccess"), true);
     SessionWindow::openSftpSession(second);
+    QSettings().setValue(QStringLiteral("ai/globalAccess"), false);
     auto *other = qobject_cast<SftpSessionPage *>(tabs->currentWidget());
-    if (!other || other == files || tabs->count() != 4 || other->agentFileAccessAllowed()) return 19;
+    if (!other || other == files || tabs->count() != 4 || !other->hasGlobalAiAccess()) return 19;
+    SessionWindow::applyGlobalAiAccess(false);
+    if (other->agentFileAccessAllowed() || !files->agentFileAccessAllowed()) return 123;
     SftpPageListingTest::seed(other);
     const auto otherId = tabInfo(tabs->currentIndex()).value(QStringLiteral("tab_id")).toString();
     if (!other->setAgentTransferScope(other->agentTransferCandidate(), scratch.filePath(QStringLiteral("upload"))))

@@ -25,6 +25,7 @@ class SessionWindow final : public QMainWindow {
 public:
     // Snapshot the real QTabWidgets in window creation order and tab order.
     static QStringList agentTabs();
+    static void applyGlobalAiAccess(bool enabled);
     static bool attachTab(const QString &tabId);
     static bool closeTabById(const QString &tabId);
     // Native UI only: this action can revoke, never create, a grant.

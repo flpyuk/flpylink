@@ -205,10 +205,22 @@ int main(int argc, char **argv)
     ProfileEditor existing(fixture.fileName(), {});
     auto *endpoint = existing.findChild<QLineEdit *>(QStringLiteral("connectionServer"));
     if (!endpoint || existing.findChild<QPushButton *>(QStringLiteral("pasteProfileAddress"))) return 25;
+    auto *mode = existing.findChild<QComboBox *>("connectionProxyMode");
+    auto *proxy = existing.findChild<QLineEdit *>("connectionProxyAddress");
+    if (!mode || !proxy || mode->currentIndex() != 0 || !proxy->isHidden()) return 50;
+    mode->setCurrentIndex(mode->findData(QStringLiteral("socks5")));
+    proxy->setText(QStringLiteral("user@host:123"));
+    QMetaObject::invokeMethod(&existing, "saveProfile");
+    if (existing.result() == QDialog::Accepted || proxy->isHidden()) return 51;
+    proxy->setText(QStringLiteral("127.0.0.1:7897"));
     endpoint->setText(QStringLiteral("[::1]:2200"));
     QMetaObject::invokeMethod(&existing, "saveProfile");
     if (existing.result() != QDialog::Accepted || !fixture.open(QIODevice::ReadOnly)) return 26;
     const auto saved = fixture.readAll();
+    if (!saved.contains("flpylink_proxy=socks5://127.0.0.1:7897")) return 52;
+    ProfileEditor reopened(fixture.fileName(), {});
+    if (reopened.findChild<QComboBox *>("connectionProxyMode")->currentData() != "socks5" ||
+        reopened.findChild<QLineEdit *>("connectionProxyAddress")->text() != "127.0.0.1:7897") return 53;
     if (!saved.contains("server=[::1]:2200") || !saved.contains("unknown_setting=keep-me")
         || !saved.contains("ssh_privatekey=/fixture/key") || !saved.contains("ssh_passphrase=.")
         || !saved.contains("remmina_qt_remember_passphrase=1") || !saved.contains("password=."))

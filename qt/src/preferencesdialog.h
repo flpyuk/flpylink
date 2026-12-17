@@ -15,6 +15,9 @@ class PreferencesDialog final : public QDialog {
 public:
     explicit PreferencesDialog(QWidget *parent = nullptr);
 
+signals:
+    void globalAiAccessChanged(bool enabled);
+
 private slots:
     void savePreferences();
     void refreshCredentialStatus();
@@ -26,6 +29,7 @@ private:
 
     PreferencesDocument m_document;
     QComboBox *m_theme = nullptr;
+    QCheckBox *m_globalAiAccess = nullptr;
     QCheckBox *m_showSearch = nullptr;
     QCheckBox *m_showToolbar = nullptr;
     QCheckBox *m_rememberView = nullptr;

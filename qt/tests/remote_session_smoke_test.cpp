@@ -30,6 +30,7 @@ int main(int argc, char **argv)
     profile.filePath = path;
     profile.name = doc.value(QStringLiteral("name"));
     profile.server = doc.value(QStringLiteral("server"));
+    profile.proxy = doc.value(QStringLiteral("flpylink_proxy"));
     profile.username = doc.value(QStringLiteral("username"));
     profile.protocol = protocol;
 

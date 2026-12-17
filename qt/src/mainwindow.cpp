@@ -1151,6 +1151,9 @@ void MainWindow::updateTray(bool enabled)
 void MainWindow::showPreferences()
 {
     PreferencesDialog dialog(this);
+#if defined(REMMINA_HAVE_KIO) && defined(REMMINA_HAVE_QTERMWIDGET)
+    connect(&dialog, &PreferencesDialog::globalAiAccessChanged, &SessionWindow::applyGlobalAiAccess);
+#endif
     if (dialog.exec() == QDialog::Accepted)
         applyPreferences();
 }

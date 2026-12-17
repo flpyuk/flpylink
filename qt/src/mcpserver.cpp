@@ -1,6 +1,7 @@
 // Local stdio MCP adapter for the FlpyLink profile and GUI-session APIs.
 // No listening socket and no credential-lookup tool: the invoking agent inherits
 // only the privileges of the desktop user who explicitly launches this process.
+#include "runtimebasename.h"
 #include "profileconnection.h"
 #include "mcpoperations.h"
 #include "agentfilelisting.h"
@@ -93,10 +94,10 @@ QJsonArray tools()
     };
     const auto tab = stringProperty(QStringLiteral("ID of the file tab from tab_list; AI file access must be enabled in that exact GUI tab."));
     const auto path = stringProperty(QStringLiteral("Remote path relative to file_agent_remote_root from this tab in tab_list. Use \".\" only when this operation supports the approved directory itself. Never pass an absolute path or URL."));
-    const auto localFile = stringProperty(QStringLiteral("Absolute file path inside the local directory explicitly approved by the desktop user for this tab."));
+    const auto localFile = stringProperty(QStringLiteral("Absolute file path inside file_agent_local_root from tab_list. An automatic grant uses / as its root."));
     const auto flag = QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}, {QStringLiteral("default"), false}};
     result.append(tool(QStringLiteral("tab_list"),
-        QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
+        QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_global (automatic root grant), file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
     const auto pageSize = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                       {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), AgentFileListing::MaxPage},
@@ -247,7 +248,7 @@ bool ensureDesktopHost()
     if (!desktopHostPresent()) {
         if (!graphicalEnvironment() || !QDBusConnection::sessionBus().isConnected()) return false;
         const QDir origin(QCoreApplication::applicationDirPath());
-        QString app = origin.filePath(QStringLiteral("remmina-qt"));
+        QString app = origin.filePath(runtimeBaseName(QCoreApplication::applicationFilePath()));
 #if defined(Q_OS_MACOS)
         if (!QFileInfo(app).isExecutable())
             app = origin.filePath(QStringLiteral("remmina-qt.app/Contents/MacOS/remmina-qt"));
@@ -635,7 +636,7 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list to select the matching FTP/SFTP tab and check its file_agent_allowed and approved root fields; use file_* only for that tab. For invalid_remote_path or invalid_local_path, check paths against those roots; do not request new grants for typos. desktop_unavailable is not a missing file grant. If a tool is missing, check tools/list and match GUI/helper releases; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in the matching tab. If already granted, use Review or change (AI 传输已授权 · 查看或更改…) to review the scope. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not a way to continue after a live-tab grant is denied. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list to select the matching FTP/SFTP tab and check its file_agent_allowed and approved root fields; use file_* only for that tab. For invalid_remote_path or invalid_local_path, check paths against those roots; do not request new grants for typos. desktop_unavailable is not a missing file grant. If a tool is missing, check tools/list and match GUI/helper releases; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in the matching tab. Global AI access automatically grants both roots (/) for open and new file tabs unless revoked. Use existing grants without asking again. For manual grants, use Review or change (AI 传输已授权 · 查看或更改…) to review the scope. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not a way to continue after a live-tab grant is denied. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("FlpyLink")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {
@@ -684,7 +685,7 @@ int main(int argc, char **argv)
 #if defined(Q_OS_MACOS)
     FlpyMacRuntime::prepare();
 #endif
-    app.setApplicationName(QStringLiteral("remmina-qt-mcp"));
+    app.setApplicationName(runtimeBaseName(app.applicationFilePath()) + QStringLiteral("-mcp"));
 #ifdef REMMINA_QT_VERSION
     app.setApplicationVersion(QStringLiteral(REMMINA_QT_VERSION));
 #else

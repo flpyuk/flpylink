@@ -225,13 +225,20 @@ if(REMMINA_KIO_ENABLED)
         set_target_properties(flpylink-sftp-auth PROPERTIES PREFIX ""
             LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/kf6/kio")
         install(TARGETS flpylink-sftp-auth LIBRARY DESTINATION "${FLPYLINK_HELPER_INSTALL_DIR}/kf6/kio")
-        add_dependencies(remmina-qt flpylink-sftp-auth)
+        pkg_check_modules(ROUTED_FILES REQUIRED IMPORTED_TARGET libcurl libssh)
+        add_library(flpylink-routed-files MODULE src/routedfileworker.cpp src/routedfileworker.json)
+        target_include_directories(flpylink-routed-files PRIVATE ${REMMINA_KIO_INCLUDES})
+        target_link_libraries(flpylink-routed-files PRIVATE Qt6::Core Qt6::Network PkgConfig::ROUTED_FILES ${REMMINA_KIO_LIBS})
+        set_target_properties(flpylink-routed-files PROPERTIES PREFIX ""
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/kf6/kio")
+        install(TARGETS flpylink-routed-files LIBRARY DESTINATION "${FLPYLINK_HELPER_INSTALL_DIR}/kf6/kio")
+        add_dependencies(remmina-qt flpylink-sftp-auth flpylink-routed-files)
         if(BUILD_TESTING)
             add_executable(sftp-auth-scope-test tests/sftp_auth_scope_test.cpp
                 src/privateagent.cpp src/privateagent.h)
             target_include_directories(sftp-auth-scope-test PRIVATE src ${REMMINA_KIO_INCLUDES})
             target_link_libraries(sftp-auth-scope-test PRIVATE Qt6::Core Qt6::Network ${REMMINA_KIO_LIBS})
-            add_dependencies(sftp-auth-scope-test flpylink-sftp-auth)
+            add_dependencies(sftp-auth-scope-test flpylink-sftp-auth flpylink-routed-files)
             add_test(NAME sftp-separate-auth-workers COMMAND sftp-auth-scope-test)
         endif()
     endif()
@@ -282,7 +289,7 @@ if(REMMINA_KIO_ENABLED)
         target_link_libraries(sftp-listing-ui-test PRIVATE flpylink-text-editor
             Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network ${REMMINA_KIO_LIBS})
         if(TARGET flpylink-sftp-auth)
-            add_dependencies(sftp-listing-ui-test flpylink-sftp-auth)
+            add_dependencies(sftp-listing-ui-test flpylink-sftp-auth flpylink-routed-files)
         endif()
         add_test(NAME sftp-listing-animation-empty-cache COMMAND sftp-listing-ui-test)
         set_tests_properties(sftp-listing-animation-empty-cache PROPERTIES
@@ -659,6 +666,11 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;REMMINA_CREDENTIAL_BACKEND=kwallet" TIMEOUT 12)
 endif()
 
+if(REMMINA_RDP_ENABLED OR REMMINA_VNC_ENABLED)
+    find_package(CURL REQUIRED)
+    target_link_libraries(remmina-qt PRIVATE CURL::libcurl)
+endif()
+
 if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
     add_executable(remote-session-smoke-test
         tests/remote_session_smoke_test.cpp
@@ -667,7 +679,7 @@ if(BUILD_TESTING AND REMMINA_RDP_ENABLED AND REMMINA_VNC_ENABLED)
         src/protocolhelpers.cpp src/protocolhelpers.h
         src/profiledocument.cpp src/profiledocument.h)
     target_include_directories(remote-session-smoke-test PRIVATE src)
-    target_link_libraries(remote-session-smoke-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    target_link_libraries(remote-session-smoke-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets CURL::libcurl)
     if(EXISTS "${REMMINA_FREERDP_DEPS}/include/freerdp3/freerdp/freerdp.h")
         target_include_directories(remote-session-smoke-test PRIVATE
             "${REMMINA_FREERDP_DEPS}/include/freerdp3"

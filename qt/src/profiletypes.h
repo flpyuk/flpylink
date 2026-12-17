@@ -19,4 +19,5 @@ struct RemminaProfile {
     bool sshForwardX11 = false;
     bool sshTunnelEnabled = false;
     QString lastUsed;
+    QString proxy;
 };

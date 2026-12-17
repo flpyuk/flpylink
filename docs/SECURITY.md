@@ -69,6 +69,10 @@ can be coarse, a file can change after the check, and no server lock or
 content hash is taken. A stop does not roll back files already written.
 The MCP upload contract remains separate and can include hidden files.
 
+## Profile proxy settings on Linux
+
+The optional `flpylink_proxy` field stores only a route (`direct`, `socks5://host:port` or `http://host:port`). An empty field preserves existing behavior, including legacy SSH ProxyCommand settings. Explicit routes override that command. SSH tunnels use socat. The application-private KIO worker isolates explicit file routes by tab and authentication context and requires a trusted SFTP host key before authentication. Plain FTP remains unencrypted through a proxy. Use only a trusted proxy.
+
 ## SFTP
 
 If a native SFTP profile is in private-key mode without a path, FlpyLink asks the user to select the local key before contacting the server. It does not evaluate arbitrary SSH config commands or search the account's keys for an unlockable one. If selected, the app saves only the chosen path to the connection profile after successful local key unlock; canceling either dialog leaves the profile unchanged. Users can keep a selection limited to one tab.
@@ -81,7 +85,7 @@ SFTP no longer starts SSHFS or offers remote drag-out. Real local files are crea
 
 On Linux, SFTP uses separate KIO worker pools for desktop-agent, password/
 keyboard-interactive and normal private-key operation. The application-local
-KIO plugin under `libexec/remmina-qt/kf6/kio` selects the worker environment
+KIO plugin in `kf6/kio` beside the GUI executable selects the worker environment
 before handing its channel to the distribution's SFTP plugin. It does not
 install a system protocol handler. The desktop socket link exists only in
 the GUI agent's private runtime directory. A missing socket does not cause

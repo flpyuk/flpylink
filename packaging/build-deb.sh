@@ -59,7 +59,7 @@ if ((${#elf_files[@]})); then
   for file in "${elf_files[@]}"; do args+=("-e$file"); done
   shlib_line="$(cd "$work" && dpkg-shlibdeps --ignore-missing-info -l"$stage/usr/libexec/remmina-qt" -O "${args[@]}" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
 fi
-manual_deps="kio6, kio-extras, qtermwidget-data, openssh-client, lftp, systemd, util-linux"
+manual_deps="kio6, kio-extras, qtermwidget-data, openssh-client, socat, lftp, systemd, util-linux"
 depends="$manual_deps"
 [[ -n "$shlib_line" ]] && depends="$shlib_line, $manual_deps"
 depends="$(printf '%s\n' "$depends" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | awk 'NF && !seen[$0]++ { if (n++) printf ", "; printf "%s", $0 } END { print "" }')"

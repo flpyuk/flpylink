@@ -5,7 +5,10 @@ secret=remmina-qt-test-password
 profile_dir="${XDG_DATA_HOME:-$HOME/.local/share}/remmina"
 rdp="$profile_dir/remmina-qt-test-rdp.remmina"
 vnc="$profile_dir/remmina-qt-test-vnc.remmina"
-askpass="${REMMINA_QT_ASKPASS:-/usr/libexec/remmina-qt/remmina-qt-askpass}"
+askpass="${REMMINA_QT_ASKPASS:-/usr/libexec/flpylink/flpylink-askpass}"
+if [[ -z ${REMMINA_QT_ASKPASS:-} && ! -x "$askpass" ]]; then
+  askpass=/usr/libexec/remmina-qt/remmina-qt-askpass
+fi
 
 if [[ ! -x "$askpass" ]]; then
   repo="$(cd "$(dirname "$0")/../.." && pwd)"

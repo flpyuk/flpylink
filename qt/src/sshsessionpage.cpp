@@ -1,4 +1,5 @@
 #include "sshsessionpage.h"
+#include "profileproxy.h"
 #include "sshdirectoryreport.h"
 #include "protocolhelpers.h"
 #include "sshagentenvironment.h"
@@ -470,8 +471,9 @@ QStringList SshSessionPage::sshArguments() const
         args << QStringLiteral("-X");
     if (m_profile.sshStrictHostKeyCheck)
         args << QStringLiteral("-o") << QStringLiteral("StrictHostKeyChecking=yes");
-    if (!m_profile.sshProxyCommand.trimmed().isEmpty())
-        args << QStringLiteral("-o") << (QStringLiteral("ProxyCommand=") + m_profile.sshProxyCommand.trimmed());
+    const auto proxy = ProfileProxy{m_profile.proxy}.sshCommand(m_profile.server, m_profile.sshProxyCommand);
+    if (!proxy.isEmpty())
+        args << QStringLiteral("-o") << (QStringLiteral("ProxyCommand=") + proxy);
     if (m_profile.sshAuth == 1 && !m_profile.sshPrivateKey.trimmed().isEmpty()) {
         args << QStringLiteral("-i") << m_profile.sshPrivateKey.trimmed();
         if (RemminaQtSshAgent::hasPrivateAgent()) {

@@ -19,6 +19,7 @@ Its goal is to keep Remmina's mature profile format and credential storage while
 - MCP-only AI integration (`flpylink mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
 - Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
 - Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.
+- If FTP login succeeds but the directory data connection stalls, FlpyLink can use a saved login to browse servers supporting Unix-style `STAT -la` over the control connection. Refresh retries the normal listing. Uploads and downloads still require a working data connection.
 - Remmina-compatible groups and `labels=` tags.
 - Existing Remmina Secret Service credentials are reused without writing passwords into profile files.
 ## Protocol status
@@ -43,7 +44,7 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 - keep session grouping preferences such as `tab_mode`;
 - move user-facing windows, terminals and file management to Qt/KDE;
 - retire the GTK backend only after native protocol pages are ready.
-## 0.21.0 source candidate
+## What’s new in 0.21.0
 
 In a blank SSH / SFTP profile click **Paste address** to fill out a connection
 from `dev@example.org:2222` or `sftp://dev@example.org`. This does not save
@@ -64,10 +65,12 @@ Press **Ctrl+Shift+D**, cycle through changed regions with **F7** and
 prompt cancels the pending upload, so you must confirm separately.
 When a conflict is detected you can compare the freshly read server copy
 with your draft instead of overwriting unseen changes.
+In **Settings → AI / MCP**, the optional global access switch grants local and remote `/` to all current and future FTP/SFTP tabs. It defaults to off. You can also [grant either root on one tab](docs/MCP.md#approving-live-ftpsftp-transfers).
+
 Use **Ctrl+Shift+M** in the manager to filter activity, take over SSH
 input or revoke a single tab’s file grant. In file tabs, AI directory
 transfers now show live counts and a stop control separate from the manual
-queue. See [candidate notes and shortcuts](docs/releases/v0.21.0.md) before upgrading.
+queue. See [release notes and shortcuts](docs/releases/v0.21.0.md) before upgrading.
 These features may be newer than the latest published release.
 
 ## Highlights
@@ -82,6 +85,12 @@ These features may be newer than the latest published release.
 - **Transfer queue** with size, transferred bytes, live speed, ETA, progress, pause/resume/cancel and a resizable pane.
 - **Unified SSH Session Manager** with background terminals, shared session IDs across MCP clients, terminal attachment and human input takeover. Temporary SSH/SCP activity is listed separately.
 - **Single-instance + tray integration** for Plasma desktop use.
+
+## Per-profile proxies on Linux
+
+Edit an SSH, SFTP, FTP, RDP or VNC profile and choose a proxy in the basic settings. Default preserves the existing connection behavior. Direct bypasses the system proxy. SOCKS5 and HTTP CONNECT accept a `host:port` endpoint without proxy authentication. Reopen the session to apply changes.
+
+FTP uses the same route for control and passive data connections. For direct or proxied SFTP, use the actual hostname and verify the host key in `~/.ssh/known_hosts` first. These explicit modes skip SSH configuration aliases.
 
 ## AI integration (MCP only)
 

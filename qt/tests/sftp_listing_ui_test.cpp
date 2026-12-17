@@ -775,6 +775,7 @@ int main(int argc, char **argv)
         remote.protocol = QString::fromLocal8Bit(argv[1]);
         remote.server = QString::fromLocal8Bit(argv[2]);
         remote.username = QString::fromLocal8Bit(argv[3]);
+        remote.proxy = qEnvironmentVariable("FLPYLINK_TEST_PROXY");
         remote.sshAuth = 2;  // isolated loopback runner provides an ephemeral ssh-agent
         const QString root = QString::fromLocal8Bit(argv[4]);
 #ifdef Q_OS_LINUX
@@ -819,7 +820,6 @@ int main(int argc, char **argv)
         QUrl other = remoteRoot;
         other.setPath(other.path() + QStringLiteral("/not-confirmed"));
         if (live.setAgentTransferScope(other, scratch.path()) ||
-            live.setAgentTransferScope(remoteRoot, QStringLiteral("/")) ||
             live.setAgentTransferScope(remoteRoot, QDir::homePath()) ||
             live.agentFileAccessAllowed() || !live.agentLocalScope().isEmpty()) return 54;
         if (!manualReviewWorkflow(app, live, scratch.filePath(QStringLiteral("manual-source")), remoteRoot))
@@ -1259,7 +1259,9 @@ int main(int argc, char **argv)
     const auto get = QStringLiteral("file_download");
     const auto reason = QStringLiteral("reason_code");
     if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, out}}).value(reason) != QStringLiteral("local_access_off")) return 46;
-    if (page.setAgentLocalScope(QStringLiteral("/")) || !page.setAgentLocalScope(localRoot)) return 47;
+    if (!page.setAgentLocalScope(QStringLiteral("/")) ||
+        !run(get, {{path, QStringLiteral("fixture.txt")}, {local, out}, {"preview", true}}).value(ok).toBool() ||
+        !page.setAgentLocalScope(localRoot)) return 47;
     const auto outside = scratch.filePath(QStringLiteral("outside-local.txt"));
     if (run(get, {{path, QStringLiteral("fixture.txt")}, {local, outside}}).value(reason) != QStringLiteral("invalid_local_path")) return 48;
     const auto linkedParent = localRoot + QStringLiteral("/escape");

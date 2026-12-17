@@ -1,4 +1,6 @@
 #include "rdpsessionpage.h"
+#include "proxysocket.h"
+#include <freerdp/transport_io.h>
 #include "profiledocument.h"
 #include "protocolhelpers.h"
 
@@ -117,7 +119,7 @@ public:
         : m_page(page), m_host(std::move(host)), m_port(port),
           m_username(std::move(username)), m_domain(std::move(domain)),
           m_password(std::move(password)), m_resolution(resolution),
-          m_ignoreCertificate(ignoreCertificate) {}
+          m_ignoreCertificate(ignoreCertificate), m_proxy{page->profile().proxy} {}
 
 public slots:
     void run()
@@ -213,6 +215,29 @@ public slots:
         const QByteArray domain = m_domain.toUtf8();
         freerdp_settings_set_string(settings, FreeRDP_ServerHostname, host.constData());
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, m_port);
+        if (!m_proxy.value.isEmpty()) {
+            // FreeRDP's built-in proxy honors NO_PROXY even when a profile
+            // explicitly requests a tunnel. Override only this context's TCP
+            // connection and let FreeRDP handle the original TLS peer.
+            const auto *defaults = freerdp_get_io_callbacks(instance->context);
+            rdpTransportIo io = defaults ? *defaults : rdpTransportIo{};
+            if (m_proxy.custom()) {
+                io.TCPConnect = [](rdpContext *context, rdpSettings *, const char *target,
+                                   int port, DWORD timeout) -> int {
+                    auto *self = reinterpret_cast<QtRdpContext *>(context)->worker;
+                    return self->m_tunnel.open(self->m_proxy, QString::fromUtf8(target), port,
+                                               timeout > 0 && timeout < 12000 ? timeout : 12000);
+                };
+            }
+            if (!m_proxy.valid() || !defaults ||
+                !freerdp_settings_set_uint32(settings, FreeRDP_ProxyType, PROXY_TYPE_IGNORE) ||
+                (m_proxy.custom() && !freerdp_set_io_callbacks(instance->context, &io))) {
+                emit failed(tr("无法设置 RDP 代理服务器"));
+                cleanup();
+                emit finished();
+                return;
+            }
+        }
         if (!username.isEmpty()) freerdp_settings_set_string(settings, FreeRDP_Username, username.constData());
         if (!domain.isEmpty()) freerdp_settings_set_string(settings, FreeRDP_Domain, domain.constData());
         if (!m_password.isEmpty()) {
@@ -326,6 +351,8 @@ private:
     QByteArray m_password;
     QSize m_resolution;
     bool m_ignoreCertificate = false;
+    ProfileProxy m_proxy;
+    ProxySocket m_tunnel;
     std::atomic_bool m_stop{false};
     QMutex m_ioMutex;
     freerdp *m_instance = nullptr;

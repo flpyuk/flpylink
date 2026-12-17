@@ -1,7 +1,7 @@
 pkgbase = flpylink
 	pkgdesc = FlpyLink, a remote workspace for people and agents
 	pkgver = 0.21.0
-	pkgrel = 1
+	pkgrel = 3
 	url = https://github.com/flpyuk/flpylink
 	arch = x86_64
 	license = GPL-2.0-or-later
@@ -19,6 +19,9 @@ pkgbase = flpylink
 	depends = libsecret
 	depends = glib2
 	depends = openssh
+	depends = socat>=1.8.0.0
+	depends = curl
+	depends = libssh
 	depends = lftp
 	depends = systemd
 	depends = util-linux

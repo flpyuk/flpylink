@@ -1,4 +1,5 @@
 #include "vncsessionpage.h"
+#include "proxysocket.h"
 #include "protocolhelpers.h"
 
 #include <rfb/rfbclient.h>
@@ -64,8 +65,8 @@ uint32_t qtKeyToKeysym(QKeyEvent *event)
 class VncWorker final : public QObject {
     Q_OBJECT
 public:
-    VncWorker(QString host, quint16 port, QByteArray password)
-        : m_host(std::move(host)), m_port(port), m_password(std::move(password)) {}
+    VncWorker(QString host, quint16 port, QByteArray password, QString proxy)
+        : m_host(std::move(host)), m_port(port), m_password(std::move(password)), m_proxy{std::move(proxy)} {}
 
 public slots:
     void run()
@@ -103,9 +104,21 @@ public slots:
         QByteArray program("remmina-qt-vnc");
         char *argv[] = {program.data(), endpoint.data(), nullptr};
         int argc = 2;
+        ProxySocket tunnel;
+        if (m_proxy.custom()) {
+            client->sock = tunnel.open(m_proxy, m_host, m_port);
+            if (client->sock == RFB_INVALID_SOCKET) {
+                emit failed(tr("无法通过指定代理连接 VNC 服务器"));
+                cleanup();
+                emit finished();
+                return;
+            }
+            client->listenSpecified = TRUE;
+        }
         if (!rfbInitClient(client, &argc, argv)) {
+            // rfbInitClient consumes and frees the client on failure.
+            m_client = nullptr;
             emit failed(tr("VNC 连接或身份验证失败"));
-            cleanup();
             emit finished();
             return;
         }
@@ -166,6 +179,7 @@ private:
     QString m_host;
     quint16 m_port = 5900;
     QByteArray m_password;
+    ProfileProxy m_proxy;
     std::atomic_bool m_stop{false};
     QMutex m_ioMutex;
     rfbClient *m_client = nullptr;
@@ -285,7 +299,7 @@ void VncSessionPage::startConnection()
     }
     const QByteArray password = lookupProfileSecret(m_profile.filePath);
     m_thread = new QThread(this);
-    m_worker = new VncWorker(endpoint.host, endpoint.port, password);
+    m_worker = new VncWorker(endpoint.host, endpoint.port, password, m_profile.proxy);
     m_worker->moveToThread(m_thread);
 
     connect(m_thread, &QThread::started, m_worker, &VncWorker::run);

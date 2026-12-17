@@ -1,6 +1,6 @@
 # Release policy
 
-See [0.21.0 candidate notes](releases/v0.21.0.md). A branch, a local
+See [0.21.0 release notes](releases/v0.21.0.md). A branch, a local
 candidate, a workflow artifact and a public release are different things.
 
 ## Version and channel
@@ -141,8 +141,8 @@ The Linux SFTP fixture also starts the GUI's private agent. It keeps two tabs
 on the same server open concurrently and verifies that the server accepted
 the distinct temporary keys for the desktop-agent and private-key profiles.
 The release suite requires the app-local KIO auth plugin and the system
-SFTP worker. Verify the installed plugin under `usr/libexec/remmina-qt/kf6/kio`,
-not the system-wide Qt plugin directory.
+SFTP worker. Verify the installed plugin in the private `kf6/kio` directory under
+`/usr/libexec/flpylink` on Arch or `/usr/libexec/remmina-qt` on Debian.
 
 Both tests exercise a manual review before any AI grant: cancellation, a
 changed source, skip-existing, explicit overwrite and hidden-file exclusion.
@@ -158,8 +158,9 @@ The Linux workflow requires both builds, both clean installs and both upgrades.
 Download **one** `flpylink-linux-candidate` artifact, not per-platform packages
 from different runs. For offline review, compare `source_commit` in
 `release-manifest.json` with the reviewed Git commit. Verify the SHA-256 values.
-The install-time record is `/usr/libexec/remmina-qt/flpylink-source.txt`:
-some minimal Arch roots intentionally omit `/usr/share/doc`. Build records
+The install-time record is `/usr/libexec/flpylink/flpylink-source.txt` on Arch
+and `/usr/libexec/remmina-qt/flpylink-source.txt` on Debian. Some minimal
+Arch roots intentionally omit `/usr/share/doc`. Build records
 (`*.build.json`) remain internal. Six release files are allowed: the two
 packages, one checksum per package, `release-manifest.json` and `SHA256SUMS`.
 Mixed commits, wrong versions, linked files, stale artifacts, malformed hashes

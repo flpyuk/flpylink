@@ -6,23 +6,28 @@ tests="$(cd "$(dirname "$0")" && pwd)"
 root="$(realpath "${1:?expected an install root or /}")"
 prefix="${root%/}/usr"
 bin="$prefix/bin"
-lib="$prefix/libexec/remmina-qt"
+base=remmina-qt
+if [[ -d "$prefix/libexec/flpylink" ]]; then base=flpylink; fi
+lib="$prefix/libexec/$base"
 desktop="$prefix/share/applications/uk.flpy.FlpyLink.desktop"
 version="$(sed -n 's/^project(RemminaQtShell VERSION \([^ ]*\).*/\1/p' "$tests/../CMakeLists.txt")"
 if [[ ${FLPYLINK_PREVIEW_NUMBER:-0} != 0 ]]; then version+="-rc.$FLPYLINK_PREVIEW_NUMBER"; fi
 fail() { echo "Package verification failed: $*" >&2; exit 1; }
 
-for name in flpylink remmina-qt remmina-qt-mcp; do
-    target="$lib/remmina-qt"
-    if [[ "$name" == remmina-qt-mcp ]]; then target="$lib/remmina-qt-mcp"; fi
-    [[ -x "$bin/$name" && "$bin/$name" -ef "$target" ]] || fail "$name launcher"
+[[ -x "$bin/flpylink" && "$bin/flpylink" -ef "$lib/$base" ]] || fail "flpylink launcher"
+for name in remmina-qt remmina-qt-mcp; do
+    if [[ $base == flpylink ]]; then
+        [[ ! -e "$bin/$name" && ! -L "$bin/$name" ]] || fail "obsolete $name launcher"
+    else
+        [[ -x "$bin/$name" && "$bin/$name" -ef "$lib/$name" ]] || fail "$name launcher"
+    fi
 done
 [[ ! -e "$bin/flpylink-mcp" && ! -L "$bin/flpylink-mcp" ]] || fail "obsolete flpylink-mcp alias"
 grep -Fxq 'Exec=flpylink %u' "$desktop" || fail "desktop launcher"
 grep -Fxq 'Icon=uk.flpy.FlpyLink' "$desktop" || fail "desktop icon name"
 [[ -s "$prefix/share/icons/hicolor/scalable/apps/uk.flpy.FlpyLink.svg" ]] || fail "missing icon"
-for elf in "$lib/remmina-qt" "$lib/remmina-qt-mcp" "$lib/remmina-qt-askpass" \
-           "$lib/kf6/kio/flpylink-sftp-auth.so"; do
+for elf in "$lib/$base" "$lib/$base-mcp" "$lib/$base-askpass" \
+           "$lib/kf6/kio/flpylink-sftp-auth.so" "$lib/kf6/kio/flpylink-routed-files.so"; do
     deps="$(LC_ALL=C ldd "$elf")" || fail "cannot inspect $elf"
     if [[ "$deps" == *"not found"* ]]; then fail "$elf: $deps"; fi
 done
@@ -45,7 +50,7 @@ sys.exit(Path(sys.argv[1]).read_bytes() != sys.stdin.buffer.read())' \
 fi
 export FLPYLINK_PACKAGE_VERSION="$version"
 python3 "$tests/mcp_stdio_test.py" "$bin/flpylink" mcp
-python3 "$tests/mcp_stdio_test.py" "$bin/remmina-qt-mcp"
+python3 "$tests/mcp_stdio_test.py" "$lib/$base-mcp"
 # Exercise the packaged executable pair, not the build directory. Never attach
 # to a real desktop, activate its wallet, or contact a remote SSH endpoint.
 command -v dbus-send >/dev/null || fail "install dbus-send for the hidden-host and attach test"

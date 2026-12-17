@@ -1,4 +1,5 @@
 #include "profileconnection.h"
+#include "profileproxy.h"
 #include "sshagentenvironment.h"
 
 #include <QCoreApplication>
@@ -49,6 +50,18 @@ int main(int argc, char **argv)
     if (sshEnvironmentForProfile(profile).value(key) != QStringLiteral("/test/private")) return 13;
     RemminaQtSshAgent::uninstallPrivateAgent();
 
+    profile.sshProxyCommand = "old-command";
+    profile.proxy = "direct";
+    if (!sshArgumentsForProfile(profile).contains("ProxyCommand=none")) return 14;
+    profile.proxy = "socks5://127.0.0.1:1080";
+    if (!scpArgumentsForProfile(profile).join(' ').contains("SOCKS5-CONNECT:127.0.0.1:1080:example.invalid:2222")) return 15;
+    profile.proxy = "http://proxy.example:3128";
+    if (!sshArgumentsForProfile(profile).join(' ').contains("PROXY:proxy.example:example.invalid:2222,proxyport=3128")) return 16;
+    for (const auto *invalid : {"http://user:pw@host:80", "http://proxy:0", "http://proxy:80/path",
+                                "socks5://proxy:1080?test", "http://proxy", "http://host:80;false"}) {
+        profile.proxy = QString::fromLatin1(invalid);
+        if (ProfileProxy{profile.proxy}.valid() || !sshArgumentsForProfile(profile).contains("ProxyCommand=false")) return 17;
+    }
     profile.protocol = QStringLiteral("RDP");
     if (profileSupportsSsh(profile)) return 10;
     return 0;

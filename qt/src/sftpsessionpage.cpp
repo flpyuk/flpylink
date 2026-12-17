@@ -1,4 +1,5 @@
 #include "sftpsessionpage.h"
+#include "ftpstatjob.h"
 #include "agenttransfercard.h"
 #include "sshdirectoryreport.h"
 #include "remotetexteditor.h"
@@ -452,7 +453,7 @@ private:
 } // namespace
 
 SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
-    : QWidget(parent), m_profile(profile)
+    : QWidget(parent), m_profile(profile), m_routeScope(QUuid::createUuid().toString(QUuid::Id128))
 {
 #ifndef Q_OS_LINUX
     // Linux scopes the agent per KIO worker, not process-wide.
@@ -1044,7 +1045,7 @@ QUrl SftpSessionPage::authenticatedUrl(const QUrl &url) const
         result.setUserName(m_profile.username);
     const QByteArray password = savedPassword();
     if (!password.isEmpty()) result.setPassword(QString::fromUtf8(password));
-    return SftpAuthScope::workerUrl(result, m_profile.sshAuth, RemminaQtSshAgent::hasPrivateAgent());
+    return SftpAuthScope::workerUrl(result, m_profile.sshAuth, RemminaQtSshAgent::hasPrivateAgent(), m_profile.proxy, m_routeScope);
 }
 
 void SftpSessionPage::setStatus(const QString &status)
@@ -1274,7 +1275,9 @@ void SftpSessionPage::loadUrl(const QUrl &url, bool addHistory)
         m_listingJob.clear();
         previous->kill(KJob::Quietly);
     }
-    if (m_currentUrl != clean) m_filterAction->setChecked(false);
+    // Refresh and Retry should probe the normal data connection again.
+    if (m_currentUrl == clean) m_preferFtpStat = false;
+    else m_filterAction->setChecked(false);
     m_currentUrl = clean;
     m_address->setText(m_homeUrl.isValid() && m_currentUrl == m_homeUrl
         ? QStringLiteral("~/")
@@ -1666,9 +1669,56 @@ void SftpSessionPage::requestDirectoryListing()
     beginDirectoryListing(m_listingGeneration);
 }
 
+bool SftpSessionPage::tryFtpStatListing(quint64 generation)
+{
+    // Do not forward a saved login across a redirect, or discard a partial LIST.
+    if (!isFtpProtocol() || m_cachedPassword.isEmpty() || !m_receivedDirectoryEntries.isEmpty() ||
+        m_currentUrl.adjusted(QUrl::RemovePath) != profileUrl(m_profile)) return false;
+
+    auto *job = new FtpStatJob(m_currentUrl, m_cachedPassword, this, m_profile.proxy);
+    m_listingJob = job;
+    setStatus(m_preferFtpStat ? tr("正在通过 FTP 控制连接读取目录…")
+                              : tr("FTP 目录读取失败，正在通过控制连接重试…"));
+    connect(job, &KJob::result, this, [this, job, generation] {
+        if (generation != m_listingGeneration || m_listingJob != job) return;
+        m_listingJob.clear();
+        m_preferFtpStat = !job->error();
+        if (job->error()) {
+            showListingFailure(tr("无法通过 FTP 控制连接读取目录。请重试并检查被动模式端口和网络代理。"));
+            return;
+        }
+        if (m_currentUrl.path().isEmpty()) {
+            m_currentUrl.setPath(job->directory);
+            m_homeUrl = m_currentUrl;
+            m_address->setText(QStringLiteral("~/"));
+        }
+        // PWD/CWD and a complete STAT response established this directory.
+        // Allow explicit grants, but keep these rows out of the KIO cache.
+        m_verifiedListing = m_currentUrl;
+        m_model->removeRows(0, m_model->rowCount());
+        m_showingCachedDirectory = false;
+        QVector<DirectoryEntry> entries;
+        for (const auto &item : job->items)
+            entries.append({item.name, item.directory, item.size, 0, -1, item.link, false});
+        appendDirectoryEntries(entries);
+        m_view->setSortingEnabled(true);
+        updateClipboardVisuals();
+        setListingLoading(false);
+        const auto note = tr("FTP 已通过控制连接列出 %1 个项目。上传和下载仍需数据连接，请检查被动模式端口和网络代理。")
+                              .arg(entries.size());
+        m_listingNoticeText->setText(note);
+        m_listingNotice->show();
+        setStatus(note);
+        updateActions();
+    });
+    job->start();
+    return true;
+}
+
 void SftpSessionPage::beginDirectoryListing(quint64 generation)
 {
     if (generation != m_listingGeneration) return;
+    if (m_preferFtpStat && tryFtpStatListing(generation)) return;
     const QUrl requested = m_currentUrl;
     const QString requestKey = requested.toString(QUrl::RemovePassword);
     auto *job = KIO::listDir(
@@ -1681,7 +1731,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         if (generation != m_listingGeneration || m_listingJob != job) return;
         m_listingJob.clear();
         job->kill(KJob::Quietly);
-        showListingFailure(tr("远程目录刷新超时"));
+        if (!tryFtpStatListing(generation)) showListingFailure(tr("远程目录刷新超时"));
     });
     connect(job, &KIO::ListJob::redirection, this,
             [this, job, generation](KIO::Job *, const QUrl &redirected) {
@@ -1734,7 +1784,13 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
         if (generation != m_listingGeneration || m_listingJob != job) return;
         m_listingJob.clear();
         if (finished->error()) {
-            showListingFailure(tr("读取失败：%1").arg(listingErrorHint(finished->error())));
+            // The FTP worker can report a stalled data socket as ERR_UNKNOWN.
+            if ((finished->error() == KIO::ERR_SERVER_TIMEOUT || finished->error() == KIO::ERR_UNKNOWN ||
+                 finished->error() == KIO::ERR_CANNOT_READ) && tryFtpStatListing(generation)) return;
+            if (finished->error() == KIO::ERR_ACCESS_DENIED && !isFtpProtocol() && !m_profile.proxy.isEmpty())
+                showListingFailure(tr("SFTP 访问被拒绝，请检查目录权限和 ~/.ssh/known_hosts 中的主机密钥。"));
+            else
+                showListingFailure(tr("读取失败：%1").arg(listingErrorHint(finished->error())));
             return;
         }
         if (m_showingCachedDirectory) {
@@ -3245,23 +3301,24 @@ void SftpSessionPage::stopAgentFileJobs()
 }
 
 namespace {
-QString approvedLocalRoot(const QString &directory)
+QString approvedLocalRoot(const QString &directory, bool allowRoot = false)
 {
     const QFileInfo dir(directory);
     const QString canonical = dir.canonicalFilePath();
     if (directory.contains(QChar::Null) || !dir.isAbsolute() || !dir.isDir() ||
         canonical.isEmpty() || canonical != QDir::cleanPath(directory) ||
-        QDir(canonical).isRoot() || canonical == QFileInfo(QDir::homePath()).canonicalFilePath()) return {};
+        (!allowRoot && QDir(canonical).isRoot()) || canonical == QFileInfo(QDir::homePath()).canonicalFilePath()) return {};
     return canonical;
 }
 }
 
 bool SftpSessionPage::setAgentTransferScope(const QUrl &expectedRemote, const QString &localDirectory)
 {
-    const QUrl remote = agentTransferCandidate();
-    const QString local = approvedLocalRoot(localDirectory);
+    const QUrl remote = expectedRemote == agentServerRoot() ? expectedRemote : agentTransferCandidate();
+    const QString local = approvedLocalRoot(localDirectory, true);
     if (!remote.isValid() || remote != expectedRemote || local.isEmpty()) return false;
     if (m_agentRoot != remote || m_agentLocalRoot != local) {
+        m_globalAiAccess = false;
         stopAgentFileJobs();
         m_agentFileResults.clear();
         m_agentFileOrder.clear();
@@ -3279,7 +3336,7 @@ bool SftpSessionPage::setAgentLocalScope(const QString &directory)
         stopAgentFileJobs();
         return true;
     }
-    const QString canonical = approvedLocalRoot(directory);
+    const QString canonical = approvedLocalRoot(directory, true);
     if (!agentFileAccessAllowed() || canonical.isEmpty()) return false;
     if (canonical != m_agentLocalRoot) {
         m_agentLocalRoot = canonical;
@@ -3289,6 +3346,11 @@ bool SftpSessionPage::setAgentLocalScope(const QString &directory)
 }
 
 namespace {
+QString localScopePrefix(const QString &root)
+{
+    return root.endsWith('/') ? root : root + QLatin1Char('/');
+}
+
 QString validateScopedLocalPath(const QString &localRoot, const QString &path, bool upload)
 {
     if (localRoot.isEmpty()) return QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once.");
@@ -3298,7 +3360,7 @@ QString validateScopedLocalPath(const QString &localRoot, const QString &path, b
         return QStringLiteral("The approved local directory changed. In this tab, reopen File → Allow AI file transfers… and verify both directories.");
     const QFileInfo file(path);
     const QString clean = QDir::cleanPath(path);
-    const auto prefix = localRoot + QLatin1Char('/');
+    const auto prefix = localScopePrefix(localRoot);
     if (path.isEmpty() || path.size() > 4096 || path.contains(QChar::Null) || !file.isAbsolute() ||
         clean != path || !clean.startsWith(prefix) || file.isSymLink())
         return QStringLiteral("Local path is outside the approved directory or is not a literal file path.");
@@ -3380,9 +3442,29 @@ void SftpSessionPage::previewDirectoryUpload(const QString &source, const QUrl &
     review->open();
 }
 
+QUrl SftpSessionPage::agentServerRoot() const
+{
+    auto root = profileUrl(m_profile);
+    if (!root.isValid() || root.host().isEmpty()) return {};
+    root.setPath(QStringLiteral("/"));
+    return root;
+}
+
+void SftpSessionPage::setGlobalAiAccess(bool enabled)
+{
+    if (enabled == m_globalAiAccess) return;
+    setAgentFileAccess(false);
+    if (!enabled) return;
+    m_agentRoot = agentServerRoot();
+    if (!m_agentRoot.isValid()) return;
+    m_agentLocalRoot = QDir::rootPath();
+    m_globalAiAccess = true;
+}
+
 bool SftpSessionPage::setAgentFileAccess(bool enabled)
 {
     if (!enabled) {
+        m_globalAiAccess = false;
         m_agentRoot.clear();
         m_agentLocalRoot.clear();
         stopAgentFileJobs();
@@ -3424,7 +3506,7 @@ QJsonObject SftpSessionPage::startAgentTreeTransfer(const QJsonObject &args, con
                                                     const QString &resolvedRemotePath, bool download)
 {
     const QString source = args.value(QStringLiteral("local_path")).toString();
-    const QString prefix = m_agentLocalRoot + QLatin1Char('/');
+    const QString prefix = localScopePrefix(m_agentLocalRoot);
     const QFileInfo dir(source);
     if (source.size() > 3500 || source.contains(QChar::Null) || !dir.isAbsolute() ||
         QDir::cleanPath(source) != source ||
@@ -3686,9 +3768,37 @@ void SftpSessionPage::startAgentFileJob(const QString &id, const QString &operat
     const auto remote = authenticatedUrl(target);
     KIO::Job *job = nullptr;
     if (operation == QStringLiteral("file_list")) {
-        auto *listing = KIO::listDir(remote, KIO::HideProgressInfo);
         const int size = args.value(QStringLiteral("page_size")).toInt(AgentFileListing::MaxPage);
         const auto snapshot = QSharedPointer<AgentFileListing>::create(size);
+        const auto publish = [this, id, snapshot] {
+            auto &result = m_agentFileResults[id];
+            result = snapshot->page(result, 0);
+            if (snapshot->isContinuation(result.value(QStringLiteral("next_offset")).toInt()))
+                m_agentFileListings.insert(id, new AgentFileListing(*snapshot));
+        };
+        // Use the same control-channel listing as the browser on FTP networks
+        // where LIST stalls. Re-read the server, never export cached UI rows.
+        if (m_preferFtpStat && isFtpProtocol() && target.adjusted(QUrl::RemovePath) == profileUrl(m_profile)) {
+            auto *stat = new FtpStatJob(target, m_cachedPassword, this, m_profile.proxy);
+            m_agentFileJobs[id] = stat;
+            connect(stat, &KJob::result, this, [this, id, stat, snapshot, publish] {
+                if (m_agentFileJobs.value(id) != stat || !agentFileAccessAllowed()) return;
+                if (stat->error()) {
+                    finishAgentFileJob(id, QStringLiteral("failed"), stat->error());
+                    return;
+                }
+                for (const auto &item : stat->items) {
+                    snapshot->append({{"name", item.name},
+                                      {"type", item.link ? "symlink" : item.directory ? "directory" : "file"},
+                                      {"size_bytes", item.size}, {"modified_unix", -1}});
+                }
+                publish();
+                finishAgentFileJob(id, QStringLiteral("completed"));
+            });
+            stat->start();
+            return;
+        }
+        auto *listing = KIO::listDir(remote, KIO::HideProgressInfo);
         connect(listing, &KIO::ListJob::entries, this,
                 [this, id, listing, snapshot](KIO::Job *, const KIO::UDSEntryList &entries) {
             if (m_agentFileJobs.value(id) != listing) return;
@@ -3700,12 +3810,9 @@ void SftpSessionPage::startAgentFileJob(const QString &id, const QString &operat
         });
         // Register before the common completion handler: neither failures nor
         // cancelled or revoked jobs may expose partial pages as a valid list.
-        connect(listing, &KJob::result, this, [this, id, listing, snapshot](KJob *) {
-            if (m_agentFileJobs.value(id) != listing || listing->error() || !agentFileAccessAllowed()) return;
-            auto &result = m_agentFileResults[id];
-            result = snapshot->page(result, 0);
-            if (snapshot->isContinuation(result.value(QStringLiteral("next_offset")).toInt()))
-                m_agentFileListings.insert(id, new AgentFileListing(*snapshot));
+        connect(listing, &KJob::result, this, [this, id, listing, publish](KJob *) {
+            if (m_agentFileJobs.value(id) == listing && !listing->error() && agentFileAccessAllowed())
+                publish();
         });
         job = listing;
     } else if (operation == QStringLiteral("file_stat")) {

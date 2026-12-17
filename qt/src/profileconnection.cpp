@@ -1,4 +1,5 @@
 #include "profileconnection.h"
+#include "profileproxy.h"
 
 #include "profiledocument.h"
 #include "sshagentenvironment.h"
@@ -32,6 +33,7 @@ bool loadProfile(const QString &path, RemminaProfile *profile)
     profile->sshAuth = document.value(QStringLiteral("ssh_auth")).toInt();
     profile->sshPrivateKey = document.value(QStringLiteral("ssh_privatekey"));
     profile->sshCertFile = document.value(QStringLiteral("ssh_certfile"));
+    profile->proxy = document.value(QStringLiteral("flpylink_proxy"));
     profile->sshProxyCommand = document.value(QStringLiteral("ssh_proxycommand"));
     profile->sshCompression = document.value(QStringLiteral("ssh_compression")).toInt() != 0;
     profile->sshStrictHostKeyCheck =
@@ -74,9 +76,10 @@ QStringList commonSshOptions(const RemminaProfile &profile, QString *error)
                  ? QStringLiteral("StrictHostKeyChecking=yes")
                  : QStringLiteral("StrictHostKeyChecking=accept-new"));
     args << QStringLiteral("-o") << QStringLiteral("NumberOfPasswordPrompts=1");
-    if (!profile.sshProxyCommand.trimmed().isEmpty())
+    const auto proxy = ProfileProxy{profile.proxy}.sshCommand(profile.server, profile.sshProxyCommand);
+    if (!proxy.isEmpty())
         args << QStringLiteral("-o")
-             << (QStringLiteral("ProxyCommand=") + profile.sshProxyCommand.trimmed());
+             << (QStringLiteral("ProxyCommand=") + proxy);
     if (profile.sshAuth == 1 && !profile.sshPrivateKey.trimmed().isEmpty())
         args << QStringLiteral("-i") << profile.sshPrivateKey.trimmed();
     if (!profile.sshCertFile.trimmed().isEmpty())
@@ -320,9 +323,10 @@ QStringList scpArgumentsForProfile(const RemminaProfile &profile, QString *error
                  ? QStringLiteral("StrictHostKeyChecking=yes")
                  : QStringLiteral("StrictHostKeyChecking=accept-new"));
     args << QStringLiteral("-o") << QStringLiteral("NumberOfPasswordPrompts=1");
-    if (!profile.sshProxyCommand.trimmed().isEmpty())
+    const auto proxy = ProfileProxy{profile.proxy}.sshCommand(profile.server, profile.sshProxyCommand);
+    if (!proxy.isEmpty())
         args << QStringLiteral("-o")
-             << (QStringLiteral("ProxyCommand=") + profile.sshProxyCommand.trimmed());
+             << (QStringLiteral("ProxyCommand=") + proxy);
     if (profile.sshAuth == 1 && !profile.sshPrivateKey.trimmed().isEmpty())
         args << QStringLiteral("-i") << profile.sshPrivateKey.trimmed();
     if (!profile.sshCertFile.trimmed().isEmpty())

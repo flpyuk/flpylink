@@ -1,3 +1,4 @@
+#include "runtimebasename.h"
 #include "mainwindow.h"
 #include "privateagent.h"
 
@@ -41,7 +42,7 @@ int runMcp(char **argv)
         return 126;
     }
     QByteArray helper = QFile::encodeName(QFileInfo(executable).absolutePath()
-                                         + QStringLiteral("/remmina-qt-mcp"));
+                                         + '/' + runtimeBaseName(executable) + QStringLiteral("-mcp"));
     // Drop the subcommand token and replace this process. File descriptors,
     // extra arguments, exit codes and signals go directly to the MCP server.
     argv[1] = helper.data();

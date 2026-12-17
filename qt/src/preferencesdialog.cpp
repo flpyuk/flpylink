@@ -1,3 +1,4 @@
+#include "runtimebasename.h"
 #include "preferencesdialog.h"
 #include "dialogchrome.h"
 #include "profileconnection.h"
@@ -34,8 +35,8 @@ QString mcpCommand()
     const auto executable = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
     if (executable.isEmpty()) return {};
     const QDir installDir = QFileInfo(executable).dir();
-    const QFileInfo gui(installDir.filePath(QStringLiteral("remmina-qt")));
-    const QFileInfo helper(installDir.filePath(QStringLiteral("remmina-qt-mcp")));
+    const QFileInfo gui(installDir.filePath(runtimeBaseName(executable)));
+    const QFileInfo helper(installDir.filePath(runtimeBaseName(executable) + QStringLiteral("-mcp")));
     if (!gui.isFile() || !gui.isExecutable() || !helper.isFile() || !helper.isExecutable()
         || gui.canonicalFilePath() != executable || QFileInfo(helper.canonicalFilePath()).dir() != installDir)
         return {};
@@ -246,8 +247,15 @@ void PreferencesDialog::buildUi()
         copyMcp->setText(tr("已复制配置"));
         feedback->start(2000);
     });
+    m_globalAiAccess = new QCheckBox(tr("全局开放 AI 权限，无需逐页批准"), ai);
+    m_globalAiAccess->setObjectName(QStringLiteral("globalAiAccess"));
+    aiLayout->addWidget(m_globalAiAccess);
+    auto *scope = new QLabel(tr("开启后，所有已打开和新开的 FTP/SFTP 标签页都允许 AI 从本地和远端根目录 / 读写文件，包括隐藏文件。"
+                                 "范围受系统和服务器权限限制。关闭后立即撤销自动授权并停止相关任务。"), ai);
+    scope->setWordWrap(true);
+    aiLayout->addWidget(scope);
     auto *guide = new QLabel(tr("只接入可信客户端。同一桌面用户及 D-Bus 会话下，手动打开的 SSH 终端默认共享输入，可在「活动会话」接管。"
-                                "文件标签页传输须另行授权。复制不会启动客户端或导出凭据。"), ai);
+                                "关闭全局权限时，文件传输按标签页授权。复制不会启动客户端或导出凭据。"), ai);
     guide->setWordWrap(true);
     guide->setStyleSheet(QStringLiteral("QLabel { border-left: 3px solid palette(highlight); padding-left: 8px; }"));
     aiLayout->addWidget(guide);
@@ -293,6 +301,7 @@ void PreferencesDialog::loadValues()
     m_showToolbar->setChecked(!m_document.booleanValue(QStringLiteral("hide_toolbar"), false));
     m_rememberView->setChecked(m_document.booleanValue(QStringLiteral("save_view_mode"), true));
     QSettings frontendSettings;
+    m_globalAiAccess->setChecked(frontendSettings.value(QStringLiteral("ai/globalAccess"), false).toBool());
     m_showQtTray->setChecked(frontendSettings.value(QStringLiteral("frontend/showTray"), true).toBool());
     m_showBackendTray->setChecked(!m_document.booleanValue(QStringLiteral("disable_tray_icon"), false));
     const QString credentialBackend = frontendSettings.value(
@@ -360,6 +369,16 @@ void PreferencesDialog::savePreferences()
     if (!m_document.save(&error)) {
         QMessageBox::critical(this, tr("保存设置失败"), error);
         return;
+    }
+    const auto key = QStringLiteral("ai/globalAccess");
+    if (frontendSettings.value(key, false).toBool() != m_globalAiAccess->isChecked()) {
+        frontendSettings.setValue(key, m_globalAiAccess->isChecked());
+        frontendSettings.sync();
+        if (frontendSettings.status() != QSettings::NoError) {
+            QMessageBox::critical(this, tr("保存设置失败"), tr("无法保存 AI 权限设置。"));
+            return;
+        }
+        emit globalAiAccessChanged(m_globalAiAccess->isChecked());
     }
     accept();
 }

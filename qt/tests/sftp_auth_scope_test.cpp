@@ -37,6 +37,12 @@ int main(int argc, char **argv)
     if (SftpAuthScope::workerUrl(ftp, 2, true) != ftp ||
         SftpAuthScope::workerUrl(source, 2, false) != source) return 6;
 
+    for (const auto &url : {ftp, source}) {
+        auto routed = SftpAuthScope::workerUrl(url, 2, true, "socks5://proxy.invalid:1080");
+        if (routed.scheme() != "flpy-" + url.scheme() || KProtocolInfo::exec(routed.scheme()).isEmpty()) return 21;
+        routed.setPassword(QStringLiteral("fixture-only"));
+        if (SftpAuthScope::publicUrl(routed) != url) return 22;
+    }
     QTemporaryDir root;
     QLocalServer fake;
     if (!root.isValid() || !fake.listen(root.filePath(QStringLiteral("desktop")))) return 7;

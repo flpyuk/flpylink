@@ -31,6 +31,7 @@ bwrap --unshare-net --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
     --bind "$data/home" "$home" --tmpfs /run/user --chdir /tmp/flpy-fixture --clearenv \
     --setenv PATH /usr/bin --setenv HOME "$home" --setenv USER "$(id -un)" \
     --setenv XDG_RUNTIME_DIR /tmp/flpy-fixture/runtime --setenv LANG C.UTF-8 \
+    --setenv FLPYLINK_TEST_PROXY "${FLPYLINK_TEST_PROXY:-}" \
     --setenv QT_QPA_PLATFORM offscreen --setenv FLPYLINK_TEST_TREE_FILES "$count" \
     --setenv FLPYLINK_TEST_TREE_FLAT "$flat" --setenv FLPYLINK_TEST_LISTING_FIXTURE 1 \
     "${packages[@]}" dbus-run-session --config-file=/tmp/flpy-fixture/bus.conf -- python3 -IB - <<'PY'

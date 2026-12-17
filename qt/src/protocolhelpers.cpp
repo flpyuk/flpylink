@@ -1,3 +1,4 @@
+#include "runtimebasename.h"
 #include "protocolhelpers.h"
 
 #include <QCoreApplication>
@@ -56,8 +57,8 @@ QByteArray sftpPassphraseStorageKey(const QString &privateKey)
 
 QString askpassHelperPath()
 {
-    const QString fromLauncher = QCoreApplication::applicationDirPath()
-        + QStringLiteral("/remmina-qt-askpass");
+    const auto helper = runtimeBaseName(QCoreApplication::applicationFilePath()) + QStringLiteral("-askpass");
+    const QString fromLauncher = QDir(QCoreApplication::applicationDirPath()).filePath(helper);
     if (QFileInfo::exists(fromLauncher))
         return fromLauncher;
 
@@ -65,7 +66,7 @@ QString askpassHelperPath()
     const QString executable = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
     if (!executable.isEmpty()) {
         const QString alongsideExecutable = QFileInfo(executable).dir()
-            .filePath(QStringLiteral("remmina-qt-askpass"));
+            .filePath(helper);
         if (QFileInfo::exists(alongsideExecutable))
             return alongsideExecutable;
     }

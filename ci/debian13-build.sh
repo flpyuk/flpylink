@@ -6,7 +6,7 @@ apt-get -o Acquire::Retries=5 update
 apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
   build-essential cmake pkg-config dpkg-dev file python3 dbus-bin dbus-daemon \
   qt6-base-dev qt6-base-dev-tools fonts-noto-cjk \
-  libkf6kio-dev libkf6coreaddons-dev kio6 kio-extras \
+  libcurl4-openssl-dev libssh-dev socat libkf6kio-dev libkf6coreaddons-dev kio6 kio-extras \
   libqtermwidget-dev qtermwidget-data \
   freerdp3-dev libvncserver-dev \
   libsecret-1-dev libglib2.0-dev \

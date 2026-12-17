@@ -92,10 +92,11 @@ with tempfile.TemporaryDirectory() as state:
     before = {binary: hashlib.sha256(binary.read_bytes()).digest() for binary in executables}
     install(new)
     require(installed() == target, "package database did not update")
-    for binary in executables:
-        require(before[binary] != hashlib.sha256(binary.read_bytes()).digest(),
+    runtime = Path("/usr/libexec") / ("remmina-qt" if deb else "flpylink")
+    for previous, binary in zip(executables, (executables[0], runtime / (runtime.name + "-mcp"))):
+        require(before[previous] != hashlib.sha256(binary.read_bytes()).digest(),
                 f"old binary remained in place: {binary}")
-    info = Path("/usr/libexec/remmina-qt/flpylink-source.txt").read_text().splitlines()
+    info = (runtime / "flpylink-source.txt").read_text().splitlines()
     probe(env, dict(line.split("=", 1) for line in info)["version"])
     for name, body in files.items():
         require((root / name).read_bytes() == body.encode(), f"settings changed during upgrade: {name}")

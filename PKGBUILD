@@ -1,6 +1,6 @@
 pkgname=flpylink
 pkgver=0.21.0
-pkgrel=1
+pkgrel=3
 # Only a validated preview tag sets this. The checked-in .SRCINFO always
 # describes the base version; vercmp orders 0.x.yrcN before 0.x.y.
 if [[ ${FLPYLINK_PREVIEW_NUMBER:-0} != 0 ]]; then
@@ -21,6 +21,9 @@ depends=(
   'libsecret'
   'glib2'
   'openssh'
+  'socat>=1.8.0.0'
+  'curl'
+  'libssh'
   'lftp'
   'systemd'
   'util-linux'
@@ -66,22 +69,16 @@ check() {
 package() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
 
-  install -d "$pkgdir/usr/bin"
-  ln -s ../libexec/remmina-qt/remmina-qt "$pkgdir/usr/bin/remmina-qt"
-  ln -s ../libexec/remmina-qt/remmina-qt "$pkgdir/usr/bin/flpylink"
-  ln -s ../libexec/remmina-qt/remmina-qt-mcp "$pkgdir/usr/bin/remmina-qt-mcp"
-
-  install -d "$pkgdir/usr/share/icons/hicolor"
-  local size
-  for size in 16x16 22x22 24x24 32x32 48x48 64x64 72x72 96x96 128x128 256x256 512x512 scalable; do
-    if [[ -d "$startdir/data/desktop/$size" ]]; then
-      cp -a "$startdir/data/desktop/$size" "$pkgdir/usr/share/icons/hicolor/"
-    fi
+  # Keep private helpers beside the GUI. Only the flpylink command is public.
+  local runtime="$pkgdir/usr/libexec/flpylink" suffix
+  mv "$pkgdir/usr/libexec/remmina-qt" "$runtime"
+  for suffix in '' -askpass -mcp; do
+    mv "$runtime/remmina-qt$suffix" "$runtime/flpylink$suffix"
   done
-
-  # Upstream theme directories may be group-writable (775), but standard
-  # system hicolor directories are 755. Avoid pacman permission warnings.
-  find "$pkgdir/usr/share/icons/hicolor" -type d -exec chmod 755 {} +
+  mv "$pkgdir/usr/share/doc/remmina-qt" "$pkgdir/usr/share/doc/flpylink"
+  rm "$pkgdir/usr/share/applications/org.remmina.RemminaQt.desktop"
+  install -d "$pkgdir/usr/bin"
+  ln -s ../libexec/flpylink/flpylink "$pkgdir/usr/bin/flpylink"
 
   install -Dm644 \
     "$startdir/data/desktop/org.remmina.Remmina-mime.xml" \

@@ -52,6 +52,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QSettings>
+#include <QCheckBox>
 #include <QShortcut>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
@@ -172,7 +173,7 @@ bool sameFileDestination(const RemminaProfile &a, const RemminaProfile &b)
     return !a.server.trimmed().isEmpty() && a.server == b.server && a.username == b.username
         && a.filePath == b.filePath && ftp(a) == ftp(b) && a.sshAuth == b.sshAuth
         && a.sshPrivateKey == b.sshPrivateKey && a.sshCertFile == b.sshCertFile
-        && a.sshProxyCommand == b.sshProxyCommand && a.sshTunnelEnabled == b.sshTunnelEnabled
+        && a.proxy == b.proxy && a.sshProxyCommand == b.sshProxyCommand && a.sshTunnelEnabled == b.sshTunnelEnabled
         && a.sshStrictHostKeyCheck == b.sshStrictHostKeyCheck;
 }
 #endif
@@ -298,6 +299,21 @@ QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const 
     return window->addSshSession(profile, arguments, environment, executable, false);
 }
 
+void SessionWindow::applyGlobalAiAccess(bool enabled)
+{
+#ifdef REMMINA_HAVE_KIO
+    for (auto *window : allSessionWindows()) {
+        for (auto *page : window->m_remoteTabs.keys()) {
+            if (auto *files = qobject_cast<SftpSessionPage *>(page))
+                files->setGlobalAiAccess(enabled);
+        }
+        window->updateWorkspace();
+    }
+#else
+    Q_UNUSED(enabled)
+#endif
+}
+
 QStringList SessionWindow::agentTabs()
 {
     QStringList result;
@@ -328,6 +344,7 @@ QStringList SessionWindow::agentTabs()
             }
 #ifdef REMMINA_HAVE_KIO
             if (const auto *files = qobject_cast<SftpSessionPage *>(page)) {
+                row.insert(QStringLiteral("file_agent_global"), files->hasGlobalAiAccess());
                 row.insert(QStringLiteral("file_agent_allowed"), files->agentFileAccessAllowed());
                 row.insert(QStringLiteral("file_agent_local_allowed"), !files->agentLocalScope().isEmpty());
                 if (files->agentFileAccessAllowed()) {
@@ -723,6 +740,8 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
         }
     }
     auto *page = new SftpSessionPage(profile, m_tabs);
+    if (QSettings().value(QStringLiteral("ai/globalAccess"), false).toBool())
+        page->setGlobalAiAccess(true);
     const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Files),
                                      page->displayName());
     registerRemoteTab(page, profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
@@ -987,15 +1006,22 @@ void SessionWindow::setupMenus()
             field->setDragEnabled(false);
             return field;
         };
-        if (expected.isValid()) {
-            const QString server = tr("%1  ·  %2").arg(expected.scheme().toUpper(),
-                expected.authority(QUrl::RemoveUserInfo | QUrl::PrettyDecoded));
+        const QUrl root = page->agentServerRoot();
+        const QUrl endpoint = expected.isValid() ? expected : root;
+        if (endpoint.isValid()) {
+            const QString server = tr("%1  ·  %2").arg(endpoint.scheme().toUpper(),
+                endpoint.authority(QUrl::RemoveUserInfo | QUrl::PrettyDecoded));
             form->addRow(tr("服务器"), readOnlyField(server, QStringLiteral("agentFileTransferServer")));
         }
         auto *remote = readOnlyField(expected.isValid() ? expected.path(QUrl::PrettyDecoded) : QString(),
                                      QStringLiteral("agentFileTransferRemote"));
         if (!expected.isValid()) remote->setPlaceholderText(tr("请先打开要授权的服务器目录"));
-        form->addRow(tr("当前远端目录"), remote);
+        form->addRow(tr("远端目录"), remote);
+        auto *useRoot = new QCheckBox(tr("授权整个远端根目录 /"), &dialog);
+        useRoot->setObjectName(QStringLiteral("agentUseServerRoot"));
+        useRoot->setVisible(root.isValid() && expected != root &&
+                            endpoint.authority() == root.authority());
+        form->addRow(QString(), useRoot);
 
         auto *localField = new QLineEdit(&dialog);
         localField->setObjectName(QStringLiteral("agentFileTransferLocal"));
@@ -1018,7 +1044,7 @@ void SessionWindow::setupMenus()
             form->addRow(tr("已授权本地"), readOnlyField(page->agentLocalScope(),
                                                         QStringLiteral("agentFileGrantedLocal")));
         }
-        auto *note = new QLabel(tr("一次确认即可在这两个目录及其子目录中反复上传或下载。"
+        auto *note = new QLabel(tr("选择 / 将授权该端所有可访问的目录。一次确认即可在这两个目录及其子目录中反复上传或下载。"
                                   "默认不覆盖文件。权限仅用于此标签页，可随时撤销，关闭标签页后失效。"), &dialog);
         note->setWordWrap(true);
         layout->addWidget(note);
@@ -1029,26 +1055,33 @@ void SessionWindow::setupMenus()
         layout->addWidget(error);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
         buttons->button(QDialogButtonBox::Ok)->setText(tr("允许传输"));
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(expected.isValid() && !localField->text().isEmpty());
         layout->addWidget(buttons);
-        connect(localField, &QLineEdit::textChanged, &dialog, [=](const QString &path) {
+        const auto updateGrant = [=] {
             error->hide();
-            buttons->button(QDialogButtonBox::Ok)->setEnabled(expected.isValid() && !path.isEmpty());
-        });
+            const auto target = useRoot->isChecked() ? root : expected;
+            remote->setText(target.path(QUrl::PrettyDecoded));
+            remote->setCursorPosition(0);
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(target.isValid() && !localField->text().isEmpty());
+        };
+        connect(localField, &QLineEdit::textChanged, &dialog, updateGrant);
+        connect(useRoot, &QCheckBox::toggled, &dialog, updateGrant);
+        updateGrant();
         connect(pick, &QPushButton::clicked, &dialog, [=, &dialog] {
             const QString directory = QFileDialog::getExistingDirectory(&dialog, tr("选择本地传输目录"), localField->text());
             if (!directory.isEmpty()) localField->setText(directory);
         });
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &dialog, [=, this, &dialog] {
-            if (!page || currentSftpPage() != page || page->agentTransferCandidate() != expected) {
+            const bool wholeServer = useRoot->isChecked();
+            if (!page || currentSftpPage() != page ||
+                (wholeServer ? page->agentServerRoot() != root : page->agentTransferCandidate() != expected)) {
                 error->show();
                 error->setText(tr("远端目录已变更或正在载入。请关闭此窗口，在目标目录重新打开。"));
                 return;
             }
-            if (!page->setAgentTransferScope(expected, localField->text())) {
+            if (!page->setAgentTransferScope(wholeServer ? root : expected, localField->text())) {
                 error->show();
-                error->setText(tr("请选择具体的本地目录，不能授权整个主目录、根目录或符号链接。"));
+                error->setText(tr("请输入本地绝对目录，可选择 /。不支持符号链接或直接选择主目录。"));
                 return;
             }
             dialog.accept();
@@ -1488,7 +1521,7 @@ void SessionWindow::updateWorkspace()
     m_transfer->setVisible(files != nullptr);
     if (files) {
         m_transfer->setEnabled(true);
-        m_transfer->setIconText(files->agentFileAccessAllowed() ? tr("AI 已授权") : tr("AI 未授权"));
+        m_transfer->setIconText(files->hasGlobalAiAccess() ? tr("AI 全局授权") : files->agentFileAccessAllowed() ? tr("AI 已授权") : tr("AI 未授权"));
         m_transfer->setToolTip(tr("查看或更改当前文件页的 AI 传输权限"));
         canSearch = files->metaObject()->indexOfMethod("showFileFilter()") >= 0;
     }

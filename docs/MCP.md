@@ -4,7 +4,9 @@ FlpyLink is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not t
 
 ## Approving live FTP/SFTP transfers
 
-Open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review or change the grant, use **File → AI access granted · Review or change…** (文件 → AI 传输已授权 · 查看或更改…). To revoke it, choose **File → Revoke AI file transfer access** (文件 → 撤销 AI 文件传输权限) or close that tab.
+By default each tab needs a grant. To grant both roots automatically, open **Settings → AI / MCP**, enable **全局开放 AI 权限，无需逐页批准**, and save. This applies to existing and future FTP/SFTP tabs across restarts. Every connected MCP client can then read and write files accessible to your local and remote accounts, including hidden files. Turning the option off cancels jobs using automatic grants and clears those grants. Revoking a single tab keeps it off until manually authorized, reopened or global access is switched on again. Human SSH takeover, credential isolation and overwrite checks still apply.
+
+For a narrower grant, open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. To select the remote root explicitly, check **授权整个远端根目录 /** even if the listing is still loading. You can also enter `/` as the local directory. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review or change the grant, use **File → AI access granted · Review or change…** (文件 → AI 传输已授权 · 查看或更改…). To revoke it, choose **File → Revoke AI file transfer access** (文件 → 撤销 AI 文件传输权限) or close that tab.
 
 ## Connecting an AI client
 
@@ -28,6 +30,8 @@ The subcommand starts the existing headless MCP helper without launching the GUI
 The MCP subprocess must run as the **same local desktop user** as FlpyLink. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, an MCP client with a graphical session starts a hidden host; no foreground window is opened. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Merely installing FlpyLink does not register it with AI clients; registration is always explicit.
 
 On connection, `initialize.instructions` identifies FlpyLink and describes workflow and security requirements; `tools/list` publishes every tool with argument schema, guidance and read/write annotations. Agents do not need to find local documentation or invoke any other helper CLI.
+
+SSH, PTY and SCP operations use the saved profile's proxy selection. Live file operations use the open tab's route. Reopen the tab after changing the proxy.
 
 ## Available tools
 
@@ -53,7 +57,7 @@ Remote `cp -a` and `mv` work on the remote host, so no local relay occurs. `get`
 
 ## Security and limits
 
-- Passwords and private-key passphrases are never parameters or results of MCP tools. Saved credentials stay in KWallet / Secret Service, accessed only by `remmina-qt-askpass`.
+- Passwords and private-key passphrases are never parameters or results of MCP tools. Saved credentials stay in KWallet / Secret Service, accessed through the private askpass helper (`flpylink-askpass` on Arch, `remmina-qt-askpass` in source builds and Debian packages).
 - Password-auth profiles **fail closed** if no saved password is available; the MCP server does not open a password dialog. SSH key authentication and configured ssh-agent are supported.
 - Standalone commands use a default 30-second deadline (configurable up to 120 seconds); output is capped at **256 KiB**. Managed MCP-origin terminals retain up to **128 KiB** of output, with independent per-client read cursors and an overflow flag; GUI-origin sessions expose only their visible screen. The native terminal does not expose an exit status, so managed PTY reads report -1 for unknown. Up to 8 MCP-origin sessions per desktop host; headless fallback retains its per-client cap.
 - `ssh_exec`, `session_send/key`, PTY write and SFTP mutating tools can affect real systems. Register the server only with trusted AI clients and authorize potentially destructive actions.
@@ -73,11 +77,9 @@ Hermetic tests use fake SSH/SCP executables, exercise authentication failure, ti
 
 Prefer these tools to the legacy profile-based shell/SCP tools when someone
 already has a GUI FTP/SFTP tab open. Follow [the one-step approval](#approving-live-ftpsftp-transfers)
-in that exact tab. A new tab, profile discovery or an existing login does not
-itself grant AI access. Local grants are canonical, reject symbolic-link
+in that exact tab. With global access off, opening a tab, discovering profiles or logging in does not grant AI access. Local grants are canonical, reject symbolic-link
 traversal, and clear with remote revocation or tab close.
-File jobs use the same Qt/KIO file transport and tab authentication as the
-GUI, without shell access, mouse control, credentials in arguments, or
+File jobs use the same Qt/KIO transport and tab authentication as the GUI, including the FTP control-channel listing fallback, without shell access, mouse control, credentials in arguments, or
 an externally listening API. KIO can reuse or open a worker connection as
 needed; this is not a promise of reusing the TCP socket.
 
@@ -90,7 +92,7 @@ or revoking the scope clears the card.
 
 1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
    Use `tab_id` for file operations and check `file_agent_allowed` and
-   `file_agent_local_allowed`. The approved directories, when present, are
+   `file_agent_local_allowed`. The `file_agent_global` flag identifies an automatic grant. The approved directories, when present, are
    `file_agent_remote_root` and `file_agent_local_root`. They belong to that
    tab and do not follow later navigation. An empty tab list with
    `structuredContent.reason_code = desktop_unavailable` means the bridge

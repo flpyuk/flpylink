@@ -55,6 +55,8 @@ private:
     QComboBox *m_group = nullptr;
     QLineEdit *m_labels = nullptr;
     QComboBox *m_protocol = nullptr;
+    QComboBox *m_proxyMode = nullptr;
+    QLineEdit *m_proxyAddress = nullptr;
     QLineEdit *m_server = nullptr;
     QLineEdit *m_username = nullptr;
     QLineEdit *m_password = nullptr;

@@ -65,6 +65,9 @@ public:
     void renameSelected();
     void deleteSelected();
     QUrl agentTransferCandidate() const;
+    QUrl agentServerRoot() const;
+    void setGlobalAiAccess(bool enabled);
+    bool hasGlobalAiAccess() const { return m_globalAiAccess; }
     bool setAgentTransferScope(const QUrl &expectedRemote, const QString &localDirectory);
     bool setAgentFileAccess(bool enabled);
     bool agentFileAccessAllowed() const { return m_agentRoot.isValid(); }
@@ -107,6 +110,7 @@ private:
     };
     void loadUrl(const QUrl &url, bool addHistory = true);
     void requestDirectoryListing();
+    bool tryFtpStatListing(quint64 generation);
     bool preparePrivateKeyForListing();
     void promptForPrivateKey();
     bool saveChosenPrivateKey();
@@ -193,6 +197,7 @@ private:
     QJsonObject startAgentTreeTransfer(const QJsonObject &args, const QString &path,
                                        const QString &resolvedRemotePath, bool download);
     void stopAgentFileJobs();
+    bool m_globalAiAccess = false;
     QString m_agentLocalRoot;
     QUrl m_agentRoot;
     QUrl m_verifiedListing;
@@ -202,6 +207,7 @@ private:
     QCache<QString, AgentFileListing> m_agentFileListings{4}; // bounded per-tab LRU
     QHash<QString, QPointer<KJob>> m_agentFileJobs;
     RemminaProfile m_profile;
+    const QString m_routeScope;
     QUrl m_currentUrl;
     QVector<QUrl> m_places; // per-tab, never serialized or shared through MCP
     QVector<QUrl> m_history;
@@ -267,5 +273,6 @@ private:
     bool m_remoteClipboardCut = false;
     bool m_suppressesSshAgent = false;
     mutable QByteArray m_cachedPassword;
+    bool m_preferFtpStat = false;
     mutable bool m_passwordLoaded = false;
 };
