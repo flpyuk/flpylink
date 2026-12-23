@@ -5,6 +5,7 @@
 #include <QHash>
 
 class QAction;
+class QComboBox;
 class QHBoxLayout;
 class QVBoxLayout;
 class QLabel;
@@ -15,6 +16,7 @@ class QListView;
 class QPushButton;
 class QStackedWidget;
 class QToolBar;
+class QToolButton;
 class QSystemTrayIcon;
 class QCloseEvent;
 class ProfileFilterModel;
@@ -68,11 +70,15 @@ private slots:
 private:
     void setupActions(QHBoxLayout *heading, QVBoxLayout *navigation);
     void setupUi();
+    void openPreferences(bool mcpPage);
+    void applyFilters();
+    void clearFilters();
     void updateGroups();
+    void updateFavoriteCount();
     void updateStatus();
     void applyPreferences();
     void updateTray(bool enabled);
-    void selectProfilePath(const QString &path);
+    void selectProfilePath(const QString &path, bool reveal = true);
     const RemminaProfile *selectedProfile() const;
     void launchBackend(const QStringList &arguments) const;
 
@@ -83,7 +89,10 @@ private:
     QListView *m_list = nullptr;
     QListWidget *m_groups = nullptr;
     QListWidget *m_tags = nullptr;
+    QWidget *m_searchRow = nullptr;
     QLineEdit *m_search = nullptr;
+    QComboBox *m_protocol = nullptr;
+    QToolButton *m_viewOptions = nullptr;
     QStackedWidget *m_connectionStack = nullptr;
     QLabel *m_connectionCount = nullptr;
     QLabel *m_emptyHeading = nullptr;
@@ -96,6 +105,7 @@ private:
     QSystemTrayIcon *m_tray = nullptr;
 
     QAction *m_connectAction = nullptr;
+    QAction *m_mcpAction = nullptr;
     QAction *m_sftpAction = nullptr;
     QAction *m_pinAction = nullptr;
     QAction *m_editAction = nullptr;

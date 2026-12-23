@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QAbstractItemDelegate>
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -125,6 +126,12 @@ int main(int argc, char **argv)
     }
     if (!search || search->accessibleName().isEmpty() || connections->accessibleName().isEmpty()) return 7;
     window.show();
+    auto *protocol = window.findChild<QComboBox *>(QStringLiteral("connectionProtocol"));
+    auto *options = window.findChild<QToolButton *>(QStringLiteral("connectionViewOptions"));
+    auto *mcp = window.findChild<QToolButton *>(QStringLiteral("mcpSettingsButton"));
+    if (!protocol || !protocol->isVisible() || protocol->accessibleName().isEmpty() ||
+        !options || !options->menu() || !mcp || !mcp->isVisible() ||
+        !mcp->toolTip().contains(QStringLiteral("FTP/SFTP"))) return 60;
     const auto *empty = window.findChild<QLabel *>(QStringLiteral("connectionEmptyMessage"));
     auto *clearFilters = window.findChild<QPushButton *>(QStringLiteral("connectionEmptyAction"));
     search->setText(QStringLiteral("missing-profile-unique"));
@@ -154,19 +161,19 @@ int main(int argc, char **argv)
     search->clear();
     QApplication::processEvents();
 
-    bool tagListed = false;
+    QListWidget *labels = nullptr;
     for (QListWidget *list : window.findChildren<QListWidget *>()) {
         for (int row = 0; row < list->count(); ++row) {
             if (list->item(row)->text() == QStringLiteral("ARM")) {
-                tagListed = true;
+                labels = list;
                 list->setCurrentRow(row);
                 QApplication::processEvents();
                 break;
             }
         }
-        if (tagListed) break;
+        if (labels) break;
     }
-    if (!tagListed) return 9;
+    if (!labels) return 9;
     bool filteredRegression = false;
     for (int row = 0; row < connections->model()->rowCount(); ++row) {
         if (connections->model()->index(row, 0).data().toString() == QStringLiteral("Regression")) {
@@ -175,6 +182,41 @@ int main(int argc, char **argv)
         }
     }
     if (!filteredRegression) return 10;
+
+    // "FTP" in a name, or in the protocol SFTP, must not match an FTP filter.
+    // Refresh should keep the selected path and filters even if the order changes.
+    {
+        QFile ftp(QDir(profileDir).filePath("ftp.remmina"));
+        QFile sftp(QDir(profileDir).filePath("sftp.remmina"));
+        if (!ftp.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+            !sftp.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 61;
+        ftp.write("[remmina]\nname=FTP Lab\ngroup=Lab\nlabels=ARM,arm\nserver=files.invalid\nprotocol=ftp\n");
+        sftp.write("[remmina]\nname=FTP Archive\ngroup=Lab\nlabels=ARM\nserver=archive.invalid\nprotocol=SFTP\n");
+        ftp.close();
+        sftp.close();
+        QMetaObject::invokeMethod(&window, "reloadProfiles");
+        const auto *model = connections->model();
+        const auto arm = labels->findItems(QStringLiteral("ARM"), Qt::MatchFixedString);
+        if (arm.size() != 1 || labels->currentItem() != arm.first() ||
+            !arm.first()->data(Qt::AccessibleDescriptionRole).toString().contains('3')) return 74;
+        protocol->setCurrentIndex(protocol->findData(QStringLiteral("FTP")));
+        search->setText(QStringLiteral("lab ARM"));
+        if (model->rowCount() != 1 || model->index(0, 0).data().toString() != "FTP Lab") return 62;
+        connections->setCurrentIndex(model->index(0, 0));
+        QMetaObject::invokeMethod(&window, "reloadProfiles");
+        if (protocol->currentData().toString() != "FTP" || search->text() != "lab ARM" ||
+            connections->currentIndex().data(Qt::UserRole).toString() != ftp.fileName() ||
+            !connections->selectionModel()->hasSelection()) return 63;
+        search->setText(QStringLiteral("archive"));
+        if (model->rowCount() != 0 || !clearFilters->isVisible()) return 64;
+        clearFilters->click();
+        if (protocol->currentIndex() != 0 || !search->text().isEmpty() ||
+            labels->currentRow() != 0 || model->rowCount() < 3) return 65;
+        protocol->setCurrentIndex(protocol->findData(QStringLiteral("FTP")));
+        if (!ftp.remove() || !sftp.remove()) return 66;
+        QMetaObject::invokeMethod(&window, "reloadProfiles");
+        if (protocol->currentIndex() != 0 || connections->selectionModel()->hasSelection()) return 67;
+    }
 
     // Compare the delegate against itself, not a platform-specific golden image.
     // At 480px the old split view painted a badge and an icon but lost the name.
@@ -234,6 +276,8 @@ int main(int argc, char **argv)
         auto *compact = window.findChild<QAction *>(QStringLiteral("compactProfilesAction"));
         auto *recent = window.findChild<QAction *>(QStringLiteral("recentProfilesAction"));
         if (!favorite || !compact || !recent) return 43;
+        if (!options->menu()->actions().contains(compact) || !options->menu()->actions().contains(recent))
+            return 68;
         const auto model = connections->model();
         // CJK names in the multi-profile fixture may sort after ZZ-Last.
         const auto match = model->match(model->index(0, 0), Qt::DisplayRole,
@@ -242,6 +286,8 @@ int main(int argc, char **argv)
         connections->setCurrentIndex(match.first());
         if (!favorite->isEnabled() || connections->currentIndex().data().toString() != "ZZ-Last") return 44;
         favorite->trigger();
+        auto *starred = window.findChild<QListWidget *>()->item(1);
+        if (!starred->data(Qt::AccessibleDescriptionRole).toString().contains('1')) return 69;
         if (model->index(0, 0).data().toString() != "ZZ-Last" ||
             !model->index(0, 0).data(Qt::AccessibleDescriptionRole).toString().contains(QStringLiteral("已收藏"))) return 45;
         const auto stored = QSettings().value(QStringLiteral("frontend/pinnedProfiles")).toStringList();
@@ -265,6 +311,7 @@ int main(int argc, char **argv)
         groups->setCurrentRow(1);
         connections->setCurrentIndex(model->index(0, 0));
         favorite->trigger();
+        if (!starred->data(Qt::AccessibleDescriptionRole).toString().contains('0')) return 70;
         if (model->rowCount() || !QSettings().value(QStringLiteral("frontend/pinnedProfiles")).toStringList().isEmpty())
             return 49;
         compact->trigger();
@@ -388,6 +435,21 @@ int main(int argc, char **argv)
     if (field->isVisible() || !field->text().isEmpty()) return 25;
     auto *list = qobject_cast<QListView *>(QApplication::focusWidget());
     if (!list || qobject_cast<QListWidget *>(list) || !list->isVisible()) return 26;
+    // Enter in the search field only moves focus. A second Enter on the list
+    // invokes the shared action. Disconnect its real handler before testing.
+    auto *connectAction = list->actions().first();
+    if (!QObject::disconnect(connectAction, &QAction::triggered, &hidden, nullptr)) return 75;
+    int triggers = 0;
+    QObject::connect(connectAction, &QAction::triggered, [&] { ++triggers; });
+    for (auto key : {Qt::Key_Up, Qt::Key_Down, Qt::Key_Return}) {
+        press(Qt::Key_K, Qt::ControlModifier);
+        if (!field->hasFocus()) return 71;
+        press(key);
+        const int row = key == Qt::Key_Up ? list->model()->rowCount() - 1 : 0;
+        if (!list->hasFocus() || list->currentIndex().row() != row || triggers) return 72;
+    }
+    press(Qt::Key_Return);
+    if (triggers != 1) return 73;
     auto *unmatched = new QListWidgetItem(QStringLiteral("Missing"), filters);
     unmatched->setData(Qt::UserRole, QStringLiteral("Missing"));
     filters->setCurrentItem(unmatched);

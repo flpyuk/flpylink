@@ -1,5 +1,6 @@
 #include "sessionactivitydialog.h"
 #include "dialogchrome.h"
+#include "fileaccesslabel.h"
 
 #include <algorithm>
 #include <utility>
@@ -102,7 +103,7 @@ SessionActivityDialog::SessionActivityDialog(QWidget *parent) : QDialog(parent)
 
     m_search = new QLineEdit(this);
     m_search->setObjectName(QStringLiteral("activitySearch"));
-    m_search->setPlaceholderText(tr("搜索名称、协议、输入权限…  Ctrl+K"));
+    m_search->setPlaceholderText(tr("搜索名称、协议、输入或文件权限…  Ctrl+K"));
     m_search->setAccessibleName(tr("筛选活动会话与任务"));
     m_search->setClearButtonEnabled(true);
     m_search->setMaxLength(256);
@@ -232,9 +233,13 @@ void SessionActivityDialog::updateSnapshot(const QStringList &tabs, const QStrin
                         ? tr(" · AI 创建") : tr(" · 手动打开");
         } else if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP")) {
             row.granted = info.value(QStringLiteral("file_agent_allowed")).toBool();
-            row.access = !row.granted ? tr("文件未授权")
-                : info.value(QStringLiteral("file_agent_local_allowed")).toBool()
-                ? tr("传输已授权") : tr("远端已授权");
+            row.access = FileAccessLabel{
+                .granted = row.granted,
+                .automatic = info.value(QStringLiteral("file_agent_global")).toBool(),
+                .local = info.value(QStringLiteral("file_agent_local_allowed")).toBool(),
+                .remoteRoot = info.value(QStringLiteral("file_agent_remote_root")) == QStringLiteral("/"),
+                .localRoot = info.value(QStringLiteral("file_agent_local_root")) == QStringLiteral("/")
+            }.text();
         }
         rows.append(row);
     }
@@ -271,7 +276,8 @@ void SessionActivityDialog::filter()
         const int category = m_categories->currentIndex();
         if ((category == 1 && !row.active) || (category == 2 && !row.background)
             || (category == 3 && !row.granted)) continue;
-        const auto text = row.title + QLatin1Char(' ') + row.detail + QLatin1Char(' ') + row.access;
+        const auto text = row.title + QLatin1Char(' ') + row.detail + QLatin1Char(' ') + row.access
+            + (row.active ? tr(" AI 活动") : QString());
         if (!std::all_of(words.begin(), words.end(), [&text](const auto &word) {
                 return text.contains(word, Qt::CaseInsensitive);
             })) continue;
@@ -281,7 +287,7 @@ void SessionActivityDialog::filter()
         item->setData(Detail, row.detail);
         item->setData(Access, row.access);
         item->setData(Active, row.active);
-        item->setData(Qt::AccessibleTextRole, text + (row.active ? tr(" AI 活动") : QString()));
+        item->setData(Qt::AccessibleTextRole, text);
         if (row.id == before) m_list->setCurrentItem(item);
     }
     m_counts->setText(tr("标签 %1  ·  AI 活动 %2  ·  文件授权 %3").arg(tabs).arg(active).arg(granted));

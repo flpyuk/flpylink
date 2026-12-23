@@ -3,6 +3,7 @@
 #include "preferencesdocument.h"
 #include "sshsessionpage.h"
 #include "sessionmanager.h"
+#include "fileaccesslabel.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUuid>
@@ -62,6 +63,20 @@
 using WorkspaceIcons::Glyph;
 
 namespace {
+#ifdef REMMINA_HAVE_KIO
+// Use the effective grant on this tab. The global preference alone cannot
+// tell us whether a grant was revoked or replaced with a narrower scope.
+QString fileAccessLabel(const SftpSessionPage *files)
+{
+    const auto local = files->agentLocalScope();
+    return FileAccessLabel{.granted = files->agentFileAccessAllowed(),
+                           .automatic = files->hasGlobalAiAccess(),
+                           .local = !local.isEmpty(),
+                           .remoteRoot = files->agentFileScope() == QStringLiteral("/"),
+                           .localRoot = local == QStringLiteral("/")}.text();
+}
+#endif
+
 // Retain QTabWidget's native ordering, accessibility, close signals and drag
 // machinery. Only customize the paint of its existing close controls.
 class WorkspaceTabs final : public QTabWidget {
@@ -123,7 +138,7 @@ public:
             const bool status = key == QStringLiteral("sessionInputStatus") ||
                                 key == QStringLiteral("allowAgentFileTransfer") ||
                                 key == QStringLiteral("splitFileGrantStatus");
-            const auto mode = narrow && (!status || (width < 590 && key == QStringLiteral("splitFileGrantStatus")))
+            const auto mode = narrow && !status
                 ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
             if (button->toolButtonStyle() != mode) button->setToolButtonStyle(mode);
         }
@@ -870,12 +885,14 @@ void SessionWindow::showPalette(const QList<QAction *> &localActions)
         QStringList detail{tr("标签 %1").arg(i + 1), it->protocol};
         if (it->id == source) detail << tr("当前");
         if (!it->active.isEmpty()) detail << tr("AI 正在操作");
-        if (const auto *ssh = qobject_cast<const SshSessionPage *>(page))
+        if (const auto *ssh = qobject_cast<const SshSessionPage *>(page)) {
+            if (!ssh->agentSessionRunning()) detail << tr("已结束");
             detail << (ssh->inputOwner() == QStringLiteral("user") ? tr("手动控制") :
                        ssh->inputOwner() == QStringLiteral("mcp") ? tr("AI 控制") : tr("共享输入"));
+        }
 #ifdef REMMINA_HAVE_KIO
         if (const auto *files = qobject_cast<const SftpSessionPage *>(page))
-            detail << (files->agentFileAccessAllowed() ? tr("AI 文件已授权") : tr("AI 文件未授权"));
+            detail << fileAccessLabel(files);
 #endif
         entries << SessionPalette::Entry{SessionPalette::Tab, m_tabs->tabIcon(i),
             it->title.simplified(), detail.join(QStringLiteral("  ·  ")), it->id, {}};
@@ -969,12 +986,9 @@ void SessionWindow::setupMenus()
     transfer->setObjectName(QStringLiteral("allowAgentFileTransfer"));
     auto *revoke = m_fileMenu->addAction(tr("撤销 AI 文件传输权限"));
     revoke->setObjectName(QStringLiteral("revokeAgentFileTransfer"));
-    connect(m_fileMenu, &QMenu::aboutToShow, this, [this, transfer, revoke] {
+    connect(m_fileMenu, &QMenu::aboutToShow, this, [this, revoke] {
         const auto *page = currentSftpPage();
-        const bool allowed = page && page->agentFileAccessAllowed();
-        transfer->setEnabled(page != nullptr);
-        transfer->setText(allowed ? tr("AI 传输已授权 · 查看或更改…") : tr("允许 AI 传输文件…"));
-        revoke->setEnabled(allowed);
+        revoke->setEnabled(page && page->agentFileAccessAllowed());
     });
     connect(revoke, &QAction::triggered, this, [this] {
         if (auto *page = currentSftpPage()) page->setAgentFileAccess(false);
@@ -1232,7 +1246,6 @@ void SessionWindow::setupMenus()
     m_splitAccessStatus = m_workspace->addAction(WorkspaceIcons::icon(Glyph::Shield), tr("文件权限"));
     m_splitAccessStatus->setObjectName(QStringLiteral("splitFileGrantStatus"));
     m_splitAccessStatus->setVisible(false);
-    m_splitAccessStatus->setToolTip(tr("切换到右侧或下方的文件页查看权限，不会授予访问"));
     connect(m_splitAccessStatus, &QAction::triggered, this, [this] { focusSplitPane(true); });
     auto *space = new QWidget(m_workspace);
     space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -1510,8 +1523,11 @@ void SessionWindow::updateWorkspace()
     m_sideBySide->setIcon(WorkspaceIcons::icon(Glyph::Columns));
     const auto *side = qobject_cast<SftpSessionPage *>(m_splitFiles);
     m_splitAccessStatus->setVisible(ssh && side);
-    if (side) m_splitAccessStatus->setText(side->agentFileAccessAllowed()
-        ? tr("AI 文件已授权") : tr("AI 文件未授权"));
+    if (side) {
+        const auto label = fileAccessLabel(side);
+        m_splitAccessStatus->setText(label);
+        m_splitAccessStatus->setToolTip(tr("%1。切换到文件页查看权限，不会授予访问。").arg(label));
+    }
     const bool preview = canPreviewDirectory();
     m_directoryPreview->setVisible(preview);
     if (!preview) m_directoryPreview->setChecked(false);
@@ -1520,9 +1536,11 @@ void SessionWindow::updateWorkspace()
         : paired ? tr("同屏显示已打开的终端与文件") : tr("打开此连接的 SFTP 并与终端同屏显示"));
     m_transfer->setVisible(files != nullptr);
     if (files) {
-        m_transfer->setEnabled(true);
-        m_transfer->setIconText(files->hasGlobalAiAccess() ? tr("AI 全局授权") : files->agentFileAccessAllowed() ? tr("AI 已授权") : tr("AI 未授权"));
-        m_transfer->setToolTip(tr("查看或更改当前文件页的 AI 传输权限"));
+        const auto label = fileAccessLabel(files);
+        m_transfer->setText(files->agentFileAccessAllowed() ? tr("%1 · 查看或更改…").arg(label)
+                                                           : tr("允许 AI 传输文件…"));
+        m_transfer->setIconText(label);
+        m_transfer->setToolTip(tr("%1。查看或更改当前文件页的 AI 传输权限。").arg(label));
         canSearch = files->metaObject()->indexOfMethod("showFileFilter()") >= 0;
     }
     m_switchPane->setVisible(ssh || files);

@@ -6,6 +6,7 @@
 #include "profiledocument.h"
 #include "preferencesdialog.h"
 #include "preferencesdocument.h"
+#include "dialogchrome.h"
 #if defined(REMMINA_HAVE_QTERMWIDGET) || defined(REMMINA_HAVE_VNC) || defined(REMMINA_HAVE_RDP)
 #include "sessionwindow.h"
 #include "sessionactivitydialog.h"
@@ -39,6 +40,7 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QResizeEvent>
 #include <QStackedWidget>
 #include <QSortFilterProxyModel>
@@ -73,7 +75,7 @@ using WorkspaceIcons::Glyph;
 
 class ProfileFilterModel final : public QSortFilterProxyModel {
 public:
-    enum { PinnedRole = Qt::UserRole + 31 };
+    enum { PinnedRole = Qt::UserRole + 31, CountRole };
 
     explicit ProfileFilterModel(QObject *parent) : QSortFilterProxyModel(parent)
     {
@@ -82,7 +84,7 @@ public:
         m_recent = QSettings().value(QStringLiteral("frontend/orderByModified"), false).toBool();
     }
 
-    bool isPinned(const QString &path) const { return m_pins.contains(keyFor(path)); }
+    bool isPinned(const QString &path) const { return !m_pins.isEmpty() && m_pins.contains(keyFor(path)); }
     bool pinsOnly() const { return m_pinsOnly; }
     bool recentFirst() const { return m_recent; }
     void togglePin(const QString &path)
@@ -121,31 +123,20 @@ public:
         invalidate();
     }
 
-    void setGroup(const QString &group, bool pinsOnly = false)
+    void setFilters(const QString &group, bool pinsOnly, const QString &label, const QString &protocol)
     {
-        if (m_group == group && m_pinsOnly == pinsOnly)
+        if (m_group == group && m_pinsOnly == pinsOnly && m_label == label && m_protocol == protocol)
             return;
-        m_pinsOnly = pinsOnly;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
         beginFilterChange();
-        m_group = group;
-        endFilterChange(QSortFilterProxyModel::Direction::Rows);
-#else
-        m_group = group;
-        invalidateFilter();
 #endif
-    }
-
-    void setLabel(const QString &label)
-    {
-        if (m_label == label)
-            return;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
-        beginFilterChange();
+        m_group = group;
+        m_pinsOnly = pinsOnly;
         m_label = label;
+        m_protocol = protocol;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
 #else
-        m_label = label;
         invalidateFilter();
 #endif
     }
@@ -175,7 +166,9 @@ protected:
         if (!profile)
             return false;
         if (m_pinsOnly && !isPinned(profile->filePath)) return false;
-        if (!m_group.isEmpty() && profile->group != m_group)
+        if (!m_protocol.isEmpty() && profile->protocol.compare(m_protocol, Qt::CaseInsensitive) != 0)
+            return false;
+        if (!m_group.isEmpty() && profile->group.trimmed() != m_group)
             return false;
         if (!m_label.isEmpty()) {
             bool found = false;
@@ -210,6 +203,7 @@ private:
     bool m_recent = false;
     QString m_group;
     QString m_label;
+    QString m_protocol;
 };
 
 // The navigation rail is one surface. Its two QListWidgets retain native
@@ -246,6 +240,16 @@ public:
         }
         QFont font = opt.font;
         font.setBold(active);
+        const QString count = index.data(ProfileFilterModel::CountRole).toString();
+        const int countWidth = opt.fontMetrics.horizontalAdvance(count);
+        if (!count.isEmpty() && text.width() >= countWidth + 4 * opt.fontMetrics.height()) {
+            QColor muted = opt.palette.windowText().color();
+            muted.setAlphaF(0.7);
+            p->setPen(muted);
+            p->setFont(opt.font);
+            p->drawText(text, Qt::AlignVCenter | Qt::AlignRight, count);
+            text.adjust(0, 0, -countWidth - 10, 0);
+        }
         p->setFont(font);
         p->setPen(opt.palette.windowText().color());
         p->drawText(text, Qt::AlignVCenter | Qt::AlignLeading,
@@ -330,7 +334,6 @@ class ConnectionActions final : public QToolBar {
 public:
     explicit ConnectionActions(QWidget *parent) : QToolBar(parent)
     {
-        setContentsMargins(8, 5, 8, 5);
         auto *space = new QWidget(this);
         space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         m_spaceAction = addWidget(space);
@@ -339,10 +342,11 @@ public:
 
     void resizeEvent(QResizeEvent *event) override
     {
-        const auto style = event->size().width() < qMax(310, 15 * fontMetrics().height())
-            ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon;
+        // Keep all four actions available when the sidebar leaves little room.
+        const auto style = event->size().width() < qMax(370, 21 * fontMetrics().height())
+            ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
         if (style != toolButtonStyle()) setToolButtonStyle(style);
-        m_spaceAction->setVisible(style != Qt::ToolButtonTextOnly);
+        m_spaceAction->setVisible(event->size().width() >= 230);
         QToolBar::resizeEvent(event);
     }
 
@@ -550,7 +554,8 @@ MainWindow::MainWindow(QString backend, QWidget *parent)
 {
     setupUi();
     applyPreferences();
-    reloadProfiles();
+    updateGroups();
+    applyFilters();
 }
 
 bool MainWindow::trayActive() const
@@ -564,7 +569,8 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
     connect(newAction, &QAction::triggered, this, &MainWindow::createProfile);
 
     m_connectAction = new QAction(WorkspaceIcons::icon(Glyph::Connect), tr("连接"), this);
-    m_connectAction->setShortcut(Qt::Key_Return);
+    m_connectAction->setShortcuts({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
+    m_connectAction->setShortcutContext(Qt::WidgetShortcut);
     connect(m_connectAction, &QAction::triggered, this, &MainWindow::connectSelected);
 
     m_sftpAction = new QAction(WorkspaceIcons::icon(Glyph::Files), tr("SFTP 文件"), this);
@@ -608,10 +614,13 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
     settingsAction->setMenuRole(QAction::PreferencesRole);
     connect(settingsAction, &QAction::triggered, this, &MainWindow::showPreferences);
 
+    m_mcpAction = new QAction(WorkspaceIcons::icon(Glyph::Shield), tr("AI / MCP"), this);
+    connect(m_mcpAction, &QAction::triggered, this, [this] { openPreferences(true); });
+
     auto *searchAction = new QAction(WorkspaceIcons::icon(Glyph::Search), tr("搜索"), this);
     searchAction->setShortcuts({QKeySequence(QKeySequence::Find), QKeySequence(QStringLiteral("Ctrl+K"))});
     connect(searchAction, &QAction::triggered, this, [this] {
-        m_search->show();
+        m_searchRow->show();
         m_search->setFocus(Qt::ShortcutFocusReason);
         m_search->selectAll();
     });
@@ -620,6 +629,7 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
     auto *appMenu = menuBar()->addMenu(tr("FlpyLink"));
     appMenu->addAction(aboutAction);
     appMenu->addAction(settingsAction);
+    appMenu->addAction(m_mcpAction);
     appMenu->addSeparator();
     appMenu->addAction(quitAction);
 
@@ -641,18 +651,9 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
         if (!selected) return;
         const QString path = selected->filePath;
         m_proxy->togglePin(path);
-        if (!m_proxy->pinsOnly() || m_proxy->isPinned(path)) {
-            for (int i = 0; i < m_proxy->rowCount(); ++i) {
-                auto row = m_proxy->index(i, 0);
-                if (row.data(Qt::UserRole).toString() == path) {
-                    m_list->setCurrentIndex(row);
-                    m_list->scrollTo(row);
-                    break;
-                }
-            }
-        }
+        updateFavoriteCount();
+        selectProfilePath(path, false);
         m_list->viewport()->update();
-        updateStatus();
     });
     addAction(m_pinAction);
     connectionMenu->addAction(m_pinAction);
@@ -660,7 +661,8 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
     connectionMenu->addSeparator();
     connectionMenu->addAction(m_deleteAction);
 
-    auto *sessionsAction = new QAction(QIcon::fromTheme("view-list-details"), tr("活动会话…"), this);
+    auto *sessionsAction = new QAction(WorkspaceIcons::icon(Glyph::Rows), tr("活动会话…"), this);
+    sessionsAction->setToolTip(tr("查看活动会话、接管 SSH 输入或撤销文件授权 (Ctrl+Shift+M)"));
     sessionsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")));
     connect(sessionsAction, &QAction::triggered, this, &MainWindow::showSessionManager);
 #ifndef REMMINA_HAVE_QTERMWIDGET
@@ -685,6 +687,19 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
         m_list->doItemsLayout();
         m_list->viewport()->update();
     });
+    m_viewOptions = new QToolButton(this);
+    m_viewOptions->setObjectName(QStringLiteral("connectionViewOptions"));
+    m_viewOptions->setAccessibleName(tr("排序与列表外观"));
+    m_viewOptions->setToolTip(m_viewOptions->accessibleName());
+    m_viewOptions->setIcon(WorkspaceIcons::icon(Glyph::Sort));
+    m_viewOptions->setIconSize(QSize(19, 19));
+    m_viewOptions->setAutoRaise(true);
+    m_viewOptions->setFocusPolicy(Qt::StrongFocus);
+    m_viewOptions->setPopupMode(QToolButton::InstantPopup);
+    auto *options = new QMenu(m_viewOptions);
+    options->addAction(recent);
+    options->addAction(compact);
+    m_viewOptions->setMenu(options);
 
     auto *helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
     helpMenu->addAction(aboutAction);
@@ -725,6 +740,7 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
     menu->addAction(refreshAction);
     menu->addAction(searchAction);
     menu->addAction(sessionsAction);
+    menu->addAction(m_mcpAction);
     menu->addSeparator();
     for (auto *section : {fileMenu, connectionMenu, viewMenu, helpMenu})
         menu->addMenu(section);
@@ -760,13 +776,37 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
         }
     }
 
-    auto *settings = new QToolButton(this);
-    settings->setDefaultAction(settingsAction);
-    settings->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    settings->setAutoRaise(true);
-    settings->setMinimumHeight(34);
-    settings->setFocusPolicy(Qt::StrongFocus);
-    navigation->addWidget(settings, 0, Qt::AlignLeft);
+    auto *divider = new QFrame(this);
+    divider->setFixedHeight(1);
+    divider->setStyleSheet(QStringLiteral("background: palette(midlight);"));
+    navigation->addWidget(divider);
+    const auto shortcut = [this](QAction *action, const QString &name) {
+        auto *button = new QToolButton(this);
+        button->setObjectName(name);
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setAutoRaise(true);
+        button->setMinimumHeight(qMax(32, fontMetrics().height() + 10));
+        button->setIconSize(QSize(17, 17));
+        button->setFocusPolicy(Qt::StrongFocus);
+        button->setStyleSheet(QStringLiteral(
+            "QToolButton { border: 1px solid transparent; padding: 3px 6px; border-radius: 6px; }"
+            "QToolButton:hover { background: palette(base); }"
+            "QToolButton:focus, QToolButton:pressed { border-color: palette(highlight); }"));
+        return button;
+    };
+    if (sessionsAction->isEnabled())
+        navigation->addWidget(shortcut(sessionsAction, QStringLiteral("activityButton")), 0, Qt::AlignLeft);
+    auto *footer = new QHBoxLayout;
+    auto *mcp = shortcut(m_mcpAction, QStringLiteral("mcpSettingsButton"));
+    mcp->setAccessibleName(tr("AI / MCP 设置"));
+    footer->addWidget(mcp);
+    footer->addStretch();
+    auto *settings = shortcut(settingsAction, QStringLiteral("preferencesButton"));
+    settings->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    settings->setAccessibleName(settingsAction->text());
+    footer->addWidget(settings);
+    navigation->addLayout(footer);
 
     m_toolbar = new ConnectionActions(this);
     m_toolbar->setWindowTitle(tr("选中连接的操作"));
@@ -775,7 +815,14 @@ void MainWindow::setupActions(QHBoxLayout *heading, QVBoxLayout *navigation)
     m_toolbar->setMovable(false);
     m_toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_toolbar->setIconSize(QSize(17, 17));
+    m_toolbar->setStyleSheet(QStringLiteral(
+        "QToolBar { border: none; spacing: 4px; padding: 5px 8px; }"
+        "QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 5px 7px; }"
+        "QToolButton#connectProfileButton:enabled:!pressed { background: palette(base); border-color: palette(highlight); }"
+        "QToolButton:hover, QToolButton:focus { background: palette(base); border-color: palette(highlight); }"
+        "QToolButton:pressed { background: palette(highlight); color: palette(highlighted-text); }"));
     m_toolbar->addAction(m_connectAction);
+    m_toolbar->widgetForAction(m_connectAction)->setObjectName(QStringLiteral("connectProfileButton"));
     m_toolbar->addAction(m_sftpAction);
     m_toolbar->addAction(m_pinAction);
     m_toolbar->addAction(m_editAction);
@@ -813,11 +860,10 @@ void MainWindow::setupUi()
     splitter->setChildrenCollapsible(false);
 
     auto *groupsPane = new QWidget(splitter);
-    groupsPane->setMinimumWidth(152);
     groupsPane->setMaximumWidth(260);
     auto *groupsLayout = new QVBoxLayout(groupsPane);
     groupsLayout->setContentsMargins(14, 18, 14, 14);
-    groupsLayout->setSpacing(6);
+    groupsLayout->setSpacing(5);
 
     auto *brand = new QHBoxLayout;
     brand->setContentsMargins(6, 0, 0, 0);
@@ -836,8 +882,7 @@ void MainWindow::setupUi()
     brand->addWidget(brandTitle);
     brand->addStretch();
     groupsLayout->addLayout(brand);
-    groupsPane->setMinimumWidth(qMax(152, brand->minimumSize().width() + 28));
-    groupsLayout->addSpacing(14);
+    groupsLayout->addSpacing(8);
 
     const auto addFilters = [groupsPane, groupsLayout](const QString &heading,
                                                        const QString &name, bool tags) {
@@ -868,7 +913,7 @@ void MainWindow::setupUi()
         return list;
     };
     m_groups = addFilters(tr("分组"), tr("连接分组"), false);
-    groupsLayout->addSpacing(10);
+    groupsLayout->addSpacing(4);
     m_tags = addFilters(tr("标签"), tr("连接标签"), true);
     groupsLayout->addStretch(0); // Keep Settings at the bottom once both lists fit.
 
@@ -898,22 +943,36 @@ void MainWindow::setupUi()
     contentHeader->addWidget(m_connectionCount);
     contentHeader->addStretch();
     setupActions(contentHeader, groupsLayout);
+    // Reserve room for the wordmark and the two footer shortcuts at large text sizes.
+    groupsPane->setMinimumWidth(qBound(152, groupsLayout->minimumSize().width(), groupsPane->maximumWidth()));
     contentLayout->addLayout(contentHeader);
 
-    m_search = new QLineEdit(contentPane);
+    m_searchRow = new QWidget(contentPane);
+    auto *searchLayout = new QHBoxLayout(m_searchRow);
+    searchLayout->setContentsMargins(0, 0, 0, 0);
+    searchLayout->setSpacing(8);
+    m_search = new QLineEdit(m_searchRow);
     m_search->setAccessibleName(tr("搜索连接"));
     m_search->setClearButtonEnabled(true);
     m_search->setTextMargins(6, 0, 6, 0);
-    m_search->setMinimumHeight(qMax(38, m_search->fontMetrics().height() + 16));
     m_search->setObjectName(QStringLiteral("connectionSearch"));
-    m_search->setToolTip(tr("用空格组合关键词，例如：SSH 开发  ·  Ctrl+K"));
-    m_search->setStyleSheet(QStringLiteral(
-        "QLineEdit#connectionSearch { border: 1px solid palette(midlight); border-radius: 9px;"
-        " background: palette(alternate-base); padding: 2px 6px; }"
-        "QLineEdit#connectionSearch:focus { border-color: palette(highlight); background: palette(base); }"));
+    m_search->setToolTip(tr("Ctrl+K 搜索，空格组合关键词，方向键选择结果，Esc 清空搜索"));
     m_search->addAction(WorkspaceIcons::icon(Glyph::Search), QLineEdit::LeadingPosition);
-    m_search->setPlaceholderText(tr("搜索名称、服务器、协议或标签，空格组合关键词…"));
-    contentLayout->addWidget(m_search);
+    m_search->setPlaceholderText(tr("搜索名称、服务器、分组或标签…    Ctrl+K"));
+    searchLayout->addWidget(m_search, 1);
+    m_protocol = new DialogChrome::Combo(m_searchRow);
+    m_protocol->setObjectName(QStringLiteral("connectionProtocol"));
+    m_protocol->setAccessibleName(tr("按协议筛选连接"));
+    m_protocol->setToolTip(tr("精确匹配协议，可与搜索、分组和标签组合使用"));
+    m_protocol->setFixedWidth(fontMetrics().horizontalAdvance(tr("全部协议")) + 44);
+    searchLayout->addWidget(m_protocol);
+    searchLayout->addWidget(m_viewOptions);
+    DialogChrome::fields(m_searchRow);
+    const int fieldHeight = qMax(38, m_search->fontMetrics().height() + 16);
+    m_search->setMinimumHeight(fieldHeight);
+    m_protocol->setMinimumHeight(fieldHeight);
+    m_viewOptions->setMinimumHeight(fieldHeight);
+    contentLayout->addWidget(m_searchRow);
 
     m_list = new QListView(contentPane);
     WorkspaceChrome::scrollBar(m_list->verticalScrollBar());
@@ -956,6 +1015,7 @@ void MainWindow::setupUi()
     emptyLayout->addSpacing(10);
     m_emptyConnectionAction = new QPushButton(emptyPane);
     m_emptyConnectionAction->setObjectName(QStringLiteral("connectionEmptyAction"));
+    DialogChrome::button(m_emptyConnectionAction);
     emptyLayout->addWidget(m_emptyConnectionAction, 0, Qt::AlignHCenter);
     emptyLayout->addStretch();
     m_connectionStack->addWidget(emptyPane);
@@ -966,9 +1026,7 @@ void MainWindow::setupUi()
             createProfile();
             return;
         }
-        m_search->clear();
-        m_groups->setCurrentRow(0);
-        m_tags->setCurrentRow(0);
+        clearFilters();
         if (m_search->isVisible())
             m_search->setFocus();
         else
@@ -978,13 +1036,27 @@ void MainWindow::setupUi()
     dismissSearch->setContext(Qt::WidgetShortcut);
     connect(dismissSearch, &QShortcut::activated, this, [this] {
         m_search->clear();
-        if (m_searchHiddenByDefault)
-            m_search->hide();
+        if (m_searchHiddenByDefault) {
+            m_protocol->setCurrentIndex(0);
+            m_searchRow->hide();
+        }
         if (m_list->isVisible())
             m_list->setFocus(Qt::ShortcutFocusReason);
         else
             m_emptyConnectionAction->setFocus(Qt::ShortcutFocusReason);
     });
+    const auto focusResult = [this](bool last) {
+        const int rows = m_proxy->rowCount();
+        if (!rows) return;
+        m_list->setCurrentIndex(m_proxy->index(last ? rows - 1 : 0, ProfileModel::NameColumn));
+        m_list->setFocus(Qt::ShortcutFocusReason);
+    };
+    for (auto key : {Qt::Key_Down, Qt::Key_Up}) {
+        auto *jump = new QShortcut(QKeySequence(key), m_search);
+        jump->setContext(Qt::WidgetShortcut);
+        connect(jump, &QShortcut::activated, this, [focusResult, key] { focusResult(key == Qt::Key_Up); });
+    }
+    connect(m_search, &QLineEdit::returnPressed, this, [focusResult] { focusResult(false); });
     splitter->addWidget(groupsPane);
     splitter->addWidget(contentPane);
     splitter->setStretchFactor(0, 0);
@@ -996,15 +1068,9 @@ void MainWindow::setupUi()
         m_proxy->setQuery(query);
         updateStatus();
     });
-    connect(m_groups, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
-        m_proxy->setGroup(item ? item->data(Qt::UserRole).toString() : QString(),
-                          item && item->data(ProfileFilterModel::PinnedRole).toBool());
-        updateStatus();
-    });
-    connect(m_tags, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
-        m_proxy->setLabel(item ? item->data(Qt::UserRole).toString() : QString());
-        updateStatus();
-    });
+    connect(m_groups, &QListWidget::currentItemChanged, this, &MainWindow::applyFilters);
+    connect(m_tags, &QListWidget::currentItemChanged, this, &MainWindow::applyFilters);
+    connect(m_protocol, &QComboBox::currentIndexChanged, this, &MainWindow::applyFilters);
     connect(m_list, &QListView::doubleClicked, this, [this](const QModelIndex &) {
         if (m_defaultActionMode == 1)
             editSelected();
@@ -1018,60 +1084,102 @@ void MainWindow::setupUi()
 
     m_proxy->sort(ProfileModel::NameColumn, Qt::AscendingOrder);
 }
+
+void MainWindow::applyFilters()
+{
+    const auto *group = m_groups->currentItem();
+    const auto *tag = m_tags->currentItem();
+    m_proxy->setFilters(group ? group->data(Qt::UserRole).toString() : QString(),
+                        group && group->data(ProfileFilterModel::PinnedRole).toBool(),
+                        tag ? tag->data(Qt::UserRole).toString() : QString(),
+                        m_protocol->currentData().toString());
+    updateStatus();
+}
+
+void MainWindow::clearFilters()
+{
+    m_search->clear();
+    m_protocol->setCurrentIndex(0);
+    m_groups->setCurrentRow(0);
+    m_tags->setCurrentRow(0);
+}
+
 void MainWindow::reloadProfiles()
 {
-    const bool savedOnly = m_proxy->pinsOnly();
-    const QString oldGroup = m_groups && m_groups->currentItem()
-        ? m_groups->currentItem()->data(Qt::UserRole).toString() : QString();
-    const QString oldLabel = m_tags && m_tags->currentItem()
-        ? m_tags->currentItem()->data(Qt::UserRole).toString() : QString();
+    const auto *selected = selectedProfile();
+    const QString path = selected ? selected->filePath : QString();
     m_model->reload();
     updateGroups();
-    for (int row = 0; row < m_groups->count(); ++row) {
-        if (m_groups->item(row)->data(ProfileFilterModel::PinnedRole).toBool() == savedOnly &&
-            m_groups->item(row)->data(Qt::UserRole).toString() == oldGroup) {
-            m_groups->setCurrentRow(row);
-            break;
-        }
-    }
-    for (int row = 0; row < m_tags->count(); ++row) {
-        if (m_tags->item(row)->data(Qt::UserRole).toString() == oldLabel) {
-            m_tags->setCurrentRow(row);
-            break;
-        }
-    }
-    updateStatus();
+    applyFilters();
+    if (!path.isEmpty()) selectProfilePath(path, false);
+}
+
+static void setFilterCount(QListWidgetItem *item, int count)
+{
+    item->setData(ProfileFilterModel::CountRole, count);
+    item->setData(Qt::AccessibleDescriptionRole, MainWindow::tr("共 %1 个连接").arg(count));
+}
+
+void MainWindow::updateFavoriteCount()
+{
+    int count = 0;
+    for (int i = 0; i < m_model->rowCount(); ++i)
+        if (m_proxy->isPinned(m_model->profileAt(i)->filePath)) ++count;
+    setFilterCount(m_groups->item(1), count);
 }
 
 void MainWindow::updateGroups()
 {
+    // Populate all three controls before filtering so a refresh doesn't
+    // momentarily select another connection or discard the current scope.
+    const QSignalBlocker groups(m_groups), tags(m_tags), protocol(m_protocol);
+    const bool savedOnly = m_proxy->pinsOnly();
+    const QString oldGroup = m_groups->currentItem()
+        ? m_groups->currentItem()->data(Qt::UserRole).toString() : QString();
+    const QString oldLabel = m_tags->currentItem()
+        ? m_tags->currentItem()->data(Qt::UserRole).toString() : QString();
+    const QString oldProtocol = m_protocol->currentData().toString();
+
+    m_protocol->clear();
+    m_protocol->addItem(tr("全部协议"), QString());
+    for (const auto &name : m_model->protocols()) m_protocol->addItem(name, name);
+    m_protocol->setCurrentIndex(qMax(0, m_protocol->findData(oldProtocol)));
+    m_protocol->setEnabled(m_protocol->count() > 1);
+
     m_groups->clear();
     auto *allItem = new QListWidgetItem(WorkspaceIcons::icon(Glyph::Grid), tr("全部连接"));
     allItem->setData(Qt::UserRole, QString());
+    setFilterCount(allItem, m_model->rowCount());
     m_groups->addItem(allItem);
     auto *pinned = new QListWidgetItem(WorkspaceIcons::icon(Glyph::Star), tr("我的收藏"));
     pinned->setData(ProfileFilterModel::PinnedRole, true);
     m_groups->addItem(pinned);
+    updateFavoriteCount();
+    m_groups->setCurrentRow(savedOnly ? 1 : 0);
 
     for (const QString &group : m_model->groups()) {
         auto *item = new QListWidgetItem(WorkspaceIcons::icon(Glyph::Folder), group);
         item->setData(Qt::UserRole, group);
         item->setToolTip(Qt::convertFromPlainText(group));
+        setFilterCount(item, m_model->groupCount(group));
         m_groups->addItem(item);
+        if (group == oldGroup) m_groups->setCurrentItem(item);
     }
-    m_groups->setCurrentRow(0);
 
     m_tags->clear();
     auto *allTags = new QListWidgetItem(WorkspaceIcons::icon(Glyph::Tag), tr("全部标签"));
     allTags->setData(Qt::UserRole, QString());
+    setFilterCount(allTags, m_model->rowCount());
     m_tags->addItem(allTags);
+    m_tags->setCurrentRow(0);
     for (const QString &label : m_model->labels()) {
         auto *item = new QListWidgetItem(WorkspaceIcons::icon(Glyph::Tag), label);
         item->setData(Qt::UserRole, label);
         item->setToolTip(Qt::convertFromPlainText(label));
+        setFilterCount(item, m_model->labelCount(label));
         m_tags->addItem(item);
+        if (label.compare(oldLabel, Qt::CaseInsensitive) == 0) m_tags->setCurrentItem(item);
     }
-    m_tags->setCurrentRow(0);
 }
 void MainWindow::applyPreferences()
 {
@@ -1080,9 +1188,11 @@ void MainWindow::applyPreferences()
         return;
 
     m_searchHiddenByDefault = preferences.booleanValue(QStringLiteral("hide_searchbar"), false);
-    if (m_searchHiddenByDefault)
+    if (m_searchHiddenByDefault) {
         m_search->clear();
-    m_search->setVisible(!m_searchHiddenByDefault);
+        m_protocol->setCurrentIndex(0);
+    }
+    m_searchRow->setVisible(!m_searchHiddenByDefault);
     m_toolbarEnabled = !preferences.booleanValue(QStringLiteral("hide_toolbar"), false);
     m_toolbar->setVisible(m_toolbarEnabled && m_proxy->rowCount() > 0);
 
@@ -1100,6 +1210,9 @@ void MainWindow::applyPreferences()
     }
 
     QSettings frontendSettings;
+    m_mcpAction->setToolTip(frontendSettings.value(QStringLiteral("ai/globalAccess"), false).toBool()
+        ? tr("AI / MCP 设置 · FTP/SFTP 已启用全局文件授权")
+        : tr("AI / MCP 设置 · FTP/SFTP 文件访问按标签页授权"));
     updateTray(frontendSettings.value(QStringLiteral("frontend/showTray"), true).toBool());
 }
 
@@ -1150,7 +1263,13 @@ void MainWindow::updateTray(bool enabled)
 
 void MainWindow::showPreferences()
 {
+    openPreferences(false);
+}
+
+void MainWindow::openPreferences(bool mcpPage)
+{
     PreferencesDialog dialog(this);
+    if (mcpPage) dialog.showMcpPage();
 #if defined(REMMINA_HAVE_KIO) && defined(REMMINA_HAVE_QTERMWIDGET)
     connect(&dialog, &PreferencesDialog::globalAiAccessChanged, &SessionWindow::applyGlobalAiAccess);
 #endif
@@ -1185,9 +1304,9 @@ void MainWindow::updateStatus()
     m_emptyHeading->setText(noProfiles ? tr("添加第一个连接") : tr("没有匹配的连接"));
     m_emptyConnections->setText(noProfiles
         ? tr("保存后，就可以从这里打开终端、传输文件或连接远程桌面。")
-        : m_proxy->pinsOnly() && m_search->text().isEmpty() && m_tags->currentRow() <= 0
+        : m_proxy->pinsOnly() && m_search->text().isEmpty() && m_tags->currentRow() <= 0 && m_protocol->currentIndex() <= 0
             ? tr("从全部连接中选择一项，点击收藏。收藏的连接会排在前面。")
-            : tr("换个关键词，或清除分组和标签筛选。"));
+            : tr("换个关键词，或清除协议、分组和标签筛选。"));
     m_emptyConnectionAction->setText(noProfiles ? tr("新建连接…") : tr("清除筛选"));
     m_connectionStack->setCurrentIndex(noMatches ? 1 : 0);
     m_connectionCount->setText(m_proxy->rowCount() == m_model->rowCount()
@@ -1195,22 +1314,24 @@ void MainWindow::updateStatus()
         : tr("%1 / %2").arg(m_proxy->rowCount()).arg(m_model->rowCount()));
 }
 
-void MainWindow::selectProfilePath(const QString &path)
+void MainWindow::selectProfilePath(const QString &path, bool reveal)
 {
     if (path.isEmpty())
         return;
-    m_groups->setCurrentRow(0);
-    if (m_tags) m_tags->setCurrentRow(0);
     for (int row = 0; row < m_model->rowCount(); ++row) {
         const QModelIndex source = m_model->index(row, ProfileModel::NameColumn);
         if (source.data(Qt::UserRole).toString() != path)
             continue;
-        const QModelIndex proxy = m_proxy->mapFromSource(source);
+        QModelIndex proxy = m_proxy->mapFromSource(source);
+        if (!proxy.isValid() && reveal) {
+            clearFilters();
+            proxy = m_proxy->mapFromSource(source);
+        }
         if (proxy.isValid()) {
             m_list->setCurrentIndex(proxy);
             m_list->selectionModel()->select(
                 proxy, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-            m_list->scrollTo(proxy, QAbstractItemView::PositionAtCenter);
+            m_list->scrollTo(proxy, reveal ? QAbstractItemView::PositionAtCenter : QAbstractItemView::EnsureVisible);
         }
         break;
     }

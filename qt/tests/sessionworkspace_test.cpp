@@ -395,13 +395,15 @@ int main(int argc, char **argv)
     });
     permission->trigger();
     if (files->agentFileScope() != "/" || files->agentLocalScope() != "/" ||
-        files->hasGlobalAiAccess() || !SessionWindow::revokeTabFileAccess(fileId)) return 120;
+        files->hasGlobalAiAccess() || !permission->iconText().contains(QStringLiteral("根目录")) ||
+        !SessionWindow::revokeTabFileAccess(fileId)) return 120;
     SftpPageListingTest::setLocation(files, original);
     SessionWindow::applyGlobalAiAccess(true);
     const auto automatic = tabInfo(1);
     if (!automatic.value("file_agent_global").toBool() ||
         automatic.value("file_agent_remote_root") != "/" ||
         automatic.value("file_agent_local_root") != "/" ||
+        !permission->iconText().contains(QStringLiteral("全局授权")) ||
         ssh->inputOwner() != QStringLiteral("user")) return 121;
     SessionWindow::applyGlobalAiAccess(false);
     if (files->agentFileAccessAllowed() || !files->agentLocalScope().isEmpty()) return 122;
@@ -449,8 +451,8 @@ int main(int argc, char **argv)
     const auto grantRoot = files->agentLocalScope();
     auto *quick = window->findChild<QAction *>(QStringLiteral("sessionQuickSwitch"));
     if (!quick || !quick->isEnabled()) return 75;
-    const auto paletteKey = [](QLineEdit *field, int key) {
-        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+    const auto paletteKey = [](QLineEdit *field, int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QKeyEvent press(QEvent::KeyPress, key, modifiers);
         QApplication::sendEvent(field, &press);
         settle();
     };
@@ -464,11 +466,23 @@ int main(int argc, char **argv)
     auto *query = palette->findChild<QLineEdit *>(QStringLiteral("sessionPaletteFilter"));
     auto *matches = palette->findChild<QListWidget *>(QStringLiteral("sessionPaletteMatches"));
     auto *sections = palette->findChild<QTabBar *>(QStringLiteral("sessionPaletteSections"));
-    if (!query || !matches || !sections || sections->count() != 4 || matches->count() < 10) return 77;
+    auto *empty = palette->findChild<QLabel *>(QStringLiteral("sessionPaletteEmpty"));
+    if (!query || !matches || !sections || sections->count() != 4 || matches->count() < 10 ||
+        !empty || empty->isVisible() || !sections->tabText(1).contains(QLatin1Char('2'))) return 77;
     if (!prefix.isEmpty() && !palette->grab().save(prefix + QStringLiteral("-palette.png"))) return 78;
     query->setText(QStringLiteral("not-a-tab-name"));
     paletteKey(query, Qt::Key_Return);
-    if (!palette || !palette->isVisible() || matches->count() != 0) return 79;
+    if (!palette || !palette->isVisible() || matches->count() != 0 || !empty->isVisible() ||
+        !sections->tabText(0).contains(QLatin1Char('0'))) return 79;
+    palette->resize(360, 300);
+    query->setText(QStringLiteral("df 磁盘"));
+    paletteKey(query, Qt::Key_Tab, Qt::ControlModifier);
+    if (sections->currentIndex() != 1 || !empty->isVisible() || !empty->text().contains(QStringLiteral("全部")) ||
+        !sections->accessibleTabName(3).contains(QLatin1Char('1')) || matches->count()) return 123;
+    paletteKey(query, Qt::Key_Backtab, Qt::ControlModifier | Qt::ShiftModifier);
+    if (sections->currentIndex() != 0 || empty->isVisible() || matches->count() != 1 ||
+        matches->currentItem()->text() != QStringLiteral("df -h .") ||
+        matches->viewport()->height() < matches->sizeHintForRow(0)) return 124;
     query->clear();
     sections->setCurrentIndex(1);
     paletteKey(query, Qt::Key_Down);
@@ -692,6 +706,11 @@ int main(int argc, char **argv)
     auto *ungranted = qobject_cast<SftpSessionPage *>(area->widget(1));
     if (!ungranted || !follow->isVisible() || follow->isChecked()) return 57;
     SftpPageListingTest::seed(ungranted);
+    SessionWindow::applyGlobalAiAccess(true);
+    if (!grant->text().contains(QStringLiteral("全局授权")) || !grant->toolTip().contains(grant->text()))
+        return 125;
+    SessionWindow::applyGlobalAiAccess(false);
+    if (!grant->text().contains(QStringLiteral("未授权"))) return 126;
     SftpPageListingTest::snapshots(ungranted);
     follow->trigger();
     term->receivedData(QStringLiteral("\033]7;file://demo.invalid/www/assets\007"));

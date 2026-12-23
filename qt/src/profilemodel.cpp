@@ -8,7 +8,7 @@
 #include <QStandardPaths>
 #include <QTextDocument>
 
-#include <algorithm>
+#include <utility>
 
 ProfileModel::ProfileModel(QObject *parent)
     : QAbstractTableModel(parent)
@@ -65,7 +65,7 @@ QVariant ProfileModel::data(const QModelIndex &index, int role) const
     case ServerColumn: return profile.server;
     case ProtocolColumn:
         return profile.protocol.compare(QStringLiteral("SFTP"), Qt::CaseInsensitive) == 0
-            ? tr("SFTP-Only") : profile.protocol;
+            ? tr("SFTP-Only") : profile.protocol.toUpper();
     case LastUsedColumn: return profile.lastUsed;
     default: return {};
     }
@@ -91,6 +91,29 @@ void ProfileModel::reload()
 {
     beginResetModel();
     m_profiles = discoverRemminaProfiles();
+    m_groups.clear();
+    m_labels.clear();
+    QSet<QString> protocols;
+    QHash<QString, QString> labelNames;
+    for (const auto &profile : std::as_const(m_profiles)) {
+        const QString group = profile.group.trimmed();
+        if (!group.isEmpty()) ++m_groups[group];
+        if (!profile.protocol.isEmpty()) protocols.insert(profile.protocol.toUpper());
+        // Label matching is case-insensitive. Count each connection once and
+        // retain the first spelling in the sidebar without editing the profile.
+        QSet<QString> seen;
+        const auto parts = profile.labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        for (const auto &part : parts) {
+            const auto label = part.trimmed();
+            const auto key = label.toCaseFolded();
+            if (label.isEmpty() || seen.contains(key)) continue;
+            seen.insert(key);
+            if (!labelNames.contains(key)) labelNames.insert(key, label);
+            ++m_labels[labelNames.value(key)];
+        }
+    }
+    m_protocols = protocols.values();
+    m_protocols.sort();
     endResetModel();
 }
 
@@ -103,27 +126,14 @@ const RemminaProfile *ProfileModel::profileAt(int row) const
 
 QStringList ProfileModel::groups() const
 {
-    QSet<QString> values;
-    for (const auto &profile : m_profiles) {
-        if (!profile.group.trimmed().isEmpty())
-            values.insert(profile.group.trimmed());
-    }
-    QStringList result(values.begin(), values.end());
+    QStringList result = m_groups.keys();
     result.sort(Qt::CaseInsensitive);
     return result;
 }
 
 QStringList ProfileModel::labels() const
 {
-    QSet<QString> values;
-    for (const auto &profile : m_profiles) {
-        const QStringList parts = profile.labels.split(QLatin1Char(','), Qt::SkipEmptyParts);
-        for (const QString &part : parts) {
-            const QString label = part.trimmed();
-            if (!label.isEmpty()) values.insert(label);
-        }
-    }
-    QStringList result(values.begin(), values.end());
+    QStringList result = m_labels.keys();
     result.sort(Qt::CaseInsensitive);
     return result;
 }

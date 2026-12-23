@@ -3,6 +3,7 @@
 #include "profiletypes.h"
 
 #include <QAbstractTableModel>
+#include <QHash>
 #include <QString>
 #include <QVector>
 
@@ -31,7 +32,13 @@ public:
     const RemminaProfile *profileAt(int row) const;
     QStringList groups() const;
     QStringList labels() const;
+    int groupCount(const QString &group) const { return m_groups.value(group); }
+    int labelCount(const QString &label) const { return m_labels.value(label); }
+    QStringList protocols() const { return m_protocols; }
 
 private:
     QVector<RemminaProfile> m_profiles;
+    QHash<QString, int> m_groups;
+    QHash<QString, int> m_labels;
+    QStringList m_protocols;
 };
