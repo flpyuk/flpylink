@@ -4,9 +4,11 @@ FlpyLink is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not t
 
 ## Approving live FTP/SFTP transfers
 
-By default each tab needs a grant. To grant both roots automatically, open **Settings → AI / MCP**, enable **全局开放 AI 权限，无需逐页批准**, and save. This applies to existing and future FTP/SFTP tabs across restarts. Every connected MCP client can then read and write files accessible to your local and remote accounts, including hidden files. Turning the option off cancels jobs using automatic grants and clears those grants. Revoking a single tab keeps it off until manually authorized, reopened or global access is switched on again. Human SSH takeover, credential isolation and overwrite checks still apply.
+By default each tab needs a grant. To grant both roots automatically, open **Settings → AI / MCP**, enable **全局授权 AI 读写根目录 /**, and save. This applies to existing and future FTP/SFTP tabs across restarts. Every connected MCP client can then read and write files accessible to your local and remote accounts, including hidden files. Turning the option off cancels jobs using automatic grants and clears those grants. Revoking a single tab keeps it off until manually authorized, reopened or global access is switched on again. This setting controls file tabs only. Independent SSH and SCP calls keep their own access rules.
 
-For a narrower grant, open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. To select the remote root explicitly, check **授权整个远端根目录 /** even if the listing is still loading. You can also enter `/` as the local directory. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default. To review or change the grant, use **File → AI access granted · Review or change…** (文件 → AI 传输已授权 · 查看或更改…). To revoke it, choose **File → Revoke AI file transfer access** (文件 → 撤销 AI 文件传输权限) or close that tab.
+For a narrower grant, open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. To select the remote root explicitly, check **授权整个远端根目录 /** even if the listing is still loading. You can also enter `/` as the local directory. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default.
+
+To review or change the grant, open **File** (文件) and choose the item ending in **Review or change…** (查看或更改…). The toolbar and **Activity Sessions** show the effective scope for each tab. For example, **AI 传输已授权** indicates a directory pair, **AI 远端根目录已授权** includes the remote root, and **AI 全局授权** indicates an automatic grant. To revoke access, choose **File → Revoke AI file transfer access** (文件 → 撤销 AI 文件传输权限) or close the tab.
 
 ## Connecting an AI client
 
@@ -23,7 +25,7 @@ FlpyLink's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP
 }
 ```
 
-The same configuration is available in **FlpyLink → 设置 → AI / MCP**, including a copy-to-clipboard button. The copy button requires an executable GUI/helper pair in the current installation. It will not use a standalone helper found on `PATH`. This screen is for *human setup*, not an additional Agent API; MCP itself remains the only AI bridge.
+Open **AI / MCP** in the connection manager sidebar or in **设置**. Choose **复制 JSON** for the full configuration. For clients with separate fields, use **复制路径** for the command and enter `mcp` as its sole argument. Both buttons require an executable GUI/helper pair in the current installation. Copying neither starts the client nor registers FlpyLink.
 
 The subcommand starts the existing headless MCP helper without launching the GUI. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
 
@@ -37,7 +39,10 @@ SSH, PTY and SCP operations use the saved profile's proxy selection. Live file o
 
 | Tools | Behavior |
 | --- | --- |
-| `profile_list`, `profile_show` | Discover saved profiles and optionally their non-secret host/user metadata |
+| `profile_list`, `profile_show` | Filter saved profiles by name, group and protocol. Inspect one profile with optional host and user details. |
+| `tab_list`, `file_list`, `file_list_page`, `file_stat` | Discover live tabs and their grants. Browse an approved FTP/SFTP folder or inspect one path. |
+| `file_mkdir`, `file_upload`, `file_download`, `file_upload_tree`, `file_download_tree` | Preview or apply changes in the selected tab’s approved directories. |
+| `file_status`, `file_cancel` | Check or cancel a file job using its original tab and job IDs. |
 | `session_list`, `session_view` | Discover all managed SSH sessions (GUI and MCP), including source, state, visibility and input owner; read their visible screen |
 | `session_send`, `session_key` | Enter literal text or keys into the shared terminal; text does not implicitly press Enter; rejected during human takeover |
 | `ssh_exec` | Start a **new** SSH connection for one remote command, returning capped output and exit status |
@@ -53,7 +58,36 @@ In the GUI, choose **活动会话 / Activity Sessions** (Ctrl+Shift+M in the con
 
 A graphical client fails closed if it cannot reach the desktop host; it never silently creates a separate PTY. For truly headless use only, explicitly set `REMMINA_QT_HEADLESS_PTY=1` to retain legacy process-local PTYs; these sessions are not attachable to the desktop and terminate on MCP exit. Without that opt-in use `ssh_exec` or start the desktop host. Short-lived exec and file tasks remain independent and are tracked in the GUI while a desktop host is available. The list excludes command text and credentials.
 
-Remote `cp -a` and `mv` work on the remote host, so no local relay occurs. `get` and `put` intentionally transfer through the local client. The latter use SCP, not an SSHFS mount. File transfer calls are synchronous and currently bounded to 120 seconds; long-running transfers may need a separate client.
+When `session_list` reports `source=mcp-headless`, use `ssh_pty_read`, `ssh_pty_write` and `ssh_pty_close` in the same client. Desktop screen and key tools require a managed desktop session.
+
+Remote `cp -a` and `mv` keep data on the remote host. The synchronous SCP transfers `sftp_get` and `sftp_put` have a maximum timeout of 120 seconds. In [FlpyLink file tabs](#flpylink-file-tabs), single-file jobs time out after 120 seconds and directory tree jobs after 30 minutes.
+
+### Find a saved profile
+
+Calling `profile_list` without arguments returns the full array of names, groups
+and protocols. Both filters are optional and ignore case. Each word in
+`query` must match part of one of those three fields. Words can match
+different fields. The `protocol` filter requires an exact match, so `FTP`
+excludes `SFTP`. Neither filter searches hostnames, usernames or credentials.
+
+For example, this call finds SSH profiles containing both “prod” and “east”.
+
+```json
+{
+  "name": "profile_list",
+  "arguments": {"query": "prod east", "protocol": "SSH"}
+}
+```
+
+### Correct a rejected call
+
+FlpyLink checks the arguments published by `tools/list` before dispatch.
+If a client misspells `preview`, the transfer never starts. Check
+`isError` and `structuredContent.reason_code`. Use `tools/list` for
+`unknown_tool`, compare keys for `unexpected_argument`, and check the
+named field for codes such as `invalid_preview` or `invalid_timeout_ms`.
+The validation message includes the expected fields or type and omits the
+submitted values. Keep `preview` and `overwrite` as JSON booleans.
 
 ## Security and limits
 

@@ -49,9 +49,12 @@ The project started as a practical migration experiment for a KDE Plasma / Wayla
 In a blank SSH / SFTP profile click **Paste address** to fill out a connection
 from `dev@example.org:2222` or `sftp://dev@example.org`. This does not save
 or connect; passwords, commands and remote paths are not accepted.
-In the connection manager, combine search terms with **Ctrl+K** and pin
-profiles with **Ctrl+Shift+P**. In session windows **Ctrl+Shift+P** instead
-searches tabs, actions and copy-only SSH snippets. In an SSH tab choose
+In the connection manager, press **Ctrl+K** to combine search terms with
+an exact protocol filter. Press **Down** or **Enter** to select the first
+match, **Up** for the last, then **Enter** in the list to connect. Pin
+profiles with **Ctrl+Shift+P**. In session windows **Ctrl+Shift+P** opens
+the search for tabs, actions and copy-only SSH snippets. Use **Ctrl+Tab**
+or **Ctrl+Shift+Tab** to cycle through categories. In an SSH tab choose
 **Terminal appearance** to preview a color scheme, mono font and size without
 starting a shell. Save it for new tabs only if desired. Split the terminal and
 its files, switch the layout with **Ctrl+Shift+L**, or navigate per-tab folder
@@ -65,7 +68,10 @@ Press **Ctrl+Shift+D**, cycle through changed regions with **F7** and
 prompt cancels the pending upload, so you must confirm separately.
 When a conflict is detected you can compare the freshly read server copy
 with your draft instead of overwriting unseen changes.
-In **Settings → AI / MCP**, the optional global access switch grants local and remote `/` to all current and future FTP/SFTP tabs. It defaults to off. You can also [grant either root on one tab](docs/MCP.md#approving-live-ftpsftp-transfers).
+Open **AI / MCP** in the sidebar to copy the executable path or the complete
+stdio configuration and review file permissions. The optional global access
+switch grants local and remote `/` to all current and future FTP/SFTP tabs.
+It defaults to off. You can also [grant either root on one tab](docs/MCP.md#approving-live-ftpsftp-transfers).
 
 Use **Ctrl+Shift+M** in the manager to filter activity, take over SSH
 input or revoke a single tab’s file grant. In file tabs, AI directory

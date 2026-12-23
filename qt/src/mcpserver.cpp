@@ -24,23 +24,33 @@
 #include <QJsonParseError>
 #include <QSocketNotifier>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <unistd.h>
 
 namespace {
-QJsonObject schema(const QStringList &required, const QJsonObject &properties)
+QJsonObject schema(const QStringList &required, QJsonObject properties)
 {
+    for (const auto &key : required) {
+        auto rule = properties.value(key).toObject();
+        if (rule.value(QStringLiteral("type")) == QStringLiteral("string")) {
+            rule.insert(QStringLiteral("minLength"), 1);
+            properties.insert(key, rule);
+        }
+    }
     return {{QStringLiteral("type"), QStringLiteral("object")},
             {QStringLiteral("properties"), properties},
             {QStringLiteral("required"), QJsonArray::fromStringList(required)},
             {QStringLiteral("additionalProperties"), false}};
 }
 
-QJsonObject stringProperty(const QString &description)
+QJsonObject stringProperty(const QString &description, int maxLength = 0)
 {
-    return {{QStringLiteral("type"), QStringLiteral("string")},
-            {QStringLiteral("description"), description}};
+    QJsonObject property{{QStringLiteral("type"), QStringLiteral("string")},
+                         {QStringLiteral("description"), description}};
+    if (maxLength > 0) property.insert(QStringLiteral("maxLength"), maxLength);
+    return property;
 }
 
 QJsonObject tool(const QString &name, const QString &description,
@@ -55,10 +65,10 @@ QJsonObject tool(const QString &name, const QString &description,
                          {QStringLiteral("openWorldHint"), !readOnly}}}};
 }
 
-QJsonArray tools()
+QJsonArray toolDefinitions()
 {
     const auto id = stringProperty(QStringLiteral("Managed SSH session ID from session_list or ssh_pty_start; rediscover after restarting the desktop host."));
-    const auto profile = stringProperty(QStringLiteral("Name or path from profile_list. Uses FlpyLink saved profile and wallet; NEVER pass a password."));
+    const auto profile = stringProperty(QStringLiteral("Unique SSH/SFTP name from profile_list or known .remmina path. Never pass a password."));
     const auto remotePath = stringProperty(QStringLiteral("Remote Linux path. Spaces and shell metacharacters are quoted, not executed."));
     const auto timeout = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                       {QStringLiteral("minimum"), 1000},
@@ -67,7 +77,7 @@ QJsonArray tools()
                                       {QStringLiteral("description"), QStringLiteral("Subprocess deadline in milliseconds (1..120 seconds); output capped at 256 KiB.")}};
     QJsonArray result = {
         tool(QStringLiteral("session_list"),
-             QStringLiteral("List all managed desktop SSH sessions, both GUI and MCP origin, with source, input_owner, visibility, and state. Reuse an existing ID instead of opening a new connection."),
+             QStringLiteral("List SSH sessions with source, input_owner, visibility and state. Reuse an existing ID. For source=mcp-headless use ssh_pty_read/write in this client. For desktop sessions use session_view/send/key."),
              schema({}, {}), true),
         tool(QStringLiteral("session_view"),
              QStringLiteral("Read the visible screen of one live SSH terminal; no scrollback or credentials."),
@@ -81,10 +91,11 @@ QJsonArray tools()
              QStringLiteral("Send one key into an existing SSH terminal, e.g. Enter, Ctrl+C, Tab, Escape."),
              schema({QStringLiteral("session_id"), QStringLiteral("key")},
                     {{QStringLiteral("session_id"), id},
-                     {QStringLiteral("key"), stringProperty(QStringLiteral("Key name such as Enter or Ctrl+C."))}}), false),
+                     {QStringLiteral("key"), stringProperty(QStringLiteral("One character, Enter, Escape, Tab, Space, Backspace, Delete, Insert, arrows (Up, Down, Left, Right), Home, End, PageUp, PageDown or F1..F35. Prefix Ctrl+, Alt+ or Shift+, e.g. Ctrl+C."))}}), false),
         tool(QStringLiteral("profile_list"),
-             QStringLiteral("Discover locally saved Remmina profiles; never returns passwords or passphrases."),
-             schema({}, {}), true),
+             QStringLiteral("Find saved profiles by name, group and protocol. Returns only those fields. Combine filters, e.g. query='prod east' and protocol='SSH'."),
+             schema({}, {{QStringLiteral("query"), stringProperty(QStringLiteral("Every space-separated term must match part of the name, group or protocol, ignoring case."))},
+                         {QStringLiteral("protocol"), stringProperty(QStringLiteral("Exact protocol, ignoring case, e.g. SSH or SFTP. Omit for all protocols."))}}), true),
         tool(QStringLiteral("profile_show"),
              QStringLiteral("Inspect a saved profile by name or path; optionally expose non-secret host/user details."),
              schema({QStringLiteral("profile")},
@@ -92,10 +103,17 @@ QJsonArray tools()
                      {QStringLiteral("details"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
                                                              {QStringLiteral("default"), false}}}}), true)
     };
-    const auto tab = stringProperty(QStringLiteral("ID of the file tab from tab_list; AI file access must be enabled in that exact GUI tab."));
-    const auto path = stringProperty(QStringLiteral("Remote path relative to file_agent_remote_root from this tab in tab_list. Use \".\" only when this operation supports the approved directory itself. Never pass an absolute path or URL."));
+    const auto tab = stringProperty(QStringLiteral("ID of the file tab from tab_list; AI file access must be enabled in that exact GUI tab."), 200);
+    const auto path = stringProperty(QStringLiteral("Relative to file_agent_remote_root in tab_list. Use a name like assets/logo.png. No absolute paths, URLs or .. segments."));
+    auto directory = stringProperty(QStringLiteral("Directory relative to file_agent_remote_root in tab_list. Omit or use '.' for that root. No absolute paths, URLs or .. segments."));
+    directory.insert(QStringLiteral("default"), QStringLiteral("."));
     const auto localFile = stringProperty(QStringLiteral("Absolute file path inside file_agent_local_root from tab_list. An automatic grant uses / as its root."));
-    const auto flag = QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}, {QStringLiteral("default"), false}};
+    const auto flag = [](const QString &description) {
+        return QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")},
+                           {QStringLiteral("default"), false}, {QStringLiteral("description"), description}};
+    };
+    const auto preview = flag(QStringLiteral("Set true to check paths without writing. Omit or set false to apply."));
+    const auto overwrite = flag(QStringLiteral("Set true only when replacing existing files is authorized."));
     result.append(tool(QStringLiteral("tab_list"),
         QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_global (automatic root grant), file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
@@ -104,24 +122,25 @@ QJsonArray tools()
                                       {QStringLiteral("default"), AgentFileListing::MaxPage}};
     result.append(tool(QStringLiteral("file_list"),
         QStringLiteral("List an approved FTP/SFTP directory (default: root). Poll file_status until completed. Pages contain 1..250 entries; pass next_offset to file_list_page with the same IDs. If truncated and omitted_entries>0, the snapshot is incomplete: use file_stat for known paths."),
-        schema({QStringLiteral("tab_id")}, {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
+        schema({QStringLiteral("tab_id")}, {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), directory},
                                             {QStringLiteral("page_size"), pageSize}}), true));
     result.append(tool(QStringLiteral("file_list_page"),
         QStringLiteral("Read a completed file_list snapshot immediately, without re-listing. Use the same tab_id and job_id, and offset=next_offset until has_more=false. If listing_expired, restart file_list. Never infer absence when omitted_entries>0."),
         schema({QStringLiteral("tab_id"), QStringLiteral("job_id"), QStringLiteral("offset")},
                {{QStringLiteral("tab_id"), tab},
-                {QStringLiteral("job_id"), stringProperty(QStringLiteral("Completed file_list job ID in this tab."))},
+                {QStringLiteral("job_id"), stringProperty(QStringLiteral("Completed file_list job ID in this tab."), 200)},
                 {QStringLiteral("offset"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                                        {QStringLiteral("minimum"), 1},
+                                                       {QStringLiteral("description"), QStringLiteral("Use next_offset from the previous page.")},
                                                        {QStringLiteral("maximum"), AgentFileListing::MaxRows - 1}}}}), true));
     result.append(tool(QStringLiteral("file_stat"),
-        QStringLiteral("Start a metadata query on a path in an authorized FTP/SFTP tab; use file_status for the result."),
+        QStringLiteral("Query metadata in an approved FTP/SFTP tab. Use '.' for the approved root. Poll file_status for the result."),
         schema({QStringLiteral("tab_id"), QStringLiteral("remote_path")},
             {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}}), true));
     result.append(tool(QStringLiteral("file_mkdir"),
         QStringLiteral("Create one directory in an authorized FTP/SFTP tab. The parent must exist. Use preview first to check the resolved destination."),
         schema({QStringLiteral("tab_id"), QStringLiteral("remote_path")},
-            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}, {QStringLiteral("preview"), flag}}), false));
+            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}, {QStringLiteral("preview"), preview}}), false));
     for (const auto &name : {QStringLiteral("file_upload"), QStringLiteral("file_download")}) {
         result.append(tool(name,
             name == QStringLiteral("file_upload")
@@ -129,27 +148,27 @@ QJsonArray tools()
                 : QStringLiteral("Download one remote file from an authorized FTP/SFTP tab. Use preview first. Existing local files are not overwritten unless overwrite is explicitly true."),
             schema({QStringLiteral("tab_id"), QStringLiteral("remote_path"), QStringLiteral("local_path")},
                 {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path}, {QStringLiteral("local_path"), localFile},
-                 {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
+                 {QStringLiteral("overwrite"), overwrite}, {QStringLiteral("preview"), preview}}), false));
     }
     result.append(tool(QStringLiteral("file_upload_tree"),
         QStringLiteral("Upload an approved local directory's contents into this FTP/SFTP tab. Use preview=true first; poll file_status with job_id and check local_path, resolved_remote_path and conflicts before applying. Cancel with file_cancel. Preserves empty folders, never deletes extras or follows symlinks, skips existing files unless overwrite=true."),
         schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
-            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
+            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), directory},
              {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute local directory within the directory approved in this tab. The selected folder's contents are uploaded."))},
-             {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
+             {QStringLiteral("overwrite"), overwrite}, {QStringLiteral("preview"), preview}}), false));
     result.append(tool(QStringLiteral("file_download_tree"),
         QStringLiteral("Download this FTP/SFTP directory's contents into an approved local directory. Use preview=true first; poll file_status with job_id and check local_path, resolved_remote_path and conflicts before applying. Cancel with file_cancel. Preserves empty folders, never deletes extras or follows symlinks, skips existing files unless overwrite=true."),
         schema({QStringLiteral("tab_id"), QStringLiteral("local_path")},
-            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), path},
+            {{QStringLiteral("tab_id"), tab}, {QStringLiteral("remote_path"), directory},
              {QStringLiteral("local_path"), stringProperty(QStringLiteral("Absolute destination directory inside the directory approved in this tab. The selected remote directory's contents are downloaded into it."))},
-             {QStringLiteral("overwrite"), flag}, {QStringLiteral("preview"), flag}}), false));
+             {QStringLiteral("overwrite"), overwrite}, {QStringLiteral("preview"), preview}}), false));
     for (const auto &name : {QStringLiteral("file_status"), QStringLiteral("file_cancel")}) {
         result.append(tool(name,
             name == QStringLiteral("file_status")
                 ? QStringLiteral("Inspect a transfer, directory query or preview using the same tab_id and job_id. Poll while state is running; inspect the terminal result before applying changes. A partial result is not full success: inspect files_skipped_existing and errors_total.")
                 : QStringLiteral("Cancel a file job in the same tab. Cancellation may leave partial remote or local data; check the destination."),
             schema({QStringLiteral("tab_id"), QStringLiteral("job_id")},
-                {{QStringLiteral("tab_id"), tab}, {QStringLiteral("job_id"), stringProperty(QStringLiteral("Asynchronous job_id returned by a file tool."))}}),
+                {{QStringLiteral("tab_id"), tab}, {QStringLiteral("job_id"), stringProperty(QStringLiteral("Asynchronous job_id returned by a file tool."), 200)}}),
             name == QStringLiteral("file_status")));
     }
     const QJsonObject ptyId{{QStringLiteral("session_id"),
@@ -169,7 +188,7 @@ QJsonArray tools()
         QStringLiteral("Write literal text to a managed SSH session (max 8192 bytes). Include a newline to execute. Rejected if the human has taken input control."),
         schema({QStringLiteral("session_id"), QStringLiteral("text")},
                {{QStringLiteral("session_id"), ptyId.value(QStringLiteral("session_id"))},
-                {QStringLiteral("text"), stringProperty(QStringLiteral("Literal text; append \n to submit a shell command."))}}), false));
+                {QStringLiteral("text"), stringProperty(QStringLiteral("Literal text. Append \\n to submit a shell command."))}}), false));
     result.append(tool(QStringLiteral("ssh_pty_close"),
         QStringLiteral("Close a managed SSH session and its terminal, or a headless fallback PTY. Rejected when the human owns input. Only close when authorized."),
         schema({QStringLiteral("session_id")}, ptyId), false));
@@ -195,18 +214,20 @@ QJsonArray tools()
                  {QStringLiteral("timeout_ms"), timeout}}), readOnly));
     }
     for (const QString &action : {QStringLiteral("cp"), QStringLiteral("mv"), QStringLiteral("get"), QStringLiteral("put")}) {
-        const bool transfer = action == QStringLiteral("get") || action == QStringLiteral("put");
+        const bool download = action == QStringLiteral("get");
+        const bool upload = action == QStringLiteral("put");
         const QString summary = action == QStringLiteral("cp") ? QStringLiteral("Remote-to-remote copy using cp -a; data stays on server")
             : action == QStringLiteral("mv") ? QStringLiteral("Remote-to-remote move using mv; data stays on server")
             : action == QStringLiteral("get") ? QStringLiteral("Explicit remote-to-local SCP download; destination is LOCAL path")
             : QStringLiteral("Explicit local-to-remote SCP upload; source is LOCAL path");
         result.append(tool(QStringLiteral("sftp_") + action,
             QStringLiteral("FlpyLink: ") + summary +
-            QStringLiteral(". SCP transfers are synchronous and bounded to 120 seconds; for large files use another supported transfer method."),
+            (download || upload ? QStringLiteral(". Synchronous, up to 120 seconds. Check the destination before replacing files.")
+                                : QStringLiteral(". Check the remote destination before replacing files.")),
             schema({QStringLiteral("profile"), QStringLiteral("source"), QStringLiteral("destination")},
                 {{QStringLiteral("profile"), profile},
-                 {QStringLiteral("source"), stringProperty(transfer ? QStringLiteral("get: REMOTE file; put: LOCAL file") : QStringLiteral("REMOTE source path"))},
-                 {QStringLiteral("destination"), stringProperty(transfer ? QStringLiteral("get: LOCAL path; put: REMOTE path") : QStringLiteral("REMOTE destination path"))},
+                 {QStringLiteral("source"), stringProperty(upload ? QStringLiteral("LOCAL source file") : QStringLiteral("REMOTE source path"))},
+                 {QStringLiteral("destination"), stringProperty(download ? QStringLiteral("LOCAL destination path") : QStringLiteral("REMOTE destination path"))},
                  {QStringLiteral("timeout_ms"), timeout}}), false));
     }
     return result;
@@ -218,6 +239,72 @@ QJsonObject resultText(const QString &value, bool error = false)
              QJsonArray{QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
                                     {QStringLiteral("text"), value}}}},
             {QStringLiteral("isError"), error}};
+}
+
+QJsonObject diagnosed(const QString &message, const QString &code)
+{
+    auto result = resultText(message, true);
+    result.insert(QStringLiteral("structuredContent"),
+                  QJsonObject{{QStringLiteral("ok"), false},
+                              {QStringLiteral("error"), message},
+                              {QStringLiteral("reason_code"), code}});
+    return result;
+}
+
+// Check the flat schemas published by tools/list before starting any desktop
+// or remote operation. A misspelled preview flag must never become a write.
+QJsonObject validateArguments(const QJsonArray &tools, const QString &name, const QJsonObject &args)
+{
+    QJsonObject input;
+    for (const auto &entry : tools) {
+        const auto definition = entry.toObject();
+        if (definition.value(QStringLiteral("name")) == name) {
+            input = definition.value(QStringLiteral("inputSchema")).toObject();
+            break;
+        }
+    }
+    if (input.isEmpty())
+        return diagnosed(QStringLiteral("Unknown tool. Select a tool from tools/list."), QStringLiteral("unknown_tool"));
+
+    // Report only published names and constraints. An unrecognized key or
+    // caller-supplied value may itself contain sensitive text.
+    const auto properties = input.value(QStringLiteral("properties")).toObject();
+    const auto required = input.value(QStringLiteral("required")).toArray();
+    for (auto it = args.constBegin(); it != args.constEnd(); ++it) {
+        if (!properties.contains(it.key()))
+            return diagnosed(properties.isEmpty()
+                                 ? QStringLiteral("%1 takes no arguments.").arg(name)
+                                 : QStringLiteral("Unexpected argument. %1 accepts only %2.")
+                                       .arg(name, properties.keys().join(QStringLiteral(", "))),
+                             QStringLiteral("unexpected_argument"));
+    }
+    for (auto it = properties.constBegin(); it != properties.constEnd(); ++it) {
+        const auto key = it.key();
+        const auto value = args.value(key);
+        const bool mandatory = required.contains(key);
+        if (value.isUndefined() && !mandatory) continue;
+        const auto rule = it.value().toObject();
+        const auto type = rule.value(QStringLiteral("type")).toString();
+        QString expected = type;
+        if (type == QStringLiteral("boolean") && value.isBool()) continue;
+        if (type == QStringLiteral("string")) {
+            const auto limit = rule.value(QStringLiteral("maxLength")).toInt();
+            if (value.isString() && value.toString().size() >= rule.value(QStringLiteral("minLength")).toInt() &&
+                (!limit || value.toString().size() <= limit)) continue;
+            if (mandatory) expected = QStringLiteral("non-empty string");
+            if (limit) expected += QStringLiteral(" up to %1 characters").arg(limit);
+        } else if (type == QStringLiteral("integer")) {
+            const int min = rule.value(QStringLiteral("minimum")).toInt();
+            const int max = rule.value(QStringLiteral("maximum")).toInt();
+            const int number = value.toInt(-1);
+            if (number >= min && number <= max) continue;
+            expected = QStringLiteral("integer from %1 to %2").arg(min).arg(max);
+        }
+        const auto message = QStringLiteral("%1 expects %2 (%3). %4")
+                                 .arg(name, key, expected, rule.value(QStringLiteral("description")).toString());
+        return diagnosed(message.trimmed(), QStringLiteral("invalid_") + key);
+    }
+    return {};
 }
 
 // The desktop process is the authority for interactive sessions. A desktop
@@ -279,8 +366,18 @@ bool ensureDesktopHost()
 QJsonObject runTool(const QString &name, const QJsonObject &args)
 {
     if (name == QStringLiteral("profile_list")) {
+        const auto protocol = args.value(QStringLiteral("protocol")).toString().trimmed();
+        const auto terms = args.value(QStringLiteral("query")).toString().simplified()
+                               .split(QLatin1Char(' '), Qt::SkipEmptyParts);
         QJsonArray profiles;
         for (const RemminaProfile &profile : discoverRemminaProfiles()) {
+            if (!protocol.isEmpty() && profile.protocol.compare(protocol, Qt::CaseInsensitive) != 0) continue;
+            // Search only fields returned below. Private fields must never affect matches.
+            if (!std::all_of(terms.cbegin(), terms.cend(), [&](const QString &term) {
+                    return profile.name.contains(term, Qt::CaseInsensitive) ||
+                           profile.group.contains(term, Qt::CaseInsensitive) ||
+                           profile.protocol.contains(term, Qt::CaseInsensitive);
+                })) continue;
             profiles.append(QJsonObject{{QStringLiteral("name"), profile.name},
                                         {QStringLiteral("protocol"), profile.protocol},
                                         {QStringLiteral("group"), profile.group}});
@@ -422,6 +519,7 @@ public:
     }
 
 private:
+    const QJsonArray tools = toolDefinitions();
     McpOperations remoteOperations;
     QSocketNotifier notifier;
     QByteArray pending;
@@ -431,14 +529,6 @@ private:
     {
         if (name == QStringLiteral("tab_list") || name.startsWith(QStringLiteral("file_"))) {
             const bool listingTabs = name == QStringLiteral("tab_list");
-            const auto diagnosed = [](const QString &message, const QString &code) {
-                auto result = resultText(message, true);
-                result.insert(QStringLiteral("structuredContent"),
-                              QJsonObject{{QStringLiteral("ok"), false},
-                                          {QStringLiteral("error"), message},
-                                          {QStringLiteral("reason_code"), code}});
-                return result;
-            };
             const auto dbusFailure = [&](const QDBusError &err) {
                 if (err.type() == QDBusError::UnknownMethod)
                     return diagnosed(QStringLiteral("The running GUI does not expose this file-tab API. Check that the GUI and MCP helper are from the same release; reopen the GUI if just updated."),
@@ -472,35 +562,8 @@ private:
                 result.insert(QStringLiteral("structuredContent"), QJsonObject{{QStringLiteral("tabs"), rows}});
                 return result;
             }
-            const auto tabId = args.value(QStringLiteral("tab_id")).toString();
-            if (tabId.isEmpty() || tabId.size() > 200)
-                return resultText(QStringLiteral("A valid tab_id from tab_list is required."), true);
-            QJsonObject clean;
-            if (name == QStringLiteral("file_list") && args.contains(QStringLiteral("page_size"))) {
-                const int size = args.value(QStringLiteral("page_size")).toInt(-1);
-                if (size < 1 || size > AgentFileListing::MaxPage)
-                    return diagnosed(QStringLiteral("page_size must be an integer from 1 to 250."), QStringLiteral("invalid_page_size"));
-                clean.insert(QStringLiteral("page_size"), size);
-            }
-            if (name == QStringLiteral("file_list_page")) {
-                const auto job = args.value(QStringLiteral("job_id")).toString();
-                const int offset = args.value(QStringLiteral("offset")).toInt(-1);
-                if (job.isEmpty() || job.size() > 200)
-                    return diagnosed(QStringLiteral("A completed file_list job_id is required."), QStringLiteral("invalid_job_id"));
-                if (offset < 1 || offset >= AgentFileListing::MaxRows)
-                    return diagnosed(QStringLiteral("Use the next_offset returned by the previous page."), QStringLiteral("invalid_offset"));
-                clean.insert(QStringLiteral("offset"), offset);
-            }
-            for (const auto &key : {QStringLiteral("remote_path"), QStringLiteral("local_path"),
-                                    QStringLiteral("job_id"), QStringLiteral("preview"), QStringLiteral("overwrite")}) {
-                if (!args.contains(key)) continue;
-                if ((key == QStringLiteral("preview") || key == QStringLiteral("overwrite")) && !args.value(key).isBool())
-                    return resultText(QStringLiteral("preview and overwrite flags must be booleans."), true);
-                if ((key == QStringLiteral("remote_path") || key == QStringLiteral("local_path")) && !args.value(key).isString())
-                    return diagnosed(QStringLiteral("Use a string for %1. Omit remote_path only when the approved directory is intended.").arg(key),
-                                     key == QStringLiteral("remote_path") ? QStringLiteral("invalid_remote_path") : QStringLiteral("invalid_local_path"));
-                clean.insert(key, args.value(key));
-            }
+            auto clean = args;
+            const auto tabId = clean.take(QStringLiteral("tab_id")).toString();
             const QDBusReply<QString> reply = gui.call(QStringLiteral("agentFileTabOperation"), tabId, name,
                 QString::fromUtf8(QJsonDocument(clean).toJson(QJsonDocument::Compact)));
             if (!reply.isValid()) return dbusFailure(reply.error());
@@ -636,22 +699,41 @@ private:
                 ? requested : QStringLiteral("2025-11-25");
             reply(id, {{QStringLiteral("protocolVersion"), selected},
                        {QStringLiteral("capabilities"), QJsonObject{{QStringLiteral("tools"), QJsonObject{}}}},
-                       {QStringLiteral("instructions"), QStringLiteral("This is FlpyLink, not upstream GTK Remmina. MCP is the sole AI bridge. Discover tools/list; discover and reuse GUI and MCP sessions via session_list/view/send/key. ssh_pty_start creates a shared desktop-managed session without opening a foreground window; explicitly close when finished. Human input ownership is authoritative. ssh_exec and sftp_* are separate bounded tasks, listed by activity_list. Only explicitly opted-in headless PTYs remain process-local; normal desktop clients never silently fall back. Use tab_list to select the matching FTP/SFTP tab and check its file_agent_allowed and approved root fields; use file_* only for that tab. For invalid_remote_path or invalid_local_path, check paths against those roots; do not request new grants for typos. desktop_unavailable is not a missing file grant. If a tool is missing, check tools/list and match GUI/helper releases; use file_upload_tree or file_download_tree for a directory, not per-file polling; if permission is off, ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in the matching tab. Global AI access automatically grants both roots (/) for open and new file tabs unless revoked. Use existing grants without asking again. For manual grants, use Review or change (AI 传输已授权 · 查看或更改…) to review the scope. The user confirms the displayed remote and selected local directories together; reuse that grant for both uploads and downloads within scope. Old sftp_* remain SSH-shell/SCP compatibility commands, not a way to continue after a live-tab grant is denied. Passwords never appear as tool arguments or results; wallet-only, fail closed. Use remote cp/mv to avoid local relay. Only send commands or modify files when authorized. Same local user/D-Bus session required for GUI tools.")},
+                       {QStringLiteral("instructions"), QStringLiteral(
+                           "FlpyLink is a Qt remote workspace. MCP is its sole AI bridge. Use tools/list for arguments. "
+                           "Only run authorized commands and file changes. Never send credentials. Saved credentials stay in the wallet.\n"
+                           "SSH — Call session_list first and reuse the matching ID. On desktop, read session_view, type with session_send, "
+                           "then submit with session_key (Enter). Respect human input ownership. Use profile_list with query and "
+                           "protocol to find a saved profile. ssh_pty_start opens a shared background terminal. Close it explicitly "
+                           "when done. For opted-in source=mcp-headless use ssh_pty_read, ssh_pty_write and ssh_pty_close in this client.\n"
+                           "File tabs — Use tab_list to match the FTP/SFTP tab. Check file_agent_allowed, file_agent_local_allowed "
+                           "and both roots. Use file_* with that tab_id, relative remote paths and absolute local paths. "
+                           "Use file_upload_tree or file_download_tree for directories. Preview writes with preview=true and "
+                           "poll file_status using the same tab_id and job_id. Review paths and conflicts before applying.\n"
+                           "Access — Reuse existing grants. Global access grants both roots (/) unless revoked. If access is off, "
+                           "ask once for File → Allow AI file transfers… (文件 → 允许 AI 传输文件…) in that tab to approve both "
+                           "directories. To review an existing grant, look for the current access label ending in 查看或更改… "
+                           "in the File menu. Check invalid_remote_path and invalid_local_path against the roots before changing grants. "
+                           "On desktop_unavailable, check the desktop user and D-Bus session. If tools are missing, check "
+                           "tools/list and match GUI/helper releases.\n"
+                           "Independent work — ssh_exec and sftp_* are separate bounded SSH/SCP tasks listed by activity_list. "
+                           "Never use them to bypass a denied grant. sftp_cp and sftp_mv keep data on the remote host.")},
                        {QStringLiteral("serverInfo"), QJsonObject{{QStringLiteral("name"), QStringLiteral("FlpyLink")},
                                                                   {QStringLiteral("version"), QCoreApplication::applicationVersion()}}}});
         } else if (method == QStringLiteral("ping")) {
             reply(id, {});
         } else if (method == QStringLiteral("tools/list")) {
-            reply(id, {{QStringLiteral("tools"), tools()}});
+            reply(id, {{QStringLiteral("tools"), tools}});
         } else if (method == QStringLiteral("tools/call")) {
             const QString name = params.value(QStringLiteral("name")).toString();
-            if (name.isEmpty() || !params.value(QStringLiteral("arguments")).isUndefined() &&
-                !params.value(QStringLiteral("arguments")).isObject()) {
-                error(id, -32602, QStringLiteral("Invalid tool arguments"));
+            const auto arguments = params.value(QStringLiteral("arguments"));
+            if (name.isEmpty() || (!arguments.isUndefined() && !arguments.isObject())) {
+                error(id, -32602, QStringLiteral("tools/call expects a tool name and an optional arguments object."));
                 return;
             }
-            const QJsonObject args = params.value(QStringLiteral("arguments")).toObject();
-            reply(id, callTool(name, args));
+            const auto args = arguments.toObject();
+            const auto failure = validateArguments(tools, name, args);
+            reply(id, failure.isEmpty() ? callTool(name, args) : failure);
         } else {
             error(id, -32601, QStringLiteral("Method not found"));
         }
