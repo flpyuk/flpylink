@@ -225,6 +225,8 @@ void SessionActivityDialog::updateSnapshot(const QStringList &tabs, const QStrin
             .arg(info.value(QStringLiteral("tab_index")).toInt()+1);
         if (info.value(QStringLiteral("origin")).toString() == QStringLiteral("mcp"))
             row.detail += tr(" · AI 创建");
+        else if (info.value(QStringLiteral("user_confirmed")).toBool())
+            row.detail += tr(" · 已在本机确认 AI 请求");
         else if (protocol == QStringLiteral("SSH") && running)
             row.detail += tr(" · 手动打开");
         if (protocol == QStringLiteral("SSH") && running) {

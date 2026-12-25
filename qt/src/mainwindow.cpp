@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "connectionrequests.h"
 #include "profilemodel.h"
 #include "profileeditor.h"
 #include "profileconnection.h"
@@ -1749,14 +1750,14 @@ QString sessionResult(const QJsonObject &obj)
     return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
-QString sessionError(const QString &code, const QString &message)
+QJsonObject sessionError(const QString &code, const QString &message)
 {
-    return sessionResult({{QStringLiteral("ok"), false}, {QStringLiteral("reason_code"), code},
-                          {QStringLiteral("error"), message}});
+    return {{QStringLiteral("ok"), false}, {QStringLiteral("reason_code"), code},
+            {QStringLiteral("error"), message}};
 }
 
 #ifdef REMMINA_HAVE_QTERMWIDGET
-QString showAgentTab(const QString &id, const QString &protocol, bool reused = false, bool agentOrigin = true)
+QJsonObject showAgentTab(const QString &id, const QString &protocol, bool reused = false, bool agentOrigin = true)
 {
     if (id.isEmpty() || !SessionWindow::attachTab(id)) {
         if (!id.isEmpty() && !reused) SessionWindow::closeTabById(id);
@@ -1770,13 +1771,16 @@ QString showAgentTab(const QString &id, const QString &protocol, bool reused = f
                      {QStringLiteral("state"), reused ? QStringLiteral("existing") : QStringLiteral("starting")}};
     if (protocol == QStringLiteral("SSH")) {
         data.insert(QStringLiteral("session_id"), id);
-        data.insert(QStringLiteral("input_owner"), QStringLiteral("mcp"));
+        data.insert(QStringLiteral("input_owner"), agentOrigin ? QStringLiteral("mcp") : QStringLiteral("shared"));
     }
-    return sessionResult(data);
+    return data;
 }
 
-QString startAgentConnection(const RemminaProfile &profile, bool foreground)
+enum class ConnectionMode { BackgroundSsh, Desktop, UserConfirmed };
+
+QJsonObject startAgentConnection(const RemminaProfile &profile, ConnectionMode mode)
 {
+    const bool foreground = mode != ConnectionMode::BackgroundSsh;
     // ssh_pty_start always runs an SSH shell, even with an SFTP profile.
     const auto protocol = foreground ? profile.protocol.toUpper() : QStringLiteral("SSH");
     static const QSet<QString> supported{
@@ -1818,6 +1822,11 @@ QString startAgentConnection(const RemminaProfile &profile, bool foreground)
     if (SessionWindow::agentSessionCount() >= 8)
         return sessionError(QStringLiteral("session_limit"),
                             QStringLiteral("Maximum 8 managed MCP sessions. Close unused sessions first."));
+    if (mode == ConnectionMode::UserConfirmed) {
+        // Only a local click can start the ordinary interactive GUI flow.
+        // No MCP argument can skip the credential checks below.
+        return showAgentTab(SessionWindow::openRequestedTab(profile, true), protocol, false, false);
+    }
     if (protocol == QStringLiteral("SFTP") && profile.sshAuth == 1 &&
         sftpPassphraseStorageKey(profile.sshPrivateKey).isEmpty())
         return sessionError(QStringLiteral("private_key_unavailable"),
@@ -1827,7 +1836,7 @@ QString startAgentConnection(const RemminaProfile &profile, bool foreground)
         return sessionError(QStringLiteral("credential_unavailable"),
                             QStringLiteral("Saved password unavailable. Configure it in FlpyLink first."));
     if (protocol != QStringLiteral("SSH"))
-        return showAgentTab(SessionWindow::openAgentRemoteTab(profile), protocol);
+        return showAgentTab(SessionWindow::openRequestedTab(profile, false), protocol);
 
     QString error;
     QStringList args = sshArgumentsForProfile(profile, true, &error);
@@ -1851,9 +1860,9 @@ QString startAgentConnection(const RemminaProfile &profile, bool foreground)
     qApp->setQuitOnLastWindowClosed(false);
     const QString id = SessionWindow::openAgentSshSession(profile, args, env.toStringList(), ssh);
     if (foreground) return showAgentTab(id, protocol);
-    return sessionResult({{QStringLiteral("session_id"), id}, {QStringLiteral("state"), QStringLiteral("running")},
-                          {QStringLiteral("source"), QStringLiteral("mcp")}, {QStringLiteral("managed"), true},
-                          {QStringLiteral("hint"), QStringLiteral("Discover with session_list. Explicitly close when done.")}});
+    return {{QStringLiteral("session_id"), id}, {QStringLiteral("state"), QStringLiteral("running")},
+            {QStringLiteral("source"), QStringLiteral("mcp")}, {QStringLiteral("managed"), true},
+            {QStringLiteral("hint"), QStringLiteral("Discover with session_list. Explicitly close when done.")}};
 }
 #endif
 } // namespace
@@ -1869,18 +1878,39 @@ QString MainWindow::agentSessionOpen(const QString &selector)
     for (const auto &candidate : profiles) {
         if (candidate.name != key && candidate.filePath != key) continue;
         if (match)
-            return sessionError(QStringLiteral("ambiguous_profile"),
-                                QStringLiteral("Multiple saved profiles match. Use the absolute path of a saved profile."));
+            return sessionResult(sessionError(QStringLiteral("ambiguous_profile"),
+                                QStringLiteral("Multiple saved profiles match. Use the absolute path of a saved profile.")));
         match = &candidate;
     }
     if (!match)
-        return sessionError(QStringLiteral("profile_not_found"),
-                            QStringLiteral("Saved profile not found. Use an exact name from profile_list."));
-    return startAgentConnection(*match, true);
+        return sessionResult(sessionError(QStringLiteral("profile_not_found"),
+                            QStringLiteral("Saved profile not found. Use an exact name from profile_list.")));
+    if (m_connectionRequests) {
+        const auto pending = m_connectionRequests->pendingFor(match->filePath);
+        if (!pending.isEmpty()) return sessionResult(pending);
+    }
+    const auto result = startAgentConnection(*match, ConnectionMode::Desktop);
+    const auto reason = result.value(QStringLiteral("reason_code")).toString();
+    if (reason != QStringLiteral("credential_unavailable") && reason != QStringLiteral("private_key_unavailable"))
+        return sessionResult(result);
+    if (!m_connectionRequests) m_connectionRequests = new ConnectionRequests(this);
+    return sessionResult(m_connectionRequests->request(*match, reason, [](const auto &current) {
+        return startAgentConnection(current, ConnectionMode::UserConfirmed);
+    }));
 #else
     Q_UNUSED(selector)
-    return sessionError(QStringLiteral("unsupported_protocol"), QStringLiteral("Native session support unavailable"));
+    return sessionResult(sessionError(QStringLiteral("unsupported_protocol"), QStringLiteral("Native session support unavailable")));
 #endif
+}
+
+QString MainWindow::agentSessionOpenStatus(const QString &requestId)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    if (m_connectionRequests) return sessionResult(m_connectionRequests->status(requestId));
+#else
+    Q_UNUSED(requestId)
+#endif
+    return sessionResult(sessionError(QStringLiteral("request_not_found"), QStringLiteral("Unknown connection request.")));
 }
 
 QString MainWindow::agentSessionStart(const QString &selector)
@@ -1889,11 +1919,11 @@ QString MainWindow::agentSessionStart(const QString &selector)
     RemminaProfile profile;
     QString error;
     if (!findRemminaProfile(selector, &profile, &error))
-        return sessionError(QStringLiteral("profile_not_found"), error);
-    return startAgentConnection(profile, false);
+        return sessionResult(sessionError(QStringLiteral("profile_not_found"), error));
+    return sessionResult(startAgentConnection(profile, ConnectionMode::BackgroundSsh));
 #else
     Q_UNUSED(selector)
-    return sessionError(QStringLiteral("ssh_unavailable"), QStringLiteral("Native SSH terminal support unavailable"));
+    return sessionResult(sessionError(QStringLiteral("ssh_unavailable"), QStringLiteral("Native SSH terminal support unavailable")));
 #endif
 }
 

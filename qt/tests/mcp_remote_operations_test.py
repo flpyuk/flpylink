@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,39 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-ops-") as folder:
     env.pop('WAYLAND_DISPLAY', None)
     env['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=/nonexistent-remmina-test-bus'
     env['REMMINA_QT_HEADLESS_PTY'] = '1'
+    if sys.platform.startswith("linux"):
+        # A staged helper and private bus distinguish install failures, a missing
+        # desktop session and an inaccessible entry without using a real wallet.
+        staged = root / 'remmina-qt-mcp'
+        shutil.copy2(mcp_binary, staged)
+        helper = root / 'remmina-qt-askpass'
+        files = root / 'data/remmina/files.remmina'
+        files.write_text('[remmina]\nname=Private fixture\nserver=example.invalid\n'
+                         'protocol=SFTP\nssh_auth=5\npassword=.\n')
+
+        def check_failure(reason, prefix=()):
+            wire = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": {"name": "sftp_ls", "arguments": {"profile": str(files)}}})
+            run = subprocess.run([*prefix, staged], env=env, input=wire + '\n',
+                                 capture_output=True, text=True, timeout=8, check=True)
+            body = json.loads(run.stdout)['result']
+            error = body['structuredContent']
+            assert body['isError'] and not error['ok'] and error['reason_code'] == reason, body
+            assert error['error'] == body['content'][0]['text']
+            assert all(term in error['error'] for term in
+                       ('saved password unavailable', 'session_open', 'session_open_status', 'tab_list'))
+            assert str(files) not in run.stdout and 'example.invalid' not in run.stdout
+
+        check_failure('credential_helper_unavailable')
+        helper.write_text('#!/bin/sh\nexit 1\n')
+        helper.chmod(0o600)
+        check_failure('credential_helper_unavailable')
+        helper.chmod(0o700)
+        check_failure('desktop_bus_unavailable')
+        if shutil.which('dbus-run-session'):
+            bus = Path(__file__).with_name('isolated-wallet-bus.conf').resolve()
+            check_failure('credential_unavailable', ['dbus-run-session', f'--config-file={bus}', '--'])
+
     proc = subprocess.Popen([mcp_binary], env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     try:

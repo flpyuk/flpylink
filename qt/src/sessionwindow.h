@@ -38,7 +38,7 @@ public:
     static void openRdpSession(const RemminaProfile &profile);
     static int agentSessionCount();
     static QString existingFileTab(const RemminaProfile &profile, bool *agentOrigin);
-    static QString openAgentRemoteTab(const RemminaProfile &profile);
+    static QString openRequestedTab(const RemminaProfile &profile, bool userConfirmed);
     static QStringList agentSshSessions();
     static QString openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
                                        const QStringList &environment, const QString &executable);
@@ -125,6 +125,7 @@ private:
         quint64 activitySerial = 0;
         QString directorySource; // only set on a file tab created by this exact live SSH session
         bool agentOrigin = false;
+        bool userConfirmed = false;
     };
     QHash<QWidget *, TabState> m_remoteTabs;
     QString m_windowId;

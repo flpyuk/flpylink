@@ -4,6 +4,7 @@
 #include "runtimebasename.h"
 #include "profileconnection.h"
 #include "mcpoperations.h"
+#include "mcpdesktop.h"
 #include "agentfilelisting.h"
 #include "macosruntime.h"
 
@@ -80,9 +81,13 @@ QJsonArray toolDefinitions()
              QStringLiteral("List SSH sessions with source, input_owner, visibility and state. Reuse an existing ID. For source=mcp-headless use ssh_pty_read/write in this client. For desktop sessions use session_view/send/key."),
              schema({}, {}), true),
         tool(QStringLiteral("session_open"),
-             QStringLiteral("Connect an authorized saved profile in a visible desktop tab using its own protocol (SSH, SFTP, FTP, RDP or VNC). Check tab_list first. Reuses matching file tabs and their grants. Otherwise starts a new connection. Returns tab_id and protocol, plus session_id for SSH only. Tab creation does not confirm login. Check session_view for SSH or tab_list for file grants and file_session_ready. Remote desktops are for the user to operate. Requires a desktop and noninteractive authentication."),
+             QStringLiteral("Open an authorized saved SSH, SFTP, FTP, RDP or VNC profile on the desktop. Check tab_list first. Matching file tabs keep their grants. If credentials are missing, state=awaiting_confirmation means the user must decide in FlpyLink. Poll session_open_status with request_id. An opened tab returns tab_id, protocol and for SSH only session_id. Verify login with session_view or check file_session_ready and grants in tab_list. Remote desktops are for the user to operate."),
              schema({QStringLiteral("profile")},
                     {{QStringLiteral("profile"), stringProperty(QStringLiteral("Exact unique name from profile_list or absolute .remmina path in a saved profile directory. Never send credentials."), 4096)}}), false),
+        tool(QStringLiteral("session_open_status"),
+             QStringLiteral("Read a pending session_open decision. Poll every few seconds while awaiting_confirmation. The user alone can approve or decline in FlpyLink. Stop on decline or timeout. Once a tab opens, check login separately."),
+             schema({QStringLiteral("request_id")},
+                    {{QStringLiteral("request_id"), stringProperty(QStringLiteral("Opaque request_id from session_open."), 64)}}), true),
         tool(QStringLiteral("session_view"),
              QStringLiteral("Read the visible screen of one live SSH terminal; no scrollback or credentials."),
              schema({QStringLiteral("session_id")}, {{QStringLiteral("session_id"), id}}), true),
@@ -119,7 +124,7 @@ QJsonArray toolDefinitions()
     const auto preview = flag(QStringLiteral("Set true to check paths without writing. Omit or set false to apply."));
     const auto overwrite = flag(QStringLiteral("Set true only when replacing existing files is authorized."));
     result.append(tool(QStringLiteral("tab_list"),
-        QStringLiteral("List remote tabs in GUI order with tab_id, protocol, origin and visibility. MCP-created file tabs must reach file_session_ready=true. Also check file_agent_global (automatic root grant), file_agent_allowed and file_agent_local_allowed. Authorized file tabs report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
+        QStringLiteral("List remote tabs in GUI order with tab_id, protocol, origin and visibility. user_confirmed means the user accepted an AI request locally. When file_session_ready is present, wait for true. Check file_agent_global (automatic root grant), file_agent_allowed and file_agent_local_allowed. Authorized file tabs report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
     const auto pageSize = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                       {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), AgentFileListing::MaxPage},
@@ -531,19 +536,24 @@ private:
 
     QJsonObject callTool(const QString &name, const QJsonObject &args)
     {
-        if (name == QStringLiteral("session_open")) {
-            const auto selector = args.value(QStringLiteral("profile")).toString().trimmed();
+        if (name == QStringLiteral("session_open") || name == QStringLiteral("session_open_status")) {
+            const bool poll = name == QStringLiteral("session_open_status");
+            const auto selector = args.value(poll ? QStringLiteral("request_id") : QStringLiteral("profile")).toString().trimmed();
             if (selector.isEmpty() || selector.contains(QChar::Null))
-                return diagnosed(QStringLiteral("Choose a saved profile from profile_list."), QStringLiteral("invalid_profile"));
-            if (!ensureDesktopHost())
-                return diagnosed(QStringLiteral("Open FlpyLink in the same desktop account. session_open requires a desktop session."),
+                return poll ? diagnosed(QStringLiteral("Use the request_id from session_open."), QStringLiteral("invalid_request_id"))
+                            : diagnosed(QStringLiteral("Choose a saved profile from profile_list."), QStringLiteral("invalid_profile"));
+            if (poll ? !desktopHostPresent() : !ensureDesktopHost())
+                return diagnosed(QDBusConnection::sessionBus().isConnected()
+                                     ? QStringLiteral("Cannot reach FlpyLink. Start it in this user's graphical session.")
+                                     : QStringLiteral("The desktop D-Bus session is unavailable. Reconnect MCP as the same desktop user with access to the user bus."),
                                  QStringLiteral("desktop_unavailable"));
             QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
                                QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
             // Opening and displaying a tab must be one operation in the desktop
             // host. Never retry a timed-out call or fall back to a hidden PTY.
             gui.setTimeout(15000);
-            const QDBusReply<QString> reply = gui.call(QStringLiteral("agentSessionOpen"), selector);
+            const QDBusReply<QString> reply = gui.call(poll ? QStringLiteral("agentSessionOpenStatus")
+                                                           : QStringLiteral("agentSessionOpen"), selector);
             if (!reply.isValid()) {
                 if (reply.error().type() == QDBusError::UnknownMethod)
                     return diagnosed(QStringLiteral("Reopen FlpyLink with the same version as the MCP helper."),
@@ -552,7 +562,10 @@ private:
                                  QStringLiteral("desktop_unreachable"));
             }
             const auto data = QJsonDocument::fromJson(reply.value().toUtf8()).object();
-            if (!data.value(QStringLiteral("ok")).toBool() || data.value(QStringLiteral("tab_id")).toString().isEmpty())
+            const bool pending = data.value(QStringLiteral("state")) == QStringLiteral("awaiting_confirmation") &&
+                                 !data.value(QStringLiteral("request_id")).toString().isEmpty();
+            if (!data.value(QStringLiteral("ok")).toBool() ||
+                (!pending && data.value(QStringLiteral("tab_id")).toString().isEmpty()))
                 return diagnosed(data.value(QStringLiteral("error")).toString(QStringLiteral("Could not verify session creation. Check tab_list.")),
                                  data.value(QStringLiteral("reason_code")).toString(QStringLiteral("session_open_failed")));
             auto result = resultText(reply.value());
@@ -736,13 +749,14 @@ private:
                            "Only run authorized commands and file changes. Never send credentials. Saved credentials stay in the wallet.\n"
                            "Connections — Check tab_list and session_list first. Reuse existing sessions. With authorization, "
                            "find an exact name with profile_list and use session_open to show an SSH, SFTP, FTP, RDP or VNC tab. "
+                           "If awaiting_confirmation, ask the user to decide in FlpyLink and poll session_open_status with request_id. "
                            "Opening a tab does not confirm login or grant file access. Only SSH returns a session_id.\n"
                            "SSH — On desktop, read session_view, type with session_send, "
                            "then submit with session_key (Enter). Respect human input ownership. "
                            "ssh_pty_start opens a shared background terminal. Close it explicitly "
                            "when done. For opted-in source=mcp-headless use ssh_pty_read, ssh_pty_write and ssh_pty_close in this client.\n"
                            "File tabs — Use tab_list to match the FTP/SFTP tab. Check file_agent_allowed, file_agent_local_allowed "
-                           "and both roots. Use file_* with that tab_id, relative remote paths and absolute local paths. "
+                           "and both roots. If file_session_ready=false, wait for login. Use file_* with that tab_id, relative remote paths and absolute local paths. "
                            "Use file_upload_tree or file_download_tree for directories. Preview writes with preview=true and "
                            "poll file_status using the same tab_id and job_id. Review paths and conflicts before applying.\n"
                            "Access — Reuse existing grants. Global access grants both roots (/) unless revoked. If access is off, "
@@ -798,6 +812,7 @@ private:
 
 int main(int argc, char **argv)
 {
+    McpDesktop::prepare();
     QCoreApplication app(argc, argv);
 #if defined(Q_OS_MACOS)
     FlpyMacRuntime::prepare();

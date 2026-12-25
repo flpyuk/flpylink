@@ -16,7 +16,7 @@ from test_macos import MacMetadata
 
 class NativeSuite(unittest.TestCase):
     def test_native_test_inventory_is_explicit(self):
-        for platform, expected in (("macos", 27), ("linux", 29)):
+        for platform, expected in (("macos", 29), ("linux", 32)):
             with self.subTest(platform=platform):
                 tests = [{"name": t} for t in sorted(REQUIRED[platform])]
                 self.assertEqual(len(inventory(tests, platform)), expected)
@@ -28,7 +28,7 @@ class NativeSuite(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "disabled"):
                     inventory(tests, platform)
         self.assertEqual(REQUIRED["linux"] - REQUIRED["macos"],
-                         {"ssh-askpass-wallet-persistence", "sftp-separate-auth-workers"})
+                         {"ssh-askpass-wallet-persistence", "sftp-separate-auth-workers", "mcp-desktop-discovery"})
 
     def test_native_junit_matches_all_planned_names(self):
         names = {"first", "second"}

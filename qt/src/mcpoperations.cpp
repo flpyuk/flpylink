@@ -3,6 +3,7 @@
 #include "profileconnection.h"
 #include "protocolhelpers.h"
 
+#include <QDBusConnection>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -65,21 +66,44 @@ bool loadProfile(const QJsonObject &args, RemminaProfile *profile, QString *erro
     return true;
 }
 
-bool configureAuthentication(const RemminaProfile &profile, QProcessEnvironment *env, QString *error)
+QJsonObject credentialError(const QString &code, const QString &detail)
 {
-    // Reuse the same wallet-only, no-prompt SSH_ASKPASS path as the old CLI.
+    const auto message = QStringLiteral("saved password unavailable. ") + detail +
+        QStringLiteral(" Try session_open with the saved profile. If awaiting_confirmation, ask the user to "
+                       "confirm in FlpyLink and poll session_open_status with request_id. "
+                       "Check file grants with tab_list. Never send credentials through MCP.");
+    auto result = answer(message, true);
+    result.insert(QStringLiteral("structuredContent"),
+                  QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("reason_code"), code},
+                              {QStringLiteral("error"), message}});
+    return result;
+}
+
+QJsonObject configureAuthentication(const RemminaProfile &profile, QProcessEnvironment *env)
+{
+    // Independent OpenSSH jobs cannot use a file tab's permission or KIO login.
     const bool password = profile.sshAuth == 0 || profile.sshAuth == 5;
-    if (password && (!QFileInfo::exists(askpassHelperPath()) ||
-                     !profileSecretStored(profile, QByteArrayLiteral("password")))) {
-        *error = QStringLiteral("saved password unavailable; configure it in FlpyLink first");
-        return false;
+    if (password) {
+        const QFileInfo helper(askpassHelperPath());
+        if (!helper.isFile() || !helper.isExecutable())
+            return credentialError(QStringLiteral("credential_helper_unavailable"),
+                                   QStringLiteral("Reinstall FlpyLink with its matching executable askpass helper."));
+        if (!profileSecretStored(profile, QByteArrayLiteral("password"))) {
+#ifdef Q_OS_LINUX
+            if (!QDBusConnection::sessionBus().isConnected())
+                return credentialError(QStringLiteral("desktop_bus_unavailable"),
+                                       QStringLiteral("Reconnect MCP in FlpyLink's desktop session to reach the wallet over D-Bus."));
+#endif
+            return credentialError(QStringLiteral("credential_unavailable"),
+                                   QStringLiteral("Check wallet access and the saved password in FlpyLink."));
+        }
     }
     *env = sshEnvironmentForProfile(profile);
     // Authentication failures must not become an interactive prompt in MCP.
     env->insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
     env->insert(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"), QStringLiteral("1"));
     env->remove(QStringLiteral("REMMINA_SECRET_KEY"));
-    return true;
+    return {};
 }
 
 QString fsCommand(const QString &action, const QJsonObject &args)
@@ -192,7 +216,8 @@ QJsonObject McpOperations::execute(const QString &name, const QJsonObject &args)
     QString error;
     if (!loadProfile(args, &profile, &error)) return answer(error, true);
     QProcessEnvironment environment;
-    if (!configureAuthentication(profile, &environment, &error)) return answer(error, true);
+    const auto failure = configureAuthentication(profile, &environment);
+    if (!failure.isEmpty()) return failure;
 
     QStringList arguments;
     QString program;
@@ -294,7 +319,8 @@ QJsonObject McpOperations::startPty(const QJsonObject &args)
     QString error;
     if (!loadProfile(args, &profile, &error)) return answer(error, true);
     QProcessEnvironment environment;
-    if (!configureAuthentication(profile, &environment, &error)) return answer(error, true);
+    const auto failure = configureAuthentication(profile, &environment);
+    if (!failure.isEmpty()) return failure;
     QStringList argsList = sshArgumentsForProfile(profile, true, &error);
     if (!error.isEmpty()) return answer(error, true);
     const QString executable = commandExecutable("REMMINA_QT_SSH", QStringLiteral("ssh"));

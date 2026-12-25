@@ -3,6 +3,8 @@
 #include <QString>
 
 struct RemminaProfile {
+    bool operator==(const RemminaProfile &) const = default;
+
     QString filePath;
     QString name;
     QString group;

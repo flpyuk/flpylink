@@ -22,11 +22,15 @@ For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the help
 
 ## MCP-only automation
 
-`session_open` selects an existing profile from the desktop's own list. It accepts no host, command, credential or protocol override. Unsupported tunnels and gateways fail before a connection attempt. The desktop never delegates this call to an external Remmina backend. A successful response identifies a visible tab. It does not prove that login succeeded.
+`session_open` selects an existing profile from the desktop's own list. It accepts no host, command, credential or protocol override. Unsupported tunnels and gateways fail before a connection attempt. The desktop never delegates this call to an external Remmina backend.
 
-An agent-created file tab uses noninteractive credential lookup and requires a successful initial directory listing as well as a file grant. Opening the same file profile again preserves the existing tab's grant or revocation. RDP and VNC tabs provide no remote input or screen API to MCP. Automated RDP connections reject untrusted certificates even if a manual connection would ignore them.
+If the desktop cannot read a required saved password or SFTP key file, it can return `awaiting_confirmation`. Only the local **连接** button can start the interactive login. The dialog displays the target, saved profile, group, labels, path and access scope. It defaults to **拒绝** and expires after two minutes. FlpyLink rechecks the saved profile and applicable global file setting before proceeding. A change invalidates the decision. The read-only `session_open_status` tool cannot approve a request or supply credentials.
 
-`flpylink mcp` uses saved profile names/paths as credential handles. It does not accept any password parameter, write secrets to `.remmina` fields, or expose wallet values through tools. Passwords are read only by `remmina-qt-askpass` in a subprocess, with `REMMINA_ASKPASS_NO_PROMPT=1` and a scrubbed secret-selection environment. Missing saved password credentials fail before launching remote commands.
+Opening a tab does not prove that login succeeded. For both automatic and locally confirmed file tabs, MCP operations require a file grant and a successful initial directory listing. Global access supplies the grant only. Reusing an existing tab preserves its grant or revocation. A locally confirmed SSH terminal uses the usual GUI shared input and visible-screen-only access. RDP and VNC provide no remote input or screen API to MCP.
+
+`flpylink mcp` uses saved profile names/paths as credential handles. It does not accept any password parameter, write secrets to `.remmina` fields, or expose wallet values through tools. Automated credential lookup uses the private askpass helper with `REMMINA_ASKPASS_NO_PROMPT=1`. Independent commands and background PTYs stop before connecting if a required password is unavailable. Desktop approval never authorizes or retries these separate operations.
+
+On Linux, the bridge can restore a missing session bus address only for the login user's own private runtime directory and socket. It preserves explicit bus addresses, including empty values, and skips recovery with a different home or runtime directory, mismatched real and effective UIDs or explicit headless PTY mode.
 
 The server is a local stdio child process registered by a trusted MCP client; it has no HTTP/TCP listener. The `tools/list` schema identifies read-only versus write-capable operations. GUI-session tools work through the current desktop user's D-Bus service and expose only the visible SSH terminal screen, not scrollback or credentials. Standalone SSH/PTY and remote file tools use OpenSSH/SCP, enforce bounded output and timeouts, and terminate owned PTYs on exit. Agents should obtain authorization for destructive operations.
 
@@ -106,7 +110,7 @@ Same-host GUI copy prefers remote `cp -a`, and same-host move uses remote rename
 
 Native RDP and VNC pages reuse the same Secret Service `password` entry as the profile editor. The protocol workers receive the password in process memory; it is not added to command-line arguments or serialized into profile URLs.
 
-RDP performs certificate verification through FreeRDP and asks in the Qt UI before accepting an unknown certificate for the current session. `cert_ignore=1` deliberately disables this protection and should be limited to controlled test/LAN environments. The local Podman XRDP fixture uses it only for repeatable localhost smoke tests.
+Automatic RDP connections reject untrusted certificates even if the profile sets `cert_ignore=1`. Interactive RDP connections, including those started by a local confirmation, use the normal FreeRDP certificate checks and GUI prompts. In that mode `cert_ignore=1` disables verification and should be limited to controlled test environments. The local Podman XRDP fixture uses it only for repeatable localhost smoke tests.
 
 The repository's RDP/VNC integration-test password is generated as a Podman secret. Test profile files contain only `password=.`; `create-test-profiles.sh` pipes the secret directly into `remmina-qt-askpass --store` without printing it.
 

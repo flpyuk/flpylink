@@ -257,7 +257,7 @@ int SessionWindow::agentSessionCount()
     int count = 0;
     for (const auto *window : allSessionWindows())
         for (const auto &tab : window->m_remoteTabs)
-            if (tab.agentOrigin) ++count;
+            if (tab.agentOrigin || tab.userConfirmed) ++count;
     return count;
 }
 
@@ -282,20 +282,28 @@ QString SessionWindow::existingFileTab(const RemminaProfile &profile, bool *agen
     return {};
 }
 
-QString SessionWindow::openAgentRemoteTab(const RemminaProfile &profile)
+QString SessionWindow::openRequestedTab(const RemminaProfile &profile, bool userConfirmed)
 {
     const auto protocol = profile.protocol.toUpper();
+    auto *window = windowForProfile(profile);
+    QString id;
+    if (userConfirmed && protocol == QStringLiteral("SSH"))
+        id = window->addSshSession(profile);
 #ifdef REMMINA_HAVE_KIO
-    if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP"))
-        return windowForProfile(profile)->addSftpSession(profile, true, {}, true);
+    else if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP"))
+        id = window->addSftpSession(profile, true, {}, !userConfirmed);
 #endif
 #ifdef REMMINA_HAVE_RDP
-    if (protocol == QStringLiteral("RDP")) return windowForProfile(profile)->addRdpSession(profile, true);
+    else if (protocol == QStringLiteral("RDP")) id = window->addRdpSession(profile, !userConfirmed);
 #endif
 #ifdef REMMINA_HAVE_VNC
-    if (protocol == QStringLiteral("VNC")) return windowForProfile(profile)->addVncSession(profile, true);
+    else if (protocol == QStringLiteral("VNC")) id = window->addVncSession(profile, !userConfirmed);
 #endif
-    return {};
+    if (userConfirmed && !id.isEmpty()) {
+        QWidget *page = nullptr;
+        if (findTab(id, &page) == window) window->m_remoteTabs[page].userConfirmed = true;
+    }
+    return id;
 }
 
 QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
@@ -344,6 +352,7 @@ QStringList SessionWindow::agentTabs()
                 {QStringLiteral("agent_active"), !state->active.isEmpty()},
                 {QStringLiteral("origin"), state->agentOrigin ? QStringLiteral("mcp") : QStringLiteral("gui")},
             };
+            if (state->userConfirmed) row.insert(QStringLiteral("user_confirmed"), true);
             if (ssh) {
                 row.insert(QStringLiteral("session_id"), ssh->agentSessionId());
                 row.insert(QStringLiteral("input_owner"), ssh->inputOwner());
@@ -351,7 +360,8 @@ QStringList SessionWindow::agentTabs()
             }
 #ifdef REMMINA_HAVE_KIO
             if (const auto *files = qobject_cast<SftpSessionPage *>(page)) {
-                if (state->agentOrigin) row.insert(QStringLiteral("file_session_ready"), files->agentSessionReady());
+                if (state->agentOrigin || state->userConfirmed)
+                    row.insert(QStringLiteral("file_session_ready"), files->agentSessionReady());
                 row.insert(QStringLiteral("file_agent_global"), files->hasGlobalAiAccess());
                 row.insert(QStringLiteral("file_agent_allowed"), files->agentFileAccessAllowed());
                 row.insert(QStringLiteral("file_agent_local_allowed"), !files->agentLocalScope().isEmpty());
@@ -434,11 +444,15 @@ QString SessionWindow::agentFileTabOperation(const QString &id, const QString &o
     };
 #ifdef REMMINA_HAVE_KIO
     QWidget *page = nullptr;
-    if (!findTab(id, &page)) return error(QStringLiteral("Tab not found; call tab_list again"), QStringLiteral("tab_not_found"));
+    auto *window = findTab(id, &page);
+    if (!window) return error(QStringLiteral("Tab not found; call tab_list again"), QStringLiteral("tab_not_found"));
     auto *files = qobject_cast<SftpSessionPage *>(page);
     if (!files) return error(QStringLiteral("Tab is not an FTP/SFTP file browser"), QStringLiteral("not_file_tab"));
     if (!files->agentFileAccessAllowed())
         return error(QStringLiteral("File access is off. Ask the user to open File → Allow AI file transfers… in this tab and confirm both directories once."), QStringLiteral("file_access_off"));
+    if (window->m_remoteTabs.value(page).userConfirmed && !files->agentSessionReady())
+        return error(QStringLiteral("Wait for the user to log in and for the first directory listing."),
+                     QStringLiteral("file_session_not_ready"));
     if (argumentsJson.size() > 262144) return error(QStringLiteral("File operation arguments are too large"), QStringLiteral("invalid_arguments"));
     const auto doc = QJsonDocument::fromJson(argumentsJson.toUtf8());
     if (!doc.isObject()) return error(QStringLiteral("Invalid file operation arguments"), QStringLiteral("invalid_arguments"));

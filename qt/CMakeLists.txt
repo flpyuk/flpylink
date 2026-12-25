@@ -66,6 +66,8 @@ qt_add_executable(remmina-qt
     src/privateagent.cpp src/privateagent.h
     src/mainwindow.cpp
     src/mainwindow.h
+    src/connectionapprovaldialog.cpp src/connectionapprovaldialog.h
+    src/connectionrequests.cpp src/connectionrequests.h
     src/sessionactivitydialog.cpp src/sessionactivitydialog.h
     src/profiledocument.cpp
     src/profiledocument.h
@@ -95,7 +97,7 @@ target_link_libraries(remmina-qt PRIVATE
 target_compile_definitions(remmina-qt PRIVATE REMMINA_QT_VERSION="${FLPYLINK_DISPLAY_VERSION}")
 
 qt_add_executable(remmina-qt-mcp
-    src/mcpserver.cpp
+    src/mcpserver.cpp src/mcpdesktop.h
     src/mcpoperations.cpp src/mcpoperations.h
     src/profiletypes.h
     src/profiledocument.cpp src/profiledocument.h
@@ -120,6 +122,24 @@ if(APPLE)
             "$<TARGET_FILE:remmina-qt-mcp>" "$<TARGET_FILE_DIR:remmina-qt>")
 endif()
 if(BUILD_TESTING)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(mcp-desktop-test tests/mcp_desktop_test.cpp)
+        target_include_directories(mcp-desktop-test PRIVATE src)
+        target_link_libraries(mcp-desktop-test PRIVATE Qt6::Core)
+        add_test(NAME mcp-desktop-discovery COMMAND mcp-desktop-test)
+    endif()
+    add_executable(connection-approval-dialog-test tests/connection_approval_dialog_test.cpp
+        src/connectionapprovaldialog.cpp src/connectionapprovaldialog.h)
+    target_include_directories(connection-approval-dialog-test PRIVATE src)
+    target_link_libraries(connection-approval-dialog-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    add_test(NAME mcp-connection-approval-dialog COMMAND connection-approval-dialog-test)
+    add_executable(connection-requests-test tests/connection_requests_test.cpp
+        src/connectionapprovaldialog.cpp src/connectionapprovaldialog.h
+        src/connectionrequests.cpp src/connectionrequests.h
+        src/profileconnection.cpp src/profiledocument.cpp src/protocolhelpers.cpp)
+    target_include_directories(connection-requests-test PRIVATE src)
+    target_link_libraries(connection-requests-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    add_test(NAME mcp-connection-requests COMMAND connection-requests-test)
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_executable(mcp-file-tabs-test tests/mcp_file_tabs_test.cpp)

@@ -21,6 +21,7 @@ class QSystemTrayIcon;
 class QCloseEvent;
 class ProfileFilterModel;
 class ProfileModel;
+class ConnectionRequests;
 struct RemminaProfile;
 
 class MainWindow final : public QMainWindow {
@@ -42,6 +43,7 @@ public slots:
                                                const QString &argumentsJson);
     Q_SCRIPTABLE QStringList agentSessionList();
     Q_SCRIPTABLE QString agentSessionOpen(const QString &profile);
+    Q_SCRIPTABLE QString agentSessionOpenStatus(const QString &requestId);
     Q_SCRIPTABLE QString agentSessionStart(const QString &profile);
     Q_SCRIPTABLE QString agentSessionRead(const QString &sessionId, qlonglong offset);
     Q_SCRIPTABLE bool agentSessionClose(const QString &sessionId);
@@ -84,6 +86,7 @@ private:
     void launchBackend(const QStringList &arguments) const;
 
     QHash<QString, QString> m_agentTasks;
+    ConnectionRequests *m_connectionRequests = nullptr;
     QString m_backend;
     ProfileModel *m_model = nullptr;
     ProfileFilterModel *m_proxy = nullptr;

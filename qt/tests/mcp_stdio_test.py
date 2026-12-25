@@ -77,6 +77,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
         ("profile_list", {"query": ["SSH"]}, "invalid_query", "string"),
         ("session_open", {}, "invalid_profile", "non-empty"),
         ("session_open", {"profile": "    "}, "invalid_profile", "profile_list"),
+        ("session_open_status", {}, "invalid_request_id", "non-empty"),
+        ("session_open_status", {"request_id": "id", "approve": True}, "unexpected_argument", "request_id"),
         ("session_open", {"profile": "sample", "password": "NEVER_LEAK_THIS_SECRET"},
          "unexpected_argument", "profile"),
         ("session_send", {"session_id": "test", "text": ""}, "invalid_text", "non-empty"),
@@ -105,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     if expected_version := os.environ.get("FLPYLINK_PACKAGE_VERSION"):
         assert by_id[1]["result"]["serverInfo"]["version"] == expected_version
     names = {tool["name"] for tool in by_id[3]["result"]["tools"]}
-    assert names == {"profile_list", "profile_show", "session_list", "session_open", "session_view",
+    assert names == {"profile_list", "profile_show", "session_list", "session_open", "session_open_status", "session_view",
                      "session_send", "session_key", "session_close", "activity_list", "ssh_exec", "ssh_pty_start",
                      "ssh_pty_read", "ssh_pty_write", "ssh_pty_close", "sftp_ls",
                      "sftp_stat", "sftp_cat", "sftp_mkdir", "sftp_rm", "sftp_cp",
@@ -149,6 +151,9 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     assert opener["inputSchema"]["required"] == ["profile"]
     assert set(opener["inputSchema"]["properties"]) == {"profile"}
     assert all(p in opener["description"] for p in ("SSH", "SFTP", "FTP", "RDP", "VNC", "tab_id"))
+    poll = next(t for t in by_id[3]["result"]["tools"] if t["name"] == "session_open_status")
+    assert poll["annotations"]["readOnlyHint"] and set(poll["inputSchema"]["properties"]) == {"request_id"}
+    assert "session_open_status" in by_id[1]["result"]["instructions"]
     descriptions = {tool["name"]: tool["description"] for tool in by_id[3]["result"]["tools"]}
     props = {tool["name"]: tool["inputSchema"]["properties"] for tool in by_id[3]["result"]["tools"]}
     assert set(props["profile_list"]) == {"query", "protocol"}

@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory, socket
     gateway = save_profile("Gateway", "RDP", extra="gateway_server=example.invalid\n")
     duplicate = save_profile("Duplicate", "SSH", auth=2)
     shutil.copyfile(duplicate, profiles / "duplicate-name.remmina")
-    password_profiles = {p: save_profile("Missing " + p, p) for p in ("SSH", "SFTP", "FTP", "RDP", "VNC")}
+    password_profiles = {p: save_profile("Missing " + p, p) for p in ("SFTP", "SSH", "FTP", "RDP", "VNC")}
     outside = base / "outside.remmina"
     shutil.copyfile(profile, outside)
     env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory, XDG_CONFIG_HOME=str(base / "config"),
@@ -160,19 +160,31 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-gui-") as directory, socket
                 rejected = open_session(selector)
                 assert rejected["isError"] and rejected["structuredContent"]["reason_code"] == reason, rejected
             unavailable = set()
+            pending = None
             for protocol, path in password_profiles.items():
-                rejected = open_session(path)
-                assert rejected["isError"], rejected
-                reason = rejected["structuredContent"]["reason_code"]
+                result = open_session(path)
+                data = result["structuredContent"]
+                reason = data["reason_code"]
                 if reason == "unsupported_protocol" and protocol != "SSH":
                     unavailable.add(protocol)
+                elif pending is None:
+                    assert not result["isError"] and data["state"] == "awaiting_confirmation", result
+                    assert "tab_id" not in data and reason == "credential_unavailable", result
+                    assert str(path) not in str(result) and endpoint not in str(result)
+                    pending = data
+                    assert open_session(path)["structuredContent"] == pending
                 else:
-                    assert reason == "credential_unavailable", (protocol, rejected)
-            for protocol, path, reason in (("RDP", gateway, "unsupported_gateway"),
-                                           ("SFTP", keyless, "private_key_unavailable")):
-                if protocol not in unavailable:
-                    rejected = open_session(path)
-                    assert rejected["isError"] and rejected["structuredContent"]["reason_code"] == reason, rejected
+                    assert result["isError"] and reason == "confirmation_busy", result
+            poll = {"name": "session_open_status", "arguments": {"request_id": pending["request_id"]}}
+            assert rpc("tools/call", poll)["structuredContent"] == pending
+            poll["arguments"]["request_id"] = "stale"
+            assert rpc("tools/call", poll)["structuredContent"]["reason_code"] == "request_not_found"
+            if "RDP" not in unavailable:
+                assert open_session(gateway)["structuredContent"]["reason_code"] == "unsupported_gateway"
+            # Background commands never ask the GUI for a connection decision.
+            failed = rpc("tools/call", {"name": "ssh_pty_start",
+                                        "arguments": {"profile": str(password_profiles["SSH"])}})
+            assert failed["isError"], failed
             assert set(tab_rows()) == set(session_rows()) == {session_id}
 
             # Every call starts a new client. Opening the same profile again
@@ -326,6 +338,9 @@ esac
                         assert tab["file_agent_global"] and not tab["file_session_ready"], tab
                         blocked = rpc("tools/call", {"name": "file_list", "arguments": {"tab_id": opened["tab_id"]}})
                         assert blocked["isError"] and blocked["structuredContent"]["reason_code"] == "file_session_not_ready", blocked
+                if "SFTP" not in unavailable:
+                    request = open_session(keyless)["structuredContent"]
+                    assert request["state"] == "awaiting_confirmation" and request["reason_code"] == "private_key_unavailable"
                 assert not session_rows()
                 # Count all MCP-created tabs when enforcing the shared cap.
                 for _ in range(8 - len(tab_rows())):

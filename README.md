@@ -102,6 +102,8 @@ FTP uses the same route for control and passive data connections. For direct or 
 
 Use `tab_list` to check existing tabs. To open a saved connection, find its name with `profile_list` and call [`session_open`](docs/MCP.md#open-a-saved-connection). It opens the profile's native SSH, SFTP, FTP, RDP or VNC tab. File permissions still apply and remote desktops remain under human control.
 
+Use `file_*` on an authorized FTP or SFTP tab to reuse the connection. The `sftp_*` tools start separate SSH connections. When a new desktop session requires missing credentials, FlpyLink shows the profile file, group and labels. You have two minutes to connect or decline locally. The agent can check the decision with `session_open_status`.
+
 FlpyLink exposes one local **stdio MCP server**: `flpylink mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
 
 In your trusted MCP client, register a **stdio server** with command `/usr/bin/flpylink` and args `["mcp"]`. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
