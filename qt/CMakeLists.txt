@@ -702,11 +702,15 @@ endif()
 if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND Python3_Interpreter_FOUND)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_test(NAME remmina-mcp-shared-gui-session
-            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- ${Python3_EXECUTABLE}
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+                    --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                    -- ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_gui_integration_test.py
                     $<TARGET_FILE:remmina-qt> $<TARGET_FILE:remmina-qt-mcp>)
         add_test(NAME remmina-mcp-shared-gui-session-fontless
-            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- ${Python3_EXECUTABLE}
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+                    --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/isolated-wallet-bus.conf
+                    -- ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_gui_integration_test.py
                     $<TARGET_FILE:remmina-qt> $<TARGET_FILE:remmina-qt-mcp> --fontless)
     endif()

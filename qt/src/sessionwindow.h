@@ -36,6 +36,9 @@ public:
     static void openSftpSession(const RemminaProfile &profile);
     static void openVncSession(const RemminaProfile &profile);
     static void openRdpSession(const RemminaProfile &profile);
+    static int agentSessionCount();
+    static QString existingFileTab(const RemminaProfile &profile, bool *agentOrigin);
+    static QString openAgentRemoteTab(const RemminaProfile &profile);
     static QStringList agentSshSessions();
     static QString openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
                                        const QStringList &environment, const QString &executable);
@@ -53,6 +56,7 @@ protected:
 
 private:
     explicit SessionWindow(QString registryKey, QWidget *parent = nullptr);
+    static SessionWindow *windowForProfile(const RemminaProfile &profile);
     void setupMenus();
     void showPalette(const QList<QAction *> &localActions);
     void updateWorkspace();
@@ -71,16 +75,16 @@ private:
     void removeTab(int index);
     QString addSshSession(const RemminaProfile &profile, QStringList arguments = {},
                           QStringList environment = {}, QString executable = {}, bool select = true);
-    void addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false,
-                        const QString &directorySource = {});
-    void addVncSession(const RemminaProfile &profile);
-    void addRdpSession(const RemminaProfile &profile);
+    QString addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false,
+                           const QString &directorySource = {}, bool agentOrigin = false);
+    QString addVncSession(const RemminaProfile &profile, bool agentOrigin = false);
+    QString addRdpSession(const RemminaProfile &profile, bool agentOrigin = false);
     SshSessionPage *currentSshPage() const;
     SftpSessionPage *currentSftpPage() const;
     VncSessionPage *currentVncPage() const;
     RdpSessionPage *currentRdpPage() const;
     void updateWindowTitle();
-    void registerRemoteTab(QWidget *page, const QString &protocol, QString id = {});
+    void registerRemoteTab(QWidget *page, const QString &protocol, bool agentOrigin, QString id = {});
     void setTabActivity(QWidget *page, const QString &token, bool active);
     void pulseTabActivity(QWidget *page);
     void updateTabBadge(QWidget *page);
@@ -120,6 +124,7 @@ private:
         QSet<QString> active;
         quint64 activitySerial = 0;
         QString directorySource; // only set on a file tab created by this exact live SSH session
+        bool agentOrigin = false;
     };
     QHash<QWidget *, TabState> m_remoteTabs;
     QString m_windowId;

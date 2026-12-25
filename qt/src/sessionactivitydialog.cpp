@@ -223,14 +223,16 @@ void SessionActivityDialog::updateSnapshot(const QStringList &tabs, const QStrin
         row.detail = tr("%1 · %2 · 窗口 %3 / 标签 %4").arg(protocol, state)
             .arg(info.value(QStringLiteral("window_index")).toInt()+1)
             .arg(info.value(QStringLiteral("tab_index")).toInt()+1);
+        if (info.value(QStringLiteral("origin")).toString() == QStringLiteral("mcp"))
+            row.detail += tr(" · AI 创建");
+        else if (protocol == QStringLiteral("SSH") && running)
+            row.detail += tr(" · 手动打开");
         if (protocol == QStringLiteral("SSH") && running) {
             row.sessionId = info.value(QStringLiteral("session_id")).toString();
             row.owner = info.value(QStringLiteral("input_owner")).toString();
             row.access = row.owner == QStringLiteral("user") ? tr("我已接管")
                 : row.owner == QStringLiteral("mcp") ? tr("AI 输入")
                 : row.owner == QStringLiteral("shared") ? tr("共享输入") : tr("未知");
-            row.detail += info.value(QStringLiteral("origin")).toString() == QStringLiteral("mcp")
-                        ? tr(" · AI 创建") : tr(" · 手动打开");
         } else if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP")) {
             row.granted = info.value(QStringLiteral("file_agent_allowed")).toBool();
             row.access = FileAccessLabel{

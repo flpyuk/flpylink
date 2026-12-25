@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     )
     env = dict(os.environ, HOME=tmp, XDG_DATA_HOME=str(home / "data"),
                XDG_CONFIG_HOME=str(home / "config"),
+               REMMINA_QT_HEADLESS_PTY="1", REMMINA_QT_SSH="/usr/bin/false",
                DBUS_SESSION_BUS_ADDRESS=f"unix:path={home / 'no-dbus.sock'}")
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM"):
         env.pop(key, None)
@@ -52,6 +53,8 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
          "params": {"name": "tab_list", "arguments": {}}},
         {"jsonrpc": "2.0", "id": 10, "method": "tools/call",
          "params": {"name": "file_list", "arguments": {"tab_id": "unavailable"}}},
+        {"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+         "params": {"name": "session_open", "arguments": {"profile": "MCP Hermetic Test"}}},
     ]
     filters = {
         "all": {"query": "   ", "protocol": ""},
@@ -72,6 +75,10 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
         ("file_mkdir", {"tab_id": "x", "remote_path": "test", "preview": "true"},
          "invalid_preview", "boolean"),
         ("profile_list", {"query": ["SSH"]}, "invalid_query", "string"),
+        ("session_open", {}, "invalid_profile", "non-empty"),
+        ("session_open", {"profile": "    "}, "invalid_profile", "profile_list"),
+        ("session_open", {"profile": "sample", "password": "NEVER_LEAK_THIS_SECRET"},
+         "unexpected_argument", "profile"),
         ("session_send", {"session_id": "test", "text": ""}, "invalid_text", "non-empty"),
         ("file_list", {"tab_id": "x", "page_size": 1.5}, "invalid_page_size", "250"),
         ("profile_list", {"NEVER_LEAK_THIS_SECRET": "ignored"}, "unexpected_argument", "query"),
@@ -98,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     if expected_version := os.environ.get("FLPYLINK_PACKAGE_VERSION"):
         assert by_id[1]["result"]["serverInfo"]["version"] == expected_version
     names = {tool["name"] for tool in by_id[3]["result"]["tools"]}
-    assert names == {"profile_list", "profile_show", "session_list", "session_view",
+    assert names == {"profile_list", "profile_show", "session_list", "session_open", "session_view",
                      "session_send", "session_key", "session_close", "activity_list", "ssh_exec", "ssh_pty_start",
                      "ssh_pty_read", "ssh_pty_write", "ssh_pty_close", "sftp_ls",
                      "sftp_stat", "sftp_cat", "sftp_mkdir", "sftp_rm", "sftp_cp",
@@ -106,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
                      "file_stat", "file_mkdir", "file_upload", "file_download",
                      "file_status", "file_cancel", "file_upload_tree", "file_download_tree"}, names
     assert all(term in by_id[1]["result"]["instructions"] for term in
-               ("FlpyLink", "session_list", "profile_list", "tab_list", "preview=true", "file_status"))
+               ("FlpyLink", "session_list", "session_open", "profile_list", "tab_list", "preview=true", "file_status"))
 
     def profile_rows(request_id):
         body = by_id[request_id]["result"]
@@ -134,6 +141,14 @@ with tempfile.TemporaryDirectory(prefix="remmina-mcp-") as tmp:
     no_host = by_id[10]["result"]
     assert no_host["isError"] and not no_host["structuredContent"]["ok"]
     assert no_host["structuredContent"]["reason_code"] == "desktop_unavailable"
+    # Even explicitly enabled headless PTYs must never replace a visible tab.
+    assert by_id[11]["result"]["isError"]
+    assert by_id[11]["result"]["structuredContent"]["reason_code"] == "desktop_unavailable"
+    opener = next(t for t in by_id[3]["result"]["tools"] if t["name"] == "session_open")
+    assert not opener["annotations"]["readOnlyHint"] and opener["annotations"]["openWorldHint"]
+    assert opener["inputSchema"]["required"] == ["profile"]
+    assert set(opener["inputSchema"]["properties"]) == {"profile"}
+    assert all(p in opener["description"] for p in ("SSH", "SFTP", "FTP", "RDP", "VNC", "tab_id"))
     descriptions = {tool["name"]: tool["description"] for tool in by_id[3]["result"]["tools"]}
     props = {tool["name"]: tool["inputSchema"]["properties"] for tool in by_id[3]["result"]["tools"]}
     assert set(props["profile_list"]) == {"query", "protocol"}

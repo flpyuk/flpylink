@@ -41,6 +41,7 @@ public slots:
     Q_SCRIPTABLE QString agentFileTabOperation(const QString &tabId, const QString &operation,
                                                const QString &argumentsJson);
     Q_SCRIPTABLE QStringList agentSessionList();
+    Q_SCRIPTABLE QString agentSessionOpen(const QString &profile);
     Q_SCRIPTABLE QString agentSessionStart(const QString &profile);
     Q_SCRIPTABLE QString agentSessionRead(const QString &sessionId, qlonglong offset);
     Q_SCRIPTABLE bool agentSessionClose(const QString &sessionId);

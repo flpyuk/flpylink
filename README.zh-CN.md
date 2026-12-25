@@ -55,6 +55,8 @@ FTP 的控制和被动数据连接使用同一设置。SFTP 选择直连或自�
 
 ## AI 自动化（仅 MCP）
 
+AI 可以用 `profile_list` 查找已保存的连接，再用 [`session_open`](docs/MCP.md#open-a-saved-connection) 按原协议打开 SSH、SFTP、FTP、RDP 或 VNC 标签页。调用前先用 `tab_list` 查看现有会话。文件页沿用原有授权，远程桌面由你操作。创建标签页后仍需确认登录结果。
+
 FlpyLink 统一使用本地 **stdio MCP 服务** `flpylink mcp`，不再提供独立的 Agent CLI。AI 客户端可通过 MCP 自动发现连接配置、正在使用的 GUI SSH 终端、独立 SSH 命令与交互式 PTY、远端文件操作和 SCP 上传下载功能；工具参数和安全约束会在 MCP 协议中自描述，不需要另找 Agent 文档，也不暴露保存的密码。
 
 从连接管理器侧栏或「设置」打开「AI / MCP」。选择「复制 JSON」即可取得当前安装配套的配置。如果客户端分栏填写，点「复制路径」填入命令栏，参数填 `mcp`。缺少配套组件时复制按钮会停用。

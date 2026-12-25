@@ -116,10 +116,10 @@ public:
     RdpWorker(RdpSessionPage *page, QString host, quint16 port,
               QString username, QString domain, QByteArray password,
               QSize resolution, bool ignoreCertificate)
-        : m_page(page), m_host(std::move(host)), m_port(port),
+        : m_promptPage(page->agentOrigin() ? nullptr : page), m_host(std::move(host)), m_port(port),
           m_username(std::move(username)), m_domain(std::move(domain)),
           m_password(std::move(password)), m_resolution(resolution),
-          m_ignoreCertificate(ignoreCertificate), m_proxy{page->profile().proxy} {}
+          m_ignoreCertificate(!page->agentOrigin() && ignoreCertificate), m_proxy{page->profile().proxy} {}
 
 public slots:
     void run()
@@ -167,7 +167,7 @@ public slots:
             if (!ctx || !ctx->worker) return 0;
             if (ctx->worker->m_ignoreCertificate) return 2;
             bool accepted = false;
-            RdpSessionPage *page = ctx->worker->m_page;
+            RdpSessionPage *page = ctx->worker->m_promptPage;
             if (page) {
                 QMetaObject::invokeMethod(page, [&] {
                     accepted = page->confirmCertificate(QString::fromUtf8(host), port,
@@ -185,9 +185,9 @@ public slots:
             auto *self = ctx->worker;
             if (password && *password && **password) return TRUE;
             QByteArray entered;
-            if (self->m_page) {
-                QMetaObject::invokeMethod(self->m_page, [&] {
-                    entered = self->m_page->requestPassword(QObject::tr("RDP 密码："));
+            if (self->m_promptPage) {
+                QMetaObject::invokeMethod(self->m_promptPage, [&] {
+                    entered = self->m_promptPage->requestPassword(QObject::tr("RDP 密码："));
                 }, Qt::BlockingQueuedConnection);
             }
             if (entered.isEmpty()) return FALSE;
@@ -248,7 +248,14 @@ public slots:
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, m_resolution.height());
         freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
         freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
-        freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, m_ignoreCertificate ? TRUE : FALSE);
+        if (!freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, m_ignoreCertificate ? TRUE : FALSE) ||
+            (!m_promptPage && (!freerdp_settings_set_bool(settings, FreeRDP_AutoAcceptCertificate, FALSE) ||
+                               !freerdp_settings_set_bool(settings, FreeRDP_AutoDenyCertificate, TRUE)))) {
+            emit failed(tr("无法设置 RDP 证书验证策略"));
+            cleanup();
+            emit finished();
+            return;
+        }
 
         if (!freerdp_connect(instance)) {
             const UINT32 error = freerdp_get_last_error(instance->context);
@@ -343,7 +350,8 @@ private:
         freerdp_free(instance);
     }
 
-    RdpSessionPage *m_page = nullptr;
+    // MCP workers must never queue a blocking GUI prompt, including on an authentication retry.
+    RdpSessionPage *const m_promptPage;
     QString m_host;
     quint16 m_port = 3389;
     QString m_username;
@@ -454,8 +462,8 @@ private:
     QRect m_target;
 };
 
-RdpSessionPage::RdpSessionPage(const RemminaProfile &profile, QWidget *parent)
-    : QWidget(parent), m_profile(profile)
+RdpSessionPage::RdpSessionPage(const RemminaProfile &profile, QWidget *parent, bool agentOrigin)
+    : QWidget(parent), m_profile(profile), m_agentOrigin(agentOrigin)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -484,6 +492,7 @@ bool RdpSessionPage::confirmCertificate(const QString &host, quint16 port,
                                         const QString &subject, const QString &issuer,
                                         const QString &fingerprint)
 {
+    if (m_agentOrigin) return false;
     const QString details = tr("服务器：%1:%2\n主题：%3\n颁发者：%4\n指纹：%5\n\n仅在你信任此服务器时继续。")
         .arg(host).arg(port).arg(subject, issuer, fingerprint);
     return QMessageBox::question(this, tr("确认 RDP 证书"), details,
@@ -493,6 +502,7 @@ bool RdpSessionPage::confirmCertificate(const QString &host, quint16 port,
 
 QByteArray RdpSessionPage::requestPassword(const QString &prompt)
 {
+    if (m_agentOrigin) return {};
     if (qEnvironmentVariableIsSet("REMMINA_QT_TEST_NO_PROMPT"))
         qFatal("Interactive RDP password prompt attempted in no-prompt test mode");
     bool ok = false;
@@ -509,7 +519,10 @@ void RdpSessionPage::startConnection()
         return;
     }
     ProfileDocument document;
-    document.load(m_profile.filePath);
+    if (!document.load(m_profile.filePath) && m_agentOrigin) {
+        emit statusChanged(tr("RDP 连接失败，无法读取已保存的配置。"));
+        return;
+    }
     if (m_profile.sshTunnelEnabled) {
         emit statusChanged(tr("此 RDP 配置启用了 Remmina SSH 隧道；当前原生 RDP MVP 不会绕过隧道直接连接。"));
         return;
@@ -521,7 +534,11 @@ void RdpSessionPage::startConnection()
     const QString domain = document.value(QStringLiteral("domain"));
     const QSize resolution = parseResolution(document.value(QStringLiteral("resolution")));
     const bool certIgnore = document.value(QStringLiteral("cert_ignore")).toInt() != 0;
-    const QByteArray password = lookupProfileSecret(m_profile.filePath);
+    const QByteArray password = lookupProfileSecret(m_profile.filePath, QByteArrayLiteral("password"), m_agentOrigin);
+    if (m_agentOrigin && password.isEmpty()) {
+        emit statusChanged(tr("RDP 连接失败，无法读取已保存的密码。"));
+        return;
+    }
 
     m_thread = new QThread(this);
     m_worker = new RdpWorker(this, endpoint.host, endpoint.port, m_profile.username,

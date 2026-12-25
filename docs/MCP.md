@@ -29,7 +29,7 @@ Open **AI / MCP** in the connection manager sidebar or in **设置**. Choose **�
 
 The subcommand starts the existing headless MCP helper without launching the GUI. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
 
-The MCP subprocess must run as the **same local desktop user** as FlpyLink. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, an MCP client with a graphical session starts a hidden host; no foreground window is opened. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Merely installing FlpyLink does not register it with AI clients; registration is always explicit.
+The MCP subprocess must run as the **same local desktop user** as FlpyLink. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, the bridge can start the desktop host in the background. `session_open` shows the session window and selects the requested tab. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Registration with AI clients is always explicit.
 
 On connection, `initialize.instructions` identifies FlpyLink and describes workflow and security requirements; `tools/list` publishes every tool with argument schema, guidance and read/write annotations. Agents do not need to find local documentation or invoke any other helper CLI.
 
@@ -44,10 +44,11 @@ SSH, PTY and SCP operations use the saved profile's proxy selection. Live file o
 | `file_mkdir`, `file_upload`, `file_download`, `file_upload_tree`, `file_download_tree` | Preview or apply changes in the selected tab’s approved directories. |
 | `file_status`, `file_cancel` | Check or cancel a file job using its original tab and job IDs. |
 | `session_list`, `session_view` | Discover all managed SSH sessions (GUI and MCP), including source, state, visibility and input owner; read their visible screen |
+| [`session_open`](#open-a-saved-connection) | Show a saved SSH, FTP, SFTP, RDP or VNC connection in a visible desktop tab. |
 | `session_send`, `session_key` | Enter literal text or keys into the shared terminal; text does not implicitly press Enter; rejected during human takeover |
 | `ssh_exec` | Start a **new** SSH connection for one remote command, returning capped output and exit status |
 | `ssh_pty_start`, `ssh_pty_read`, `ssh_pty_write`, `ssh_pty_close` | Create/manage a shared desktop SSH terminal in the background; read retained MCP-origin output with a per-client cursor |
-| `session_close`, `activity_list` | Close a managed session unless the human owns input; list current noninteractive tasks |
+| `session_close`, `activity_list` | Close a managed SSH session unless the human owns input. List current noninteractive tasks. |
 | `sftp_ls`, `sftp_stat`, `sftp_cat` | Query a remote directory/file via OpenSSH and remote shell utilities (no SSHFS) |
 | `sftp_mkdir`, `sftp_rm`, `sftp_cp`, `sftp_mv` | Create/delete/copy/move **on the remote host**, with quoted paths |
 | `sftp_get`, `sftp_put` | Explicit SCP download/upload between remote and **local filesystem** |
@@ -79,6 +80,74 @@ For example, this call finds SSH profiles containing both “prod” and “east
 }
 ```
 
+### Open a saved connection
+
+Check `tab_list` and, for SSH, `session_list` first. Reuse an existing connection
+when possible. With authorization, call `session_open` with the exact, unique
+name from `profile_list` or the absolute path of a `.remmina` file discovered
+by the desktop host. The saved profile determines the protocol. Never include
+credentials in the call.
+
+```json
+{
+  "name": "session_open",
+  "arguments": {"profile": "prod east"}
+}
+```
+
+**Success means the desktop showed the tab.** Login can still fail.
+The same JSON appears in `structuredContent` and the text response.
+An SSH profile produces a result like this.
+
+```json
+{
+  "ok": true,
+  "protocol": "SSH",
+  "session_id": "<session ID>",
+  "tab_id": "<session ID>",
+  "visibility": "visible",
+  "source": "mcp",
+  "managed": true,
+  "reused": false,
+  "state": "starting",
+  "input_owner": "mcp"
+}
+```
+
+All protocols return a `tab_id`. Match it in `tab_list`, where `origin` identifies
+the tab's creator just as `source` does in the response.
+
+| Saved protocol | What opens and how to continue |
+| --- | --- |
+| SSH | A new terminal. Only SSH returns `session_id` (equal to `tab_id`) and `input_owner`. Verify login with `session_view` before sending input. Respect human takeover. |
+| FTP or SFTP | A file browser. FlpyLink reuses a matching tab for the same profile and preserves its ID, source (`gui` or `mcp`), grants and revocations. The response then has `reused=true` and `state=existing`. New tabs follow the current per-tab or global policy. Check [readiness and access](#flpylink-file-tabs) before using `file_*`. |
+| RDP or VNC | A new remote desktop for the user. MCP cannot inspect the screen or control the keyboard or mouse. |
+
+Use `ssh_pty_start` for a background SSH shell, including with an SFTP profile.
+`session_open` always requires a desktop host, even with `REMMINA_QT_HEADLESS_PTY=1`.
+Each host allows eight MCP-created tabs across all protocols, including
+background SSH sessions. Reusing a file tab consumes no additional slot.
+Close unused SSH sessions with `session_close` when authorized. Other tabs
+are closed in the GUI.
+
+New connections authenticate without interactive prompts. FTP, RDP, VNC
+and password-based SSH or SFTP require a saved password. In SFTP private-key
+mode, configure a readable key and make sure it can be unlocked without a
+prompt. RDP rejects untrusted certificates even if the profile sets
+`cert_ignore=1`.
+
+If opening fails, check `structuredContent.reason_code`.
+
+| Code | Next step |
+| --- | --- |
+| `invalid_profile`, `profile_not_found`, `ambiguous_profile` | Check the exact name in `profile_list`. Use the saved file's absolute path to distinguish duplicates. |
+| `invalid_endpoint`, `ssh_unavailable` | Check the saved server, port and proxy or the local SSH executable. |
+| `credential_unavailable`, `private_key_unavailable` | Check the profile and wallet in FlpyLink. |
+| `unsupported_protocol`, `unsupported_tunnel`, `unsupported_gateway` | Check native support in this build. SPICE, Remmina SSH tunnels and RD Gateway are unsupported. FlpyLink refuses to bypass a required route. |
+| `session_limit` | Reuse an existing session or close unused tabs. |
+| `desktop_unavailable`, `session_open_unavailable` | Check the desktop user and D-Bus session. Reopen FlpyLink with the matching GUI and MCP helper. |
+| `desktop_unreachable`, `session_open_failed` | Check `tab_list` before retrying. The desktop may have opened a tab before the reply timed out. |
+
 ### Correct a rejected call
 
 FlpyLink checks the arguments published by `tools/list` before dispatch.
@@ -93,7 +162,7 @@ submitted values. Keep `preview` and `overwrite` as JSON booleans.
 
 - Passwords and private-key passphrases are never parameters or results of MCP tools. Saved credentials stay in KWallet / Secret Service, accessed through the private askpass helper (`flpylink-askpass` on Arch, `remmina-qt-askpass` in source builds and Debian packages).
 - Password-auth profiles **fail closed** if no saved password is available; the MCP server does not open a password dialog. SSH key authentication and configured ssh-agent are supported.
-- Standalone commands use a default 30-second deadline (configurable up to 120 seconds); output is capped at **256 KiB**. Managed MCP-origin terminals retain up to **128 KiB** of output, with independent per-client read cursors and an overflow flag; GUI-origin sessions expose only their visible screen. The native terminal does not expose an exit status, so managed PTY reads report -1 for unknown. Up to 8 MCP-origin sessions per desktop host; headless fallback retains its per-client cap.
+- Standalone commands use a default 30-second deadline (configurable up to 120 seconds); output is capped at **256 KiB**. Managed MCP-origin terminals retain up to **128 KiB** of output, with independent per-client read cursors and an overflow flag; GUI-origin sessions expose only their visible screen. The native terminal does not expose an exit status, so managed PTY reads report -1 for unknown. Each desktop host allows up to eight MCP-origin sessions. Headless PTYs retain their per-client cap.
 - `ssh_exec`, `session_send/key`, PTY write and SFTP mutating tools can affect real systems. Register the server only with trusted AI clients and authorize potentially destructive actions.
 - GUI sessions require the same per-user D-Bus context; no password recovery, external listener or privileged authentication channel is provided.
 - MCP tool `sftp_cat` and `ssh_exec` may legitimately return *remote file/command content*; agents should not request sensitive remote data without authorization.
@@ -125,8 +194,13 @@ that batch without changing the grant or reverting completed writes. Changing
 or revoking the scope clears the card.
 
 1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
-   Use `tab_id` for file operations and check `file_agent_allowed` and
-   `file_agent_local_allowed`. The `file_agent_global` flag identifies an automatic grant. The approved directories, when present, are
+   For an MCP-created file tab (`origin=mcp`), wait for `file_session_ready=true`
+   after the first successful directory listing. This also applies with global
+   access enabled. If `file_session_not_ready` persists, inspect the file tab
+   in FlpyLink for a listing or login error. GUI-created file tabs omit
+   `file_session_ready`.
+   Every file operation requires `file_agent_allowed` on the selected `tab_id`.
+   Transfers also require `file_agent_local_allowed`. The `file_agent_global` flag identifies an automatic grant. The approved directories, when present, are
    `file_agent_remote_root` and `file_agent_local_root`. They belong to that
    tab and do not follow later navigation. An empty tab list with
    `structuredContent.reason_code = desktop_unavailable` means the bridge

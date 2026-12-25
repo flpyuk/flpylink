@@ -39,10 +39,14 @@ class SftpSessionPage final : public QWidget {
     Q_OBJECT
 
 public:
-    explicit SftpSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr);
+    explicit SftpSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr,
+                             bool agentOrigin = false);
     ~SftpSessionPage() override;
     QString displayName() const;
     const RemminaProfile &profile() const { return m_profile; }
+    bool agentOrigin() const { return m_agentOrigin; }
+    // A grant can predate the first authenticated directory listing.
+    bool agentSessionReady() const { return m_agentSessionReady; }
     void refresh();
     void goHome();
     void goForward();
@@ -86,6 +90,7 @@ private:
     friend class SftpPageListingTest; // hermetic file:// KIO navigation smoke tests
     bool usesSshTransport() const;
     bool isFtpProtocol() const;
+    bool needsPassword() const;
     QString protocolLabel() const;
     QString remoteScheme() const;
     void setupUi();
@@ -112,6 +117,7 @@ private:
     void requestDirectoryListing();
     bool tryFtpStatListing(quint64 generation);
     bool preparePrivateKeyForListing();
+    bool startKeyUnlockServer();
     void promptForPrivateKey();
     bool saveChosenPrivateKey();
     void handleKeyUnlockRequest(QLocalSocket *socket);
@@ -207,6 +213,8 @@ private:
     QCache<QString, AgentFileListing> m_agentFileListings{4}; // bounded per-tab LRU
     QHash<QString, QPointer<KJob>> m_agentFileJobs;
     RemminaProfile m_profile;
+    const bool m_agentOrigin;
+    bool m_agentSessionReady = false;
     const QString m_routeScope;
     QUrl m_currentUrl;
     QVector<QUrl> m_places; // per-tab, never serialized or shared through MCP

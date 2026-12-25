@@ -299,7 +299,8 @@ void PreferencesDialog::buildUi()
     };
     describeScope(global);
     connect(m_globalAiAccess, &QCheckBox::toggled, ai, describeScope);
-    auto *guide = new QLabel(tr("此开关不限制 SSH 或 SCP。同一桌面会话中手动打开的 SSH 终端默认共享输入，"
+    auto *guide = new QLabel(tr("AI 可用 session_open 打开已保存的 SSH、SFTP、FTP、RDP 和 VNC 连接。"
+                                "远程桌面由你操作。此开关不限制 SSH 或 SCP。手动打开的 SSH 默认共享输入，"
                                 "可在「活动会话」接管。"), ai);
     guide->setWordWrap(true);
     guide->setStyleSheet(QStringLiteral("QLabel { background: palette(alternate-base);"

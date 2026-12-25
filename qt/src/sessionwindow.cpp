@@ -203,106 +203,8 @@ QString SessionWindow::registryKeyFor(const RemminaProfile &profile, int tabMode
     default: return {};
     }
 }
-void SessionWindow::openSshSession(const RemminaProfile &profile)
+SessionWindow *SessionWindow::windowForProfile(const RemminaProfile &profile)
 {
-    PreferencesDocument preferences;
-    preferences.load();
-    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
-    const QString key = registryKeyFor(profile, tabMode);
-
-    SessionWindow *window = nullptr;
-    if (!key.isEmpty())
-        window = sessionWindows().value(key);
-    if (!window) {
-        window = new SessionWindow(key);
-        if (!key.isEmpty())
-            sessionWindows().insert(key, window);
-    }
-
-    window->addSshSession(profile);
-    window->show();
-    if (window->isMinimized())
-        window->showNormal();
-    window->raise();
-    window->activateWindow();
-}
-
-#ifdef REMMINA_HAVE_KIO
-void SessionWindow::openSftpSession(const RemminaProfile &profile)
-{
-    PreferencesDocument preferences;
-    preferences.load();
-    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
-    RemminaProfile routed = profile;
-    routed.protocol = profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
-        ? QStringLiteral("FTP") : QStringLiteral("SFTP");
-    const QString key = registryKeyFor(routed, tabMode);
-
-    SessionWindow *window = nullptr;
-    if (!key.isEmpty()) window = sessionWindows().value(key);
-    if (!window) {
-        window = new SessionWindow(key);
-        if (!key.isEmpty()) sessionWindows().insert(key, window);
-    }
-    window->addSftpSession(profile);
-    window->show();
-    if (window->isMinimized()) window->showNormal();
-    window->raise();
-    window->activateWindow();
-}
-#else
-void SessionWindow::openSftpSession(const RemminaProfile &) {}
-#endif
-
-#ifdef REMMINA_HAVE_VNC
-void SessionWindow::openVncSession(const RemminaProfile &profile)
-{
-    PreferencesDocument preferences;
-    preferences.load();
-    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
-    const QString key = registryKeyFor(profile, tabMode);
-    SessionWindow *window = key.isEmpty() ? nullptr : sessionWindows().value(key);
-    if (!window) {
-        window = new SessionWindow(key);
-        if (!key.isEmpty()) sessionWindows().insert(key, window);
-    }
-    window->addVncSession(profile);
-    window->show();
-    if (window->isMinimized()) window->showNormal();
-    window->raise();
-    window->activateWindow();
-}
-#else
-void SessionWindow::openVncSession(const RemminaProfile &) {}
-#endif
-
-#ifdef REMMINA_HAVE_RDP
-void SessionWindow::openRdpSession(const RemminaProfile &profile)
-{
-    PreferencesDocument preferences;
-    preferences.load();
-    const int tabMode = preferences.integerValue(QStringLiteral("tab_mode"), 0);
-    const QString key = registryKeyFor(profile, tabMode);
-    SessionWindow *window = key.isEmpty() ? nullptr : sessionWindows().value(key);
-    if (!window) {
-        window = new SessionWindow(key);
-        if (!key.isEmpty()) sessionWindows().insert(key, window);
-    }
-    window->addRdpSession(profile);
-    window->show();
-    if (window->isMinimized()) window->showNormal();
-    window->raise();
-    window->activateWindow();
-}
-#else
-void SessionWindow::openRdpSession(const RemminaProfile &) {}
-#endif
-
-QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
-                                           const QStringList &environment, const QString &executable)
-{
-    // Do not steal focus or create a visible window. The user can attach from
-    // the main session manager; it is the very same QTermWidget and SSH process.
     PreferencesDocument preferences;
     preferences.load();
     const QString key = registryKeyFor(profile, preferences.integerValue(QStringLiteral("tab_mode"), 0));
@@ -311,7 +213,97 @@ QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const 
         window = new SessionWindow(key);
         if (!key.isEmpty()) sessionWindows().insert(key, window);
     }
-    return window->addSshSession(profile, arguments, environment, executable, false);
+    return window;
+}
+
+void SessionWindow::openSshSession(const RemminaProfile &profile)
+{
+    auto *window = windowForProfile(profile);
+    attachTab(window->addSshSession(profile));
+}
+
+#ifdef REMMINA_HAVE_KIO
+void SessionWindow::openSftpSession(const RemminaProfile &profile)
+{
+    RemminaProfile routed = profile;
+    routed.protocol = profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
+        ? QStringLiteral("FTP") : QStringLiteral("SFTP");
+    attachTab(windowForProfile(routed)->addSftpSession(profile));
+}
+#else
+void SessionWindow::openSftpSession(const RemminaProfile &) {}
+#endif
+
+#ifdef REMMINA_HAVE_VNC
+void SessionWindow::openVncSession(const RemminaProfile &profile)
+{
+    attachTab(windowForProfile(profile)->addVncSession(profile));
+}
+#else
+void SessionWindow::openVncSession(const RemminaProfile &) {}
+#endif
+
+#ifdef REMMINA_HAVE_RDP
+void SessionWindow::openRdpSession(const RemminaProfile &profile)
+{
+    attachTab(windowForProfile(profile)->addRdpSession(profile));
+}
+#else
+void SessionWindow::openRdpSession(const RemminaProfile &) {}
+#endif
+
+int SessionWindow::agentSessionCount()
+{
+    int count = 0;
+    for (const auto *window : allSessionWindows())
+        for (const auto &tab : window->m_remoteTabs)
+            if (tab.agentOrigin) ++count;
+    return count;
+}
+
+QString SessionWindow::existingFileTab(const RemminaProfile &profile, bool *agentOrigin)
+{
+#ifdef REMMINA_HAVE_KIO
+    // Reopening a profile must not replace a narrower grant or undo a revocation.
+    for (const auto *window : allSessionWindows()) {
+        for (int i = 0; i < window->m_tabs->count(); ++i) {
+            auto *files = qobject_cast<SftpSessionPage *>(window->tabPage(i));
+            if (!files || !sameFileDestination(files->profile(), profile)) continue;
+            const auto tab = window->m_remoteTabs.constFind(files);
+            if (tab == window->m_remoteTabs.cend()) continue;
+            *agentOrigin = tab->agentOrigin;
+            return tab->id;
+        }
+    }
+#else
+    Q_UNUSED(profile)
+    Q_UNUSED(agentOrigin)
+#endif
+    return {};
+}
+
+QString SessionWindow::openAgentRemoteTab(const RemminaProfile &profile)
+{
+    const auto protocol = profile.protocol.toUpper();
+#ifdef REMMINA_HAVE_KIO
+    if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP"))
+        return windowForProfile(profile)->addSftpSession(profile, true, {}, true);
+#endif
+#ifdef REMMINA_HAVE_RDP
+    if (protocol == QStringLiteral("RDP")) return windowForProfile(profile)->addRdpSession(profile, true);
+#endif
+#ifdef REMMINA_HAVE_VNC
+    if (protocol == QStringLiteral("VNC")) return windowForProfile(profile)->addVncSession(profile, true);
+#endif
+    return {};
+}
+
+QString SessionWindow::openAgentSshSession(const RemminaProfile &profile, const QStringList &arguments,
+                                           const QStringList &environment, const QString &executable)
+{
+    // Background requests do not steal focus. session_open attaches this same
+    // terminal before returning its ID, with no second SSH connection.
+    return windowForProfile(profile)->addSshSession(profile, arguments, environment, executable, false);
 }
 
 void SessionWindow::applyGlobalAiAccess(bool enabled)
@@ -350,7 +342,7 @@ QStringList SessionWindow::agentTabs()
                 {QStringLiteral("active"), window->isActiveWindow() && window->activePaneIndex() == i},
                 {QStringLiteral("visible"), window->isVisible()},
                 {QStringLiteral("agent_active"), !state->active.isEmpty()},
-                {QStringLiteral("origin"), ssh && ssh->agentOrigin() ? QStringLiteral("mcp") : QStringLiteral("gui")},
+                {QStringLiteral("origin"), state->agentOrigin ? QStringLiteral("mcp") : QStringLiteral("gui")},
             };
             if (ssh) {
                 row.insert(QStringLiteral("session_id"), ssh->agentSessionId());
@@ -359,6 +351,7 @@ QStringList SessionWindow::agentTabs()
             }
 #ifdef REMMINA_HAVE_KIO
             if (const auto *files = qobject_cast<SftpSessionPage *>(page)) {
+                if (state->agentOrigin) row.insert(QStringLiteral("file_session_ready"), files->agentSessionReady());
                 row.insert(QStringLiteral("file_agent_global"), files->hasGlobalAiAccess());
                 row.insert(QStringLiteral("file_agent_allowed"), files->agentFileAccessAllowed());
                 row.insert(QStringLiteral("file_agent_local_allowed"), !files->agentLocalScope().isEmpty());
@@ -458,12 +451,12 @@ QString SessionWindow::agentFileTabOperation(const QString &id, const QString &o
 #endif
 }
 
-void SessionWindow::registerRemoteTab(QWidget *page, const QString &protocol, QString id)
+void SessionWindow::registerRemoteTab(QWidget *page, const QString &protocol, bool agentOrigin, QString id)
 {
     const int index = tabIndex(page);
     if (index < 0) return;
     if (id.isEmpty()) id = QStringLiteral("tab-") + QUuid::createUuid().toString(QUuid::Id128);
-    m_remoteTabs.insert(page, {std::move(id), protocol, m_tabs->tabText(index), {}, 0, {}});
+    m_remoteTabs.insert(page, {std::move(id), protocol, m_tabs->tabText(index), {}, 0, {}, agentOrigin});
 }
 
 void SessionWindow::setTabActivity(QWidget *page, const QString &token, bool active)
@@ -702,7 +695,7 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
     connect(page, &QObject::destroyed, [id] { SessionManager::instance().remove(id); });
     const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Terminal),
                                      page->displayName());
-    registerRemoteTab(page, QStringLiteral("SSH"), id);
+    registerRemoteTab(page, QStringLiteral("SSH"), page->agentOrigin(), id);
     if (page->agentOrigin()) pulseTabActivity(page);
     if (select) m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
@@ -741,26 +734,26 @@ QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList 
 }
 
 #ifdef REMMINA_HAVE_KIO
-void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDuplicate,
-                                   const QString &directorySource)
+QString SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDuplicate,
+                                      const QString &directorySource, bool agentOrigin)
 {
     if (!allowDuplicate) {
         for (int i = 0; i < m_tabs->count(); ++i) {
             if (auto *existing = qobject_cast<SftpSessionPage *>(tabPage(i))) {
                 if (sameFileDestination(existing->profile(), profile)) {
                     m_tabs->setCurrentIndex(i);
-                    return;
+                    return m_remoteTabs.value(existing).id;
                 }
             }
         }
     }
-    auto *page = new SftpSessionPage(profile, m_tabs);
+    auto *page = new SftpSessionPage(profile, m_tabs, agentOrigin);
     if (QSettings().value(QStringLiteral("ai/globalAccess"), false).toBool())
         page->setGlobalAiAccess(true);
     const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Files),
                                      page->displayName());
     registerRemoteTab(page, profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0
-        ? QStringLiteral("FTP") : QStringLiteral("SFTP"));
+        ? QStringLiteral("FTP") : QStringLiteral("SFTP"), page->agentOrigin());
     m_remoteTabs[page].directorySource = directorySource;
     m_tabs->setCurrentIndex(index);
     if (m_fileMenu) m_fileMenu->setEnabled(true);
@@ -775,45 +768,48 @@ void SessionWindow::addSftpSession(const RemminaProfile &profile, bool allowDupl
         }
     });
     updateWindowTitle();
+    return m_remoteTabs.value(page).id;
 }
 #else
-void SessionWindow::addSftpSession(const RemminaProfile &, bool, const QString &) {}
+QString SessionWindow::addSftpSession(const RemminaProfile &, bool, const QString &, bool) { return {}; }
 #endif
 
 #ifdef REMMINA_HAVE_VNC
-void SessionWindow::addVncSession(const RemminaProfile &profile)
+QString SessionWindow::addVncSession(const RemminaProfile &profile, bool agentOrigin)
 {
-    auto *page = new VncSessionPage(profile, m_tabs);
+    auto *page = new VncSessionPage(profile, m_tabs, agentOrigin);
     const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Desktop),
                                      page->displayName());
-    registerRemoteTab(page, QStringLiteral("VNC"));
+    registerRemoteTab(page, QStringLiteral("VNC"), page->agentOrigin());
     m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &VncSessionPage::statusChanged, this, [this, page](const QString &status) {
         if (page == currentVncPage()) statusBar()->showMessage(status);
     });
     updateWindowTitle();
+    return m_remoteTabs.value(page).id;
 }
 #else
-void SessionWindow::addVncSession(const RemminaProfile &) {}
+QString SessionWindow::addVncSession(const RemminaProfile &, bool) { return {}; }
 #endif
 
 #ifdef REMMINA_HAVE_RDP
-void SessionWindow::addRdpSession(const RemminaProfile &profile)
+QString SessionWindow::addRdpSession(const RemminaProfile &profile, bool agentOrigin)
 {
-    auto *page = new RdpSessionPage(profile, m_tabs);
+    auto *page = new RdpSessionPage(profile, m_tabs, agentOrigin);
     const int index = m_tabs->addTab(page, WorkspaceIcons::icon(Glyph::Desktop),
                                      page->displayName());
-    registerRemoteTab(page, QStringLiteral("RDP"));
+    registerRemoteTab(page, QStringLiteral("RDP"), page->agentOrigin());
     m_tabs->setCurrentIndex(index);
     m_tabs->setTabToolTip(index, profile.server);
     connect(page, &RdpSessionPage::statusChanged, this, [this, page](const QString &status) {
         if (page == currentRdpPage()) statusBar()->showMessage(status);
     });
     updateWindowTitle();
+    return m_remoteTabs.value(page).id;
 }
 #else
-void SessionWindow::addRdpSession(const RemminaProfile &) {}
+QString SessionWindow::addRdpSession(const RemminaProfile &, bool) { return {}; }
 #endif
 
 SshSessionPage *SessionWindow::currentSshPage() const

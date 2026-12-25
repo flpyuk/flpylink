@@ -264,8 +264,8 @@ private:
     int m_buttons = 0;
 };
 
-VncSessionPage::VncSessionPage(const RemminaProfile &profile, QWidget *parent)
-    : QWidget(parent), m_profile(profile)
+VncSessionPage::VncSessionPage(const RemminaProfile &profile, QWidget *parent, bool agentOrigin)
+    : QWidget(parent), m_profile(profile), m_agentOrigin(agentOrigin)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -297,7 +297,15 @@ void VncSessionPage::startConnection()
         emit statusChanged(tr("无效的 VNC 服务器地址：%1").arg(m_profile.server));
         return;
     }
-    const QByteArray password = lookupProfileSecret(m_profile.filePath);
+    if (m_agentOrigin && m_profile.sshTunnelEnabled) {
+        emit statusChanged(tr("VNC 连接失败，无法使用此配置的 SSH 隧道。"));
+        return;
+    }
+    const QByteArray password = lookupProfileSecret(m_profile.filePath, QByteArrayLiteral("password"), m_agentOrigin);
+    if (m_agentOrigin && password.isEmpty()) {
+        emit statusChanged(tr("VNC 连接失败，无法读取已保存的密码。"));
+        return;
+    }
     m_thread = new QThread(this);
     m_worker = new VncWorker(endpoint.host, endpoint.port, password, m_profile.proxy);
     m_worker->moveToThread(m_thread);

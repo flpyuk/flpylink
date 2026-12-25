@@ -22,6 +22,10 @@ For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the help
 
 ## MCP-only automation
 
+`session_open` selects an existing profile from the desktop's own list. It accepts no host, command, credential or protocol override. Unsupported tunnels and gateways fail before a connection attempt. The desktop never delegates this call to an external Remmina backend. A successful response identifies a visible tab. It does not prove that login succeeded.
+
+An agent-created file tab uses noninteractive credential lookup and requires a successful initial directory listing as well as a file grant. Opening the same file profile again preserves the existing tab's grant or revocation. RDP and VNC tabs provide no remote input or screen API to MCP. Automated RDP connections reject untrusted certificates even if a manual connection would ignore them.
+
 `flpylink mcp` uses saved profile names/paths as credential handles. It does not accept any password parameter, write secrets to `.remmina` fields, or expose wallet values through tools. Passwords are read only by `remmina-qt-askpass` in a subprocess, with `REMMINA_ASKPASS_NO_PROMPT=1` and a scrubbed secret-selection environment. Missing saved password credentials fail before launching remote commands.
 
 The server is a local stdio child process registered by a trusted MCP client; it has no HTTP/TCP listener. The `tools/list` schema identifies read-only versus write-capable operations. GUI-session tools work through the current desktop user's D-Bus service and expose only the visible SSH terminal screen, not scrollback or credentials. Standalone SSH/PTY and remote file tools use OpenSSH/SCP, enforce bounded output and timeouts, and terminate owned PTYs on exit. Agents should obtain authorization for destructive operations.

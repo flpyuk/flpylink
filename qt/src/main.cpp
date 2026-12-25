@@ -95,7 +95,7 @@ int main(int argc, char **argv)
     parser.addOption(sftpOption);
     parser.addOption(preferencesOption);
     parser.addOption(trayOption);
-    QCommandLineOption managerOption(QStringLiteral("session-manager"), QStringLiteral("Host managed SSH sessions without showing a window"));
+    QCommandLineOption managerOption(QStringLiteral("session-manager"), QStringLiteral("Start the desktop session host in the background"));
     parser.addOption(managerOption);
 #if defined(Q_OS_MACOS) && defined(REMMINA_HAVE_KIO)
     const QCommandLineOption probeOption(QStringLiteral("verify-macos-bundle"),

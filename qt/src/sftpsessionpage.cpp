@@ -116,6 +116,29 @@ constexpr int PermissionsRole = Qt::UserRole + 5;
 constexpr int LinkRole = Qt::UserRole + 6;
 using WorkspaceIcons::Glyph;
 
+// Never attach a UI delegate or let an agent operation supply credentials.
+// Worker diagnostics can include URL userinfo, so do not return their text.
+void configureAgentFileJob(KIO::Job *job)
+{
+    job->setUiDelegate(nullptr);
+    job->setUiDelegateExtension(nullptr);
+    job->addMetaData(QStringLiteral("no-auth-prompt"), QStringLiteral("true"));
+}
+
+QProcessEnvironment credentialEnvironment(const QString &profilePath, bool agentOrigin)
+{
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), profilePath);
+    env.remove(QStringLiteral("REMMINA_SECRET_KEY"));
+    if (agentOrigin) {
+        env.insert(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"), QStringLiteral("1"));
+        env.remove(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"));
+        env.remove(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"));
+        env.remove(QStringLiteral("REMMINA_QT_SFTP_PASSPHRASE_KEY"));
+    }
+    return env;
+}
+
 // Compare KIO's original metadata, never "82 bytes" with "14.67 KiB"
 // or timestamps rounded to the same minute. Keep folders first in either
 // direction and use a stable human ordering for equal values.
@@ -452,8 +475,9 @@ private:
 };
 } // namespace
 
-SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent)
-    : QWidget(parent), m_profile(profile), m_routeScope(QUuid::createUuid().toString(QUuid::Id128))
+SftpSessionPage::SftpSessionPage(const RemminaProfile &profile, QWidget *parent, bool agentOrigin)
+    : QWidget(parent), m_profile(profile), m_agentOrigin(agentOrigin),
+      m_routeScope(QUuid::createUuid().toString(QUuid::Id128))
 {
 #ifndef Q_OS_LINUX
     // Linux scopes the agent per KIO worker, not process-wide.
@@ -499,6 +523,11 @@ bool SftpSessionPage::usesSshTransport() const
 bool SftpSessionPage::isFtpProtocol() const
 {
     return m_profile.protocol.compare(QStringLiteral("FTP"), Qt::CaseInsensitive) == 0;
+}
+
+bool SftpSessionPage::needsPassword() const
+{
+    return isFtpProtocol() || m_profile.sshAuth == 0 || m_profile.sshAuth == 5;
 }
 
 QString SftpSessionPage::protocolLabel() const
@@ -1018,17 +1047,16 @@ QUrl SftpSessionPage::profileUrl(const RemminaProfile &profile)
 
 QByteArray SftpSessionPage::savedPassword() const
 {
-    if (m_passwordLoaded) return m_cachedPassword;
+    // Agent-created tabs only use the checked asynchronous lookup below.
+    if (m_agentOrigin || m_passwordLoaded) return m_cachedPassword;
     m_passwordLoaded = true;
-    if (m_profile.filePath.isEmpty()) return {};
-    if (!isFtpProtocol() && m_profile.sshAuth != 0 && m_profile.sshAuth != 5) return {};
+    if (m_profile.filePath.isEmpty() || !needsPassword()) return {};
 
     const QString helper = askpassHelperPath();
     if (!QFileInfo::exists(helper)) return {};
 
     QProcess process;
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), m_profile.filePath);
+    auto env = credentialEnvironment(m_profile.filePath, m_agentOrigin);
     env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QStringLiteral("password"));
     process.setProcessEnvironment(env);
     process.start(helper, {QStringLiteral("--lookup")});
@@ -1391,7 +1419,10 @@ bool SftpSessionPage::preparePrivateKeyForListing()
     if (m_currentUrl.scheme() != QStringLiteral("sftp") || m_profile.sshAuth != 1)
         return false;
     if (m_profile.sshPrivateKey.trimmed().isEmpty()) {
-        promptForPrivateKey();
+        if (m_agentOrigin)
+            showListingFailure(tr("请先在连接配置中指定 SFTP 私钥。"));
+        else
+            promptForPrivateKey();
         return true;
     }
     if (m_keyUnlockProcess) return true;
@@ -1404,53 +1435,29 @@ bool SftpSessionPage::preparePrivateKeyForListing()
     const QString sshAdd = QStandardPaths::findExecutable(QStringLiteral("ssh-add"));
     if (!RemminaQtSshAgent::hasPrivateAgent() || scope.isEmpty() || socket.isEmpty() ||
         !QFileInfo::exists(helper) || sshAdd.isEmpty()) {
-        setListingLoading(false);
-        setStatus(tr("无法读取配置的 SSH 私钥，或 FlpyLink 专用 SSH agent 未启动。"));
+        showListingFailure(tr("无法读取配置的 SSH 私钥，或 FlpyLink 专用 SSH agent 未启动。"));
         return true;
     }
     if (qgetenv("SSH_AUTH_SOCK") != socket) {
-        setListingLoading(false);
-        setStatus(tr("当前有密码模式的 SFTP 标签页。关闭它后重新打开本私钥标签页。"));
+        showListingFailure(tr("当前有密码模式的 SFTP 标签页。关闭它后重新打开本私钥标签页。"));
         return true;
     }
     if (!m_chosenKeyPending && RemminaQtSshAgent::g_sftpLoadedKeys.contains(scope)) return false;
 
-    auto *server = new QLocalServer(this);
-    server->setSocketOptions(QLocalServer::UserAccessOption);
-    m_keyUnlockToken = QUuid::createUuid().toByteArray(QUuid::Id128);
-    const QString name = QStringLiteral("flpylink-sftp-") + QString::fromLatin1(m_keyUnlockToken);
-    if (!server->listen(name)) {
-        server->deleteLater();
-        m_keyUnlockToken.clear();
-        setListingLoading(false);
-        setStatus(tr("无法启动 SSH 私钥解锁对话。"));
-        return true;
-    }
-    m_keyUnlockServer = server;
-    connect(server, &QLocalServer::newConnection, this, [this, server] {
-        while (server->hasPendingConnections()) {
-            auto *client = server->nextPendingConnection();
-            connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
-            connect(client, &QLocalSocket::readyRead, this, [this, client] {
-                handleKeyUnlockRequest(client);
-            });
-            if (client->bytesAvailable()) handleKeyUnlockRequest(client);
-        }
-    });
-
+    if (!m_agentOrigin && !startKeyUnlockServer()) return true;
     auto *process = new QProcess(this);
     m_keyUnlockProcess = process;
     m_keyUnlockScope = scope;
-    auto env = QProcessEnvironment::systemEnvironment();
+    auto env = credentialEnvironment(m_profile.filePath, m_agentOrigin);
     env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(socket));
     env.insert(QStringLiteral("SSH_ASKPASS"), helper);
     env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
-    env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), m_profile.filePath);
     env.insert(QStringLiteral("REMMINA_QT_SFTP_PASSPHRASE_KEY"), QString::fromLatin1(scope));
-    env.insert(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"), server->fullServerName());
-    env.insert(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"), QString::fromLatin1(m_keyUnlockToken));
-    env.remove(QStringLiteral("REMMINA_SECRET_KEY"));
-    env.remove(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"));
+    if (!m_agentOrigin) {
+        env.insert(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"), m_keyUnlockServer->fullServerName());
+        env.insert(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"), QString::fromLatin1(m_keyUnlockToken));
+        env.remove(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"));
+    }
     // The local ssh-add retry prompt is parsed by our askpass helper.
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     process->setProcessEnvironment(env);
@@ -1467,6 +1474,32 @@ bool SftpSessionPage::preparePrivateKeyForListing()
     process->start(sshAdd, {QStringLiteral("-q"), keyPath});
     QTimer::singleShot(125000, process, [process] {
         if (process->state() != QProcess::NotRunning) process->kill();
+    });
+    return true;
+}
+
+bool SftpSessionPage::startKeyUnlockServer()
+{
+    auto *server = new QLocalServer(this);
+    server->setSocketOptions(QLocalServer::UserAccessOption);
+    m_keyUnlockToken = QUuid::createUuid().toByteArray(QUuid::Id128);
+    const QString name = QStringLiteral("flpylink-sftp-") + QString::fromLatin1(m_keyUnlockToken);
+    if (!server->listen(name)) {
+        server->deleteLater();
+        m_keyUnlockToken.clear();
+        showListingFailure(tr("无法启动 SSH 私钥解锁对话。"));
+        return false;
+    }
+    m_keyUnlockServer = server;
+    connect(server, &QLocalServer::newConnection, this, [this, server] {
+        while (server->hasPendingConnections()) {
+            auto *client = server->nextPendingConnection();
+            connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
+            connect(client, &QLocalSocket::readyRead, this, [this, client] {
+                handleKeyUnlockRequest(client);
+            });
+            if (client->bytesAvailable()) handleKeyUnlockRequest(client);
+        }
     });
     return true;
 }
@@ -1588,8 +1621,8 @@ void SftpSessionPage::finishKeyUnlock(bool success)
     m_keyUnlockServer.clear();
     m_keyUnlockToken.clear();
     success = success && sftpPassphraseStorageKey(m_profile.sshPrivateKey) == m_keyUnlockScope;
-    if (success) {
-        RemminaQtSshAgent::g_sftpLoadedKeys.insert(m_keyUnlockScope);
+    if (success) RemminaQtSshAgent::g_sftpLoadedKeys.insert(m_keyUnlockScope);
+    if (success && !m_agentOrigin) {
         const bool pathSaved = !m_chosenKeyPending || (m_saveChosenKey && saveChosenPrivateKey());
         if (pathSaved) {
             rememberUnlockedKey(m_keyUnlockRemember);
@@ -1631,15 +1664,13 @@ void SftpSessionPage::requestDirectoryListing()
     if (preparePrivateKeyForListing()) return;
     // Avoid blocking the GUI thread on a locked wallet. Other navigation
     // requests reuse this one lookup; only the latest directory is listed.
-    const bool needsPassword = isFtpProtocol() || m_profile.sshAuth == 0 || m_profile.sshAuth == 5;
-    if (!m_passwordLoaded && needsPassword && !m_profile.filePath.isEmpty()) {
+    if (!m_passwordLoaded && needsPassword() && !m_profile.filePath.isEmpty()) {
         if (m_passwordLookup) return;
         const QString helper = askpassHelperPath();
         if (QFileInfo::exists(helper)) {
             auto *lookup = new QProcess(this);
             m_passwordLookup = lookup;
-            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-            env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), m_profile.filePath);
+            auto env = credentialEnvironment(m_profile.filePath, m_agentOrigin);
             env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QStringLiteral("password"));
             lookup->setProcessEnvironment(env);
             auto finished = [this, lookup](bool success) {
@@ -1695,6 +1726,7 @@ bool SftpSessionPage::tryFtpStatListing(quint64 generation)
         // PWD/CWD and a complete STAT response established this directory.
         // Allow explicit grants, but keep these rows out of the KIO cache.
         m_verifiedListing = m_currentUrl;
+        m_agentSessionReady = true;
         m_model->removeRows(0, m_model->rowCount());
         m_showingCachedDirectory = false;
         QVector<DirectoryEntry> entries;
@@ -1718,12 +1750,20 @@ bool SftpSessionPage::tryFtpStatListing(quint64 generation)
 void SftpSessionPage::beginDirectoryListing(quint64 generation)
 {
     if (generation != m_listingGeneration) return;
+    // The wallet can become unavailable between the MCP preflight and the
+    // asynchronous lookup. Do not retry with a worker's cached login.
+    if (m_agentOrigin && needsPassword() && m_cachedPassword.isEmpty()) {
+        m_passwordLoaded = false;
+        showListingFailure(tr("无法读取已保存的密码，请检查连接配置和凭据库后重试。"));
+        return;
+    }
     if (m_preferFtpStat && tryFtpStatListing(generation)) return;
     const QUrl requested = m_currentUrl;
     const QString requestKey = requested.toString(QUrl::RemovePassword);
     auto *job = KIO::listDir(
         authenticatedUrl(requested), KIO::HideProgressInfo,
         KIO::ListJob::ListFlag::IncludeHidden);
+    if (m_agentOrigin) configureAgentFileJob(job);
     m_listingJob = job;
     // Guard against KIO workers that emit entries but never finish their job.
     // A cached/partially displayed directory stays usable after the deadline.
@@ -1787,7 +1827,8 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
             // The FTP worker can report a stalled data socket as ERR_UNKNOWN.
             if ((finished->error() == KIO::ERR_SERVER_TIMEOUT || finished->error() == KIO::ERR_UNKNOWN ||
                  finished->error() == KIO::ERR_CANNOT_READ) && tryFtpStatListing(generation)) return;
-            if (finished->error() == KIO::ERR_ACCESS_DENIED && !isFtpProtocol() && !m_profile.proxy.isEmpty())
+            if (finished->error() == KIO::ERR_ACCESS_DENIED && !isFtpProtocol() &&
+                (m_agentOrigin || !m_profile.proxy.isEmpty()))
                 showListingFailure(tr("SFTP 访问被拒绝，请检查目录权限和 ~/.ssh/known_hosts 中的主机密钥。"));
             else
                 showListingFailure(tr("读取失败：%1").arg(listingErrorHint(finished->error())));
@@ -1799,6 +1840,7 @@ void SftpSessionPage::beginDirectoryListing(quint64 generation)
             m_showingCachedDirectory = false;
         }
         m_verifiedListing = m_currentUrl;
+        m_agentSessionReady = true;
         CachedDirectory saved{m_receivedDirectoryEntries, QDateTime::currentMSecsSinceEpoch()};
         const QString resolvedKey = m_currentUrl.toString(QUrl::RemovePassword);
         saved.directListing = requestKey == resolvedKey && !job->redirectionUrl().isValid();
@@ -3261,13 +3303,6 @@ QJsonObject agentFileEntry(const KIO::UDSEntry &entry)
             {QStringLiteral("modified_unix"), entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME, -1)}};
 }
 
-// Never attach a UI delegate or let an agent operation supply credentials.
-// Worker diagnostics can include URL userinfo, so do not return their text.
-void configureAgentFileJob(KIO::Job *job)
-{
-    job->setUiDelegate(nullptr);
-    job->addMetaData(QStringLiteral("no-auth-prompt"), QStringLiteral("true"));
-}
 }
 
 #include "agentuploadtreejob.inc"
@@ -3579,6 +3614,10 @@ QJsonObject SftpSessionPage::agentFileOperation(const QString &operation, const 
 {
     if (!agentFileAccessAllowed())
         return agentFileError(QStringLiteral("In this FlpyLink tab, open File → Allow AI file transfers… and confirm both directories once."), QStringLiteral("file_access_off"));
+    // Even an automatic grant must not race the initial key unlock or login.
+    if (m_agentOrigin && !m_agentSessionReady)
+        return agentFileError(QStringLiteral("Wait for the first directory listing. If it failed, check the file tab in FlpyLink and retry."),
+                              QStringLiteral("file_session_not_ready"));
     const auto idKey = QStringLiteral("job_id");
     const auto okKey = QStringLiteral("ok");
     if (operation == QStringLiteral("file_list_page")) {

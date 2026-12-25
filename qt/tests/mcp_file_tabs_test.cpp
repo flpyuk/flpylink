@@ -120,6 +120,10 @@ int main(int argc, char **argv)
         return true;
     };
     if (!tabsMatch()) return 4;
+    // Older desktops must not fall back to an interactive connectProfilePath
+    // or a background terminal when the new session API is missing.
+    if (call(client, "session_open", {{"profile", "example"}}).value("reason_code") != "session_open_unavailable")
+        return 21;
     QJsonObject tree{{"tab_id", "site"}, {"preview", true}, {"local_path", "/local/first/static"}, {"remote_path", "."}};
     for (const auto &op : {"file_upload_tree", "file_download_tree"})
         if (call(client, op, tree).value("reason_code") != "file_tab_operation_unavailable") return 5;

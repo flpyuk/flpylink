@@ -74,7 +74,7 @@ QString askpassHelperPath()
     return fromLauncher;
 }
 
-QByteArray lookupProfileSecret(const QString &profilePath, const QByteArray &key)
+QByteArray lookupProfileSecret(const QString &profilePath, const QByteArray &key, bool noPrompt)
 {
     if (profilePath.isEmpty() || key.isEmpty())
         return {};
@@ -86,6 +86,8 @@ QByteArray lookupProfileSecret(const QString &profilePath, const QByteArray &key
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), profilePath);
     env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QString::fromLatin1(key));
+    if (noPrompt)
+        env.insert(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"), QStringLiteral("1"));
     process.setProcessEnvironment(env);
     process.start(helper, {QStringLiteral("--lookup")});
     if (!process.waitForStarted(3000))

@@ -67,7 +67,7 @@ QJsonObject tool(const QString &name, const QString &description,
 
 QJsonArray toolDefinitions()
 {
-    const auto id = stringProperty(QStringLiteral("Managed SSH session ID from session_list or ssh_pty_start; rediscover after restarting the desktop host."));
+    const auto id = stringProperty(QStringLiteral("Managed SSH session ID from session_list, session_open or ssh_pty_start. Rediscover after restarting the desktop host."));
     const auto profile = stringProperty(QStringLiteral("Unique SSH/SFTP name from profile_list or known .remmina path. Never pass a password."));
     const auto remotePath = stringProperty(QStringLiteral("Remote Linux path. Spaces and shell metacharacters are quoted, not executed."));
     const auto timeout = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
@@ -79,6 +79,10 @@ QJsonArray toolDefinitions()
         tool(QStringLiteral("session_list"),
              QStringLiteral("List SSH sessions with source, input_owner, visibility and state. Reuse an existing ID. For source=mcp-headless use ssh_pty_read/write in this client. For desktop sessions use session_view/send/key."),
              schema({}, {}), true),
+        tool(QStringLiteral("session_open"),
+             QStringLiteral("Connect an authorized saved profile in a visible desktop tab using its own protocol (SSH, SFTP, FTP, RDP or VNC). Check tab_list first. Reuses matching file tabs and their grants. Otherwise starts a new connection. Returns tab_id and protocol, plus session_id for SSH only. Tab creation does not confirm login. Check session_view for SSH or tab_list for file grants and file_session_ready. Remote desktops are for the user to operate. Requires a desktop and noninteractive authentication."),
+             schema({QStringLiteral("profile")},
+                    {{QStringLiteral("profile"), stringProperty(QStringLiteral("Exact unique name from profile_list or absolute .remmina path in a saved profile directory. Never send credentials."), 4096)}}), false),
         tool(QStringLiteral("session_view"),
              QStringLiteral("Read the visible screen of one live SSH terminal; no scrollback or credentials."),
              schema({QStringLiteral("session_id")}, {{QStringLiteral("session_id"), id}}), true),
@@ -115,7 +119,7 @@ QJsonArray toolDefinitions()
     const auto preview = flag(QStringLiteral("Set true to check paths without writing. Omit or set false to apply."));
     const auto overwrite = flag(QStringLiteral("Set true only when replacing existing files is authorized."));
     result.append(tool(QStringLiteral("tab_list"),
-        QStringLiteral("List the actual visible remote tab model, including protocol, GUI order, file_agent_global (automatic root grant), file_agent_allowed and file_agent_local_allowed. Authorized file tabs also report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
+        QStringLiteral("List remote tabs in GUI order with tab_id, protocol, origin and visibility. MCP-created file tabs must reach file_session_ready=true. Also check file_agent_global (automatic root grant), file_agent_allowed and file_agent_local_allowed. Authorized file tabs report file_agent_remote_root and, if approved, file_agent_local_root. Discovery does not grant access."),
         schema({}, {}), true));
     const auto pageSize = QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")},
                                       {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), AgentFileListing::MaxPage},
@@ -172,7 +176,7 @@ QJsonArray toolDefinitions()
             name == QStringLiteral("file_status")));
     }
     const QJsonObject ptyId{{QStringLiteral("session_id"),
-                              stringProperty(QStringLiteral("ID from ssh_pty_start or session_list. Desktop-managed IDs are shared across clients; headless fallback IDs are process-local."))}};
+                              stringProperty(QStringLiteral("SSH ID from ssh_pty_start, session_open or session_list. Desktop-managed IDs are shared across clients. Headless fallback IDs are process-local."))}};
     result.append(tool(QStringLiteral("ssh_exec"),
         QStringLiteral("Execute ONE remote shell command in a new SSH connection using a saved FlpyLink profile; noninteractive, not a GUI tab. Exit code, capped output and timeout returned. Remote commands may modify systems. Never transmit a password."),
         schema({QStringLiteral("profile"), QStringLiteral("command")},
@@ -527,6 +531,34 @@ private:
 
     QJsonObject callTool(const QString &name, const QJsonObject &args)
     {
+        if (name == QStringLiteral("session_open")) {
+            const auto selector = args.value(QStringLiteral("profile")).toString().trimmed();
+            if (selector.isEmpty() || selector.contains(QChar::Null))
+                return diagnosed(QStringLiteral("Choose a saved profile from profile_list."), QStringLiteral("invalid_profile"));
+            if (!ensureDesktopHost())
+                return diagnosed(QStringLiteral("Open FlpyLink in the same desktop account. session_open requires a desktop session."),
+                                 QStringLiteral("desktop_unavailable"));
+            QDBusInterface gui(QStringLiteral("org.remmina.RemminaQt"), QStringLiteral("/RemminaQt"),
+                               QStringLiteral("org.remmina.RemminaQt"), QDBusConnection::sessionBus());
+            // Opening and displaying a tab must be one operation in the desktop
+            // host. Never retry a timed-out call or fall back to a hidden PTY.
+            gui.setTimeout(15000);
+            const QDBusReply<QString> reply = gui.call(QStringLiteral("agentSessionOpen"), selector);
+            if (!reply.isValid()) {
+                if (reply.error().type() == QDBusError::UnknownMethod)
+                    return diagnosed(QStringLiteral("Reopen FlpyLink with the same version as the MCP helper."),
+                                     QStringLiteral("session_open_unavailable"));
+                return diagnosed(QStringLiteral("No response from the desktop. Check tab_list before retrying."),
+                                 QStringLiteral("desktop_unreachable"));
+            }
+            const auto data = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+            if (!data.value(QStringLiteral("ok")).toBool() || data.value(QStringLiteral("tab_id")).toString().isEmpty())
+                return diagnosed(data.value(QStringLiteral("error")).toString(QStringLiteral("Could not verify session creation. Check tab_list.")),
+                                 data.value(QStringLiteral("reason_code")).toString(QStringLiteral("session_open_failed")));
+            auto result = resultText(reply.value());
+            result.insert(QStringLiteral("structuredContent"), data);
+            return result;
+        }
         if (name == QStringLiteral("tab_list") || name.startsWith(QStringLiteral("file_"))) {
             const bool listingTabs = name == QStringLiteral("tab_list");
             const auto dbusFailure = [&](const QDBusError &err) {
@@ -702,9 +734,12 @@ private:
                        {QStringLiteral("instructions"), QStringLiteral(
                            "FlpyLink is a Qt remote workspace. MCP is its sole AI bridge. Use tools/list for arguments. "
                            "Only run authorized commands and file changes. Never send credentials. Saved credentials stay in the wallet.\n"
-                           "SSH — Call session_list first and reuse the matching ID. On desktop, read session_view, type with session_send, "
-                           "then submit with session_key (Enter). Respect human input ownership. Use profile_list with query and "
-                           "protocol to find a saved profile. ssh_pty_start opens a shared background terminal. Close it explicitly "
+                           "Connections — Check tab_list and session_list first. Reuse existing sessions. With authorization, "
+                           "find an exact name with profile_list and use session_open to show an SSH, SFTP, FTP, RDP or VNC tab. "
+                           "Opening a tab does not confirm login or grant file access. Only SSH returns a session_id.\n"
+                           "SSH — On desktop, read session_view, type with session_send, "
+                           "then submit with session_key (Enter). Respect human input ownership. "
+                           "ssh_pty_start opens a shared background terminal. Close it explicitly "
                            "when done. For opted-in source=mcp-headless use ssh_pty_read, ssh_pty_write and ssh_pty_close in this client.\n"
                            "File tabs — Use tab_list to match the FTP/SFTP tab. Check file_agent_allowed, file_agent_local_allowed "
                            "and both roots. Use file_* with that tab_id, relative remote paths and absolute local paths. "

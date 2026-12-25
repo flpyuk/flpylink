@@ -15,4 +15,5 @@ QString sftpPrivateKeyPath(const QString &privateKey);
 QByteArray sftpPassphraseStorageKey(const QString &privateKey);
 QString askpassHelperPath();
 QByteArray lookupProfileSecret(const QString &profilePath,
-                               const QByteArray &key = QByteArrayLiteral("password"));
+                               const QByteArray &key = QByteArrayLiteral("password"),
+                               bool noPrompt = false);

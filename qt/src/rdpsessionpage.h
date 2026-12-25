@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 #include "profilemodel.h"
@@ -12,11 +13,13 @@ class RdpSessionPage final : public QWidget {
     Q_OBJECT
 
 public:
-    explicit RdpSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr);
+    explicit RdpSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr,
+                            bool agentOrigin = false);
     ~RdpSessionPage() override;
 
     QString displayName() const;
     const RemminaProfile &profile() const { return m_profile; }
+    bool agentOrigin() const { return m_agentOrigin; }
     void reconnect();
 
     bool confirmCertificate(const QString &host, quint16 port,
@@ -33,7 +36,8 @@ private:
     void stopConnection();
 
     RemminaProfile m_profile;
+    const bool m_agentOrigin;
     RdpDisplayWidget *m_display = nullptr;
     QThread *m_thread = nullptr;
-    RdpWorker *m_worker = nullptr;
+    QPointer<RdpWorker> m_worker;
 };

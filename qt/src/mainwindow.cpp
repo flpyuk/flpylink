@@ -2,6 +2,7 @@
 #include "profilemodel.h"
 #include "profileeditor.h"
 #include "profileconnection.h"
+#include "profileproxy.h"
 #include "protocolhelpers.h"
 #include "profiledocument.h"
 #include "preferencesdialog.h"
@@ -1742,47 +1743,157 @@ bool MainWindow::agentSessionKey(const QString &sessionId, const QString &key)
 #endif
 }
 
-QString MainWindow::agentSessionStart(const QString &selector)
+namespace {
+QString sessionResult(const QJsonObject &obj)
 {
-    auto result = [](const QJsonObject &obj) {
-        return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-    };
+    return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+}
+
+QString sessionError(const QString &code, const QString &message)
+{
+    return sessionResult({{QStringLiteral("ok"), false}, {QStringLiteral("reason_code"), code},
+                          {QStringLiteral("error"), message}});
+}
+
 #ifdef REMMINA_HAVE_QTERMWIDGET
-    int count = 0;
-    for (const auto &line : SessionWindow::agentSshSessions())
-        if (line.split(QLatin1Char('\t')).value(4) == QStringLiteral("mcp")) ++count;
-    if (count >= 8) return result({{QStringLiteral("error"), QStringLiteral("maximum 8 managed MCP sessions; close unused sessions")}});
-    RemminaProfile profile;
+QString showAgentTab(const QString &id, const QString &protocol, bool reused = false, bool agentOrigin = true)
+{
+    if (id.isEmpty() || !SessionWindow::attachTab(id)) {
+        if (!id.isEmpty() && !reused) SessionWindow::closeTabById(id);
+        return sessionError(QStringLiteral("session_open_failed"),
+                            QStringLiteral("Could not display the session. Check tab_list before retrying."));
+    }
+    QJsonObject data{{QStringLiteral("ok"), true}, {QStringLiteral("tab_id"), id},
+                     {QStringLiteral("protocol"), protocol}, {QStringLiteral("managed"), true},
+                     {QStringLiteral("source"), agentOrigin ? QStringLiteral("mcp") : QStringLiteral("gui")},
+                     {QStringLiteral("visibility"), QStringLiteral("visible")}, {QStringLiteral("reused"), reused},
+                     {QStringLiteral("state"), reused ? QStringLiteral("existing") : QStringLiteral("starting")}};
+    if (protocol == QStringLiteral("SSH")) {
+        data.insert(QStringLiteral("session_id"), id);
+        data.insert(QStringLiteral("input_owner"), QStringLiteral("mcp"));
+    }
+    return sessionResult(data);
+}
+
+QString startAgentConnection(const RemminaProfile &profile, bool foreground)
+{
+    // ssh_pty_start always runs an SSH shell, even with an SFTP profile.
+    const auto protocol = foreground ? profile.protocol.toUpper() : QStringLiteral("SSH");
+    static const QSet<QString> supported{
+        QStringLiteral("SSH"),
+#ifdef REMMINA_HAVE_KIO
+        QStringLiteral("FTP"), QStringLiteral("SFTP"),
+#endif
+#ifdef REMMINA_HAVE_RDP
+        QStringLiteral("RDP"),
+#endif
+#ifdef REMMINA_HAVE_VNC
+        QStringLiteral("VNC"),
+#endif
+    };
+    if (!supported.contains(protocol) || (!foreground && !profileSupportsSsh(profile)))
+        return sessionError(QStringLiteral("unsupported_protocol"),
+                            QStringLiteral("This build cannot open that profile with the requested tool."));
+    if (profile.sshTunnelEnabled)
+        return sessionError(QStringLiteral("unsupported_tunnel"),
+                            QStringLiteral("This profile requires a Remmina SSH tunnel. Refusing a direct connection."));
+    if (protocol == QStringLiteral("RDP")) {
+        ProfileDocument document;
+        if (!document.load(profile.filePath) || !document.value(QStringLiteral("gateway_server")).trimmed().isEmpty())
+            return sessionError(QStringLiteral("unsupported_gateway"),
+                                QStringLiteral("Cannot confirm a direct RDP route. RD Gateway is unsupported."));
+    }
+    const QUrl endpoint(QStringLiteral("tcp://") + profile.server.trimmed(), QUrl::StrictMode);
+    if (!endpoint.isValid() || endpoint.host().isEmpty() || endpoint.host().startsWith(QLatin1Char('-')) ||
+        endpoint.port(22) < 1 || !endpoint.userInfo().isEmpty() || !endpoint.path().isEmpty() ||
+        endpoint.hasQuery() || endpoint.hasFragment() || !ProfileProxy{profile.proxy}.valid())
+        return sessionError(QStringLiteral("invalid_endpoint"),
+                            QStringLiteral("Check the saved server, port and proxy settings in FlpyLink."));
+
+    if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP")) {
+        bool agentOrigin = false;
+        const auto existing = SessionWindow::existingFileTab(profile, &agentOrigin);
+        if (!existing.isEmpty()) return showAgentTab(existing, protocol, true, agentOrigin);
+    }
+    if (SessionWindow::agentSessionCount() >= 8)
+        return sessionError(QStringLiteral("session_limit"),
+                            QStringLiteral("Maximum 8 managed MCP sessions. Close unused sessions first."));
+    if (protocol == QStringLiteral("SFTP") && profile.sshAuth == 1 &&
+        sftpPassphraseStorageKey(profile.sshPrivateKey).isEmpty())
+        return sessionError(QStringLiteral("private_key_unavailable"),
+                            QStringLiteral("Choose a readable SFTP private key in FlpyLink before connecting."));
+    const bool needsPassword = !profileSupportsSsh(profile) || profile.sshAuth == 0 || profile.sshAuth == 5;
+    if (needsPassword && !profileSecretStored(profile, QByteArrayLiteral("password")))
+        return sessionError(QStringLiteral("credential_unavailable"),
+                            QStringLiteral("Saved password unavailable. Configure it in FlpyLink first."));
+    if (protocol != QStringLiteral("SSH"))
+        return showAgentTab(SessionWindow::openAgentRemoteTab(profile), protocol);
+
     QString error;
-    if (!findRemminaProfile(selector.trimmed(), &profile, &error) || !profileSupportsSsh(profile))
-        return result({{QStringLiteral("error"), error.isEmpty() ? QStringLiteral("Profile is not SSH/SFTP") : error}});
-    if ((profile.sshAuth == 0 || profile.sshAuth == 5) &&
-        (!QFileInfo::exists(askpassHelperPath()) || !profileSecretStored(profile, QByteArrayLiteral("password"))))
-        return result({{QStringLiteral("error"), QStringLiteral("saved password unavailable; configure it in FlpyLink first")}});
     QStringList args = sshArgumentsForProfile(profile, true, &error);
-    if (!error.isEmpty()) return result({{QStringLiteral("error"), error}});
+    if (!error.isEmpty()) return sessionError(QStringLiteral("invalid_endpoint"), error);
     QString ssh = qEnvironmentVariable("REMMINA_QT_SSH").trimmed();
     if (ssh.isEmpty()) ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
     if (ssh.isEmpty() || !QFileInfo(ssh).isExecutable())
-        return result({{QStringLiteral("error"), QStringLiteral("SSH executable not found")}});
+        return sessionError(QStringLiteral("ssh_unavailable"), QStringLiteral("SSH executable not found"));
     auto env = sshEnvironmentForProfile(profile);
+    env.insert(QStringLiteral("SSH_ASKPASS"), askpassHelperPath());
     env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
     env.insert(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"), QStringLiteral("1"));
     env.remove(QStringLiteral("REMMINA_SECRET_KEY"));
     env.remove(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"));
     env.remove(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"));
+    env.remove(QStringLiteral("REMMINA_QT_SFTP_PASSPHRASE_KEY"));
     const auto agentSocket = RemminaQtSshAgent::socketForSshChild(profile.sshAuth);
     env.remove(QStringLiteral("SSH_AUTH_SOCK"));
     if (!agentSocket.isEmpty()) env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(agentSocket));
     // Keep hidden, managed terminals alive when the main window is closed.
     qApp->setQuitOnLastWindowClosed(false);
     const QString id = SessionWindow::openAgentSshSession(profile, args, env.toStringList(), ssh);
-    return result({{QStringLiteral("session_id"), id}, {QStringLiteral("state"), QStringLiteral("running")},
-                   {QStringLiteral("source"), QStringLiteral("mcp")}, {QStringLiteral("managed"), true},
-                   {QStringLiteral("hint"), QStringLiteral("Discover with session_list; visible in GUI Activity Sessions. Explicitly close when done.")}});
+    if (foreground) return showAgentTab(id, protocol);
+    return sessionResult({{QStringLiteral("session_id"), id}, {QStringLiteral("state"), QStringLiteral("running")},
+                          {QStringLiteral("source"), QStringLiteral("mcp")}, {QStringLiteral("managed"), true},
+                          {QStringLiteral("hint"), QStringLiteral("Discover with session_list. Explicitly close when done.")}});
+}
+#endif
+} // namespace
+
+QString MainWindow::agentSessionOpen(const QString &selector)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    // Select only from the desktop's saved list. Arbitrary files can include
+    // local ProxyCommands. Never echo a submitted selector in an error.
+    const auto profiles = discoverRemminaProfiles();
+    const auto key = selector.trimmed();
+    const RemminaProfile *match = nullptr;
+    for (const auto &candidate : profiles) {
+        if (candidate.name != key && candidate.filePath != key) continue;
+        if (match)
+            return sessionError(QStringLiteral("ambiguous_profile"),
+                                QStringLiteral("Multiple saved profiles match. Use the absolute path of a saved profile."));
+        match = &candidate;
+    }
+    if (!match)
+        return sessionError(QStringLiteral("profile_not_found"),
+                            QStringLiteral("Saved profile not found. Use an exact name from profile_list."));
+    return startAgentConnection(*match, true);
 #else
     Q_UNUSED(selector)
-    return result({{QStringLiteral("error"), QStringLiteral("Native SSH terminal support unavailable")}});
+    return sessionError(QStringLiteral("unsupported_protocol"), QStringLiteral("Native session support unavailable"));
+#endif
+}
+
+QString MainWindow::agentSessionStart(const QString &selector)
+{
+#ifdef REMMINA_HAVE_QTERMWIDGET
+    RemminaProfile profile;
+    QString error;
+    if (!findRemminaProfile(selector, &profile, &error))
+        return sessionError(QStringLiteral("profile_not_found"), error);
+    return startAgentConnection(profile, false);
+#else
+    Q_UNUSED(selector)
+    return sessionError(QStringLiteral("ssh_unavailable"), QStringLiteral("Native SSH terminal support unavailable"));
 #endif
 }
 

@@ -274,6 +274,7 @@ bool profileSecretStored(const RemminaProfile &profile, const QByteArray &key)
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("REMMINA_PROFILE_PATH"), profile.filePath);
     env.insert(QStringLiteral("REMMINA_SECRET_KEY"), QString::fromLatin1(key));
+    env.insert(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"), QStringLiteral("1"));
     process.setProcessEnvironment(env);
     process.start(helper, {QStringLiteral("--check")});
     if (!process.waitForStarted(2000))

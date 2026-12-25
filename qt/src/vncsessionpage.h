@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 #include "profilemodel.h"
@@ -12,11 +13,13 @@ class VncSessionPage final : public QWidget {
     Q_OBJECT
 
 public:
-    explicit VncSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr);
+    explicit VncSessionPage(const RemminaProfile &profile, QWidget *parent = nullptr,
+                            bool agentOrigin = false);
     ~VncSessionPage() override;
 
     QString displayName() const;
     const RemminaProfile &profile() const { return m_profile; }
+    bool agentOrigin() const { return m_agentOrigin; }
     void reconnect();
 
 signals:
@@ -28,7 +31,8 @@ private:
     void stopConnection();
 
     RemminaProfile m_profile;
+    const bool m_agentOrigin;
     VncDisplayWidget *m_display = nullptr;
     QThread *m_thread = nullptr;
-    VncWorker *m_worker = nullptr;
+    QPointer<VncWorker> m_worker;
 };
