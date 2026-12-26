@@ -167,8 +167,19 @@ are closed in the GUI.
 
 Confirmation is available during the initial credential checks. If login fails
 after a tab opens, check the desktop and update the profile as needed. For
-unattended SFTP, configure a key that unlocks without a prompt or save the
-password. For password-protected VNC, save the password in the profile editor.
+password-protected VNC, save the password in the profile editor.
+
+For a saved SFTP profile with an explicit key, the desktop can reuse that
+key after a manual or MCP-managed SSH terminal has unlocked it in the same
+FlpyLink process. To use SFTP unattended after a restart, open the file tab
+manually once and choose to remember the passphrase for that key. The original
+SSH-only wallet entry may lack a key binding. Independent `sftp_*` calls use
+their own SSH or SCP process and do not inherit the desktop’s private agent.
+
+SSH tabs opened through MCP start with the performance, process and port
+forwarding panels collapsed. Saved forwarding rules never start automatically
+for these tabs, even after local confirmation. A user can open the panel and
+start a rule from the desktop.
 
 If opening fails, check `structuredContent.reason_code`.
 

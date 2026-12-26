@@ -2,148 +2,96 @@
 
 <img src="qt/branding/flpylink.svg" width="76" height="76" alt="FlpyLink logo" />
 
-**FlpyLink** is an experimental Qt 6 / KDE frontend derived from [Remmina](https://gitlab.com/Remmina/Remmina).
-Its goal is to keep Remmina's mature profile format and credential storage while gradually replacing the GTK desktop/session UI with native Qt components.
-
-> FlpyLink (formerly RemminaQt) is an independent project, **not an official Remmina release**.
-
 [![Release](https://img.shields.io/github/v/release/flpyuk/flpylink?display_name=tag)](https://github.com/flpyuk/flpylink/releases)
 [![FlpyLink Linux CI/CD](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml/badge.svg)](https://github.com/flpyuk/flpylink/actions/workflows/debian13.yml)
 [![License](https://img.shields.io/badge/license-GPL--2.0%2B-blue)](COPYING)
 
-**Current downloads:** [Releases](https://github.com/flpyuk/flpylink/releases)
+**FlpyLink** is a Qt 6 / KDE remote desktop and SSH client for Linux. It brings terminals, remote files, host metrics and port forwarding into one tabbed window. You can also give a trusted AI client access to live sessions through MCP.
 
-- Native Qt connection manager, profile editor, preferences, tray and session window.
-- The GUI and MCP see the same ordered remote tab list. [AI] marks activity on the affected tab, not simply a tab created by AI.
-- Run `flpylink` for the desktop app and `flpylink mcp` for agents. Existing Remmina profiles and desktop keyring entries are reused.
-- MCP-only AI integration (`flpylink mcp`) for saved profiles, unified GUI/MCP SSH sessions, background terminals, independent SSH commands and remote file operations without exposing saved credentials.
-- Native SSH sessions using QTermWidget + system OpenSSH, with an agent bridge that can inspect and operate the exact GUI PTY the user is viewing.
-- Native SFTP file manager using KDE KIO, with a controllable transfer queue and server-side-first remote copy/move semantics.
-- If FTP login succeeds but the directory data connection stalls, FlpyLink can use a saved login to browse servers supporting Unix-style `STAT -la` over the control connection. Refresh retries the normal listing. Uploads and downloads still require a working data connection.
-- Remmina-compatible groups and `labels=` tags.
-- Existing Remmina Secret Service credentials are reused without writing passwords into profile files.
-## Protocol status
+[中文说明](README.zh-CN.md) · [Download v0.22.0](https://github.com/flpyuk/flpylink/releases/tag/v0.22.0) · [Release notes](docs/releases/v0.22.0.md) · [Installation and migration](docs/INSTALL.md)
 
-| Protocol | Status | Backend |
-|---|---|---|
-| SSH | ✅ Native | Qt + QTermWidget + OpenSSH |
-| SFTP | ✅ Native | Qt + KIO |
-| RDP | ✅ Native MVP | Qt + FreeRDP 3; direct sessions, framebuffer, mouse/keyboard, saved password, certificate prompt |
-| VNC | ✅ Native MVP | Qt + LibVNCClient; framebuffer, mouse/keyboard and saved password |
-| SPICE | 🛠 Planned | Native Qt session page planned |
-| X2Go / WWW / EXEC | ⏳ Not yet migrated | Later roadmap |
+FlpyLink is an independent fork of [Remmina](https://gitlab.com/Remmina/Remmina). It reuses existing profiles and desktop keyring entries. Run `flpylink` for the desktop app and `flpylink mcp` for the local MCP server.
 
-The Qt-only client no longer bundles the legacy GTK Remmina executable. On `main`, SSH, SFTP, direct RDP and VNC are native Qt sessions. SPICE and advanced RDP channels are still pending.
+## What’s new in 0.22.0
 
-## Why this fork?
+### SSH workspace
 
-The project started as a practical migration experiment for a KDE Plasma / Wayland desktop. Rather than rewriting protocol logic and user data all at once, it keeps compatibility boundaries stable and replaces one layer at a time:
+In an SSH tab, use the toolbar to toggle each panel independently. Drag the dividers to resize panels. Manual connections restore the previous panel selection for that saved profile. To focus on the terminal, press **Ctrl+Shift+P** and choose **收起所有面板** (Collapse all panels).
 
-- keep `.remmina` profiles readable by Remmina;
-- keep the `org.remmina.Password` Secret Service schema;
-- keep session grouping preferences such as `tab_mode`;
-- move user-facing windows, terminals and file management to Qt/KDE;
-- retire the GTK backend only after native protocol pages are ready.
-## What’s new in 0.21.0
+| Panel | How to use it |
+| --- | --- |
+| **性能** (Performance) | Track CPU, load, memory, root filesystem usage, network rates and uptime on Linux. CPU and network rates appear after the second sample. |
+| **进程** (Processes) | Search up to 2,048 processes by name, user or PID. Check the process name and PID before confirming termination or a forced stop. |
+| **端口转发** (Port forwarding) | Choose **新建** (New), select local, remote or dynamic SOCKS forwarding, then save the rule and click **启动** (Start). The default listen address is `127.0.0.1`. |
+| **同屏** (Split view) | Open SFTP alongside the terminal. Switch between stacked and side-by-side layouts with **Ctrl+Shift+L**. The transfer queue collapses separately. |
 
-In a blank SSH / SFTP profile click **Paste address** to fill out a connection
-from `dev@example.org:2222` or `sftp://dev@example.org`. This does not save
-or connect; passwords, commands and remote paths are not accepted.
-In the connection manager, press **Ctrl+K** to combine search terms with
-an exact protocol filter. Press **Down** or **Enter** to select the first
-match, **Up** for the last, then **Enter** in the list to connect. Pin
-profiles with **Ctrl+Shift+P**. In session windows **Ctrl+Shift+P** opens
-the search for tabs, actions and copy-only SSH snippets. Use **Ctrl+Tab**
-or **Ctrl+Shift+Tab** to cycle through categories. In an SSH tab choose
-**Terminal appearance** to preview a color scheme, mono font and size without
-starting a shell. Save it for new tabs only if desired. Split the terminal and
-its files, switch the layout with **Ctrl+Shift+L**, or navigate per-tab folder
-marks with **Ctrl+Shift+B**. Use **Upload → Preview and upload folder
-contents** to merge a site into the open FTP/SFTP folder without an extra
-wrapper, deletions or an AI grant. Review excludes hidden entries and keeps
-existing files by default. The built-in file editor compares the current
-draft with the last synchronized snapshot without contacting the server.
-Press **Ctrl+Shift+D**, cycle through changed regions with **F7** and
-**Shift+F7**, and jump back to the draft. Choosing review in the upload
-prompt cancels the pending upload, so you must confirm separately.
-When a conflict is detected you can compare the freshly read server copy
-with your draft instead of overwriting unseen changes.
+Performance and process panels sample about every three seconds over the existing SSH connection. Hiding either panel pauses its sampling. Forwarding continues while the panel is closed until you stop the rule or disconnect. Only manual SSH connections can auto-start saved forwarding rules. See [SSH workspace details](docs/ARCHITECTURE.md#ssh-workspace) for remote Linux requirements.
 
-In SSH tabs, toggle **性能** (Linux performance), **进程** (processes) and
-**端口转发** (port forwarding) independently. Drag dividers to resize panels.
-Search for **收起所有面板** with **Ctrl+Shift+P** to focus on the terminal.
-Hidden panels pause sampling. Forwarding rules keep running until stopped or
-disconnected. Saved rules can start automatically on manual logins.
-See the [SSH workspace](docs/ARCHITECTURE.md#ssh-workspace) for details.
+After SSH login, SFTP checks whether FlpyLink’s private SSH agent can use the configured key. A match avoids a second passphrase prompt. SFTP still verifies the remote host. If you saved the passphrase only for the SSH terminal and open SFTP first after a restart, you may need to unlock the key once.
 
-Open **AI / MCP** in the sidebar to copy the executable path or the complete
-stdio configuration and review file permissions. The optional global access
-switch grants local and remote `/` to all current and future FTP/SFTP tabs.
-It defaults to off. You can also [grant either root on one tab](docs/MCP.md#approving-live-ftpsftp-transfers).
+### Find and open connections
 
-Use **Ctrl+Shift+M** in the manager to filter activity, take over SSH
-input or revoke a single tab’s file grant. In file tabs, AI directory
-transfers now show live counts and a stop control separate from the manual
-queue. See [release notes and shortcuts](docs/releases/v0.21.0.md) before upgrading.
-These features may be newer than the latest published release.
+- In the connection manager, press **Ctrl+K** and combine space-separated search terms with an exact protocol filter, group or tag. **Down** or **Enter** selects the first result and **Up** selects the last. Press **Enter** in the list to connect.
+- In the session window, press **Ctrl+Shift+P** to search tabs, actions and SSH snippets. **Ctrl+Tab** and **Ctrl+Shift+Tab** switch categories. Selecting a snippet copies it to the clipboard.
+- The sidebar’s **AI / MCP** page lets you copy your installed client’s configuration and review file permissions. An agent can now open saved SSH, SFTP, FTP, RDP and VNC profiles with [`session_open`](docs/MCP.md#open-a-saved-connection).
 
-## Highlights
+## Install or upgrade
 
-- **Qt-native connection manager** with groups, tag filters, search, card-based profiles and KDE Global Menu support.
-- **Compatible profile editor** that preserves unknown Remmina keys and writes backups before edits.
-- **Credential-safe duplication**: copying a profile also copies saved password, SSH passphrase and gateway password entries inside Secret Service.
-- **Tabbed SSH sessions** with copy/paste, search, reconnect, fullscreen, SFTP integration, automatic focus on tab switches, cloning and middle-click close; a per-tab ephemeral ID lets `flpylink mcp` share the exact visible terminal with an AI/automation agent.
-- **Session connection manager access** from an already-connected window, so another saved profile can be opened without returning manually to the original window.
-- **SFTP file manager** with back/forward/home navigation, mouse side buttons, Enter-to-open, upload/download, rename, delete and context menus; same-host copy/move prefer remote server-side operations instead of download/re-upload relays.
-- **Remote file edit sync**: files opened through SFTP are watched locally; changed content is offered for upload when Remmina becomes active again, with a remote-change conflict check before overwrite.
-- **Transfer queue** with size, transferred bytes, live speed, ETA, progress, pause/resume/cancel and a resizable pane.
-- **Unified SSH Session Manager** with background terminals, shared session IDs across MCP clients, terminal attachment and human input takeover. Temporary SSH/SCP activity is listed separately.
-- **Single-instance + tray integration** for Plasma desktop use.
+Download the [0.22.0 package](https://github.com/flpyuk/flpylink/releases/tag/v0.22.0) for your system and run the matching command from the download directory. Read [Installation and migration](docs/INSTALL.md) before replacing Remmina. The packages conflict with upstream Remmina and replace the old `remmina-qt` package.
 
-## Per-profile proxies on Linux
+```bash
+# Debian 13 amd64
+sudo apt install ./flpylink_0.22.0_amd64.deb
+
+# Arch Linux / CachyOS x86_64
+sudo pacman -U ./flpylink-0.22.0-1-x86_64.pkg.tar.zst
+```
+
+Finish transfers and save edits before quitting FlpyLink from the tray. Reopen it after upgrading and reconnect your MCP client to load the updated tools. Use `flpylink --version` to check the installation.
+
+## Native sessions
+
+| Protocol | Support |
+| --- | --- |
+| SSH | QTermWidget and OpenSSH with search, reconnect, split view, host monitoring and forwarding |
+| SFTP | KDE KIO file browser, cached editing and transfers without SSHFS |
+| FTP | Directory browsing, editing and transfers in the same file browser |
+| RDP | Direct FreeRDP 3 connections, display, keyboard, mouse, saved passwords and certificate prompts |
+| VNC | LibVNCClient display, keyboard, mouse and saved passwords |
+
+The Qt package ships without the GTK client. SPICE, X2Go, WWW, EXEC and advanced RDP channels remain outside the current feature set. See the [roadmap](docs/ROADMAP.md).
+
+### Working with files
+
+- Press **Ctrl+Shift+S** in SSH to open remote files. Mark a folder with **Ctrl+D** and return to it with **Ctrl+Shift+B**.
+- Press **F4** to edit a text file. **Ctrl+Shift+D** compares the draft with the last synchronized snapshot. Use **F7** or **Shift+F7** to move between changes. If the server copy changed, review it before confirming an upload.
+- Choose **Upload → Preview and upload folder contents** in FTP/SFTP to merge a site into the current directory. Review excludes hidden entries and keeps existing files by default. Manual uploads require no AI grant.
+- SFTP moves use server-side rename on the same endpoint. Copies first try remote `cp -a`. FlpyLink asks before using a fallback that may relay data through your computer.
+- If an FTP data connection stalls after login, FlpyLink can use a saved login to browse servers supporting Unix-style `STAT -la`. Refresh retries the normal listing. Transfers still require a working data connection.
+
+### Per-profile proxies on Linux
 
 Edit an SSH, SFTP, FTP, RDP or VNC profile and choose a proxy in the basic settings. Default preserves the existing connection behavior. Direct bypasses the system proxy. SOCKS5 and HTTP CONNECT accept a `host:port` endpoint without proxy authentication. Reopen the session to apply changes.
 
 FTP uses the same route for control and passive data connections. For direct or proxied SFTP, use the actual hostname and verify the host key in `~/.ssh/known_hosts` first. These explicit modes skip SSH configuration aliases.
 
-## AI integration (MCP only)
+## AI integration via MCP
 
-Use `tab_list` to check existing tabs. To open a saved connection, find its name with `profile_list` and call [`session_open`](docs/MCP.md#open-a-saved-connection). It opens the profile's native SSH, SFTP, FTP, RDP or VNC tab. File permissions still apply and remote desktops remain under human control.
+Open **AI / MCP → 复制 JSON** (Copy JSON) and register the configuration in a trusted MCP client. For separate fields, use `/usr/bin/flpylink` as the command and `["mcp"]` as the arguments. The server runs over local stdio. GUI sessions use the same desktop user and D-Bus session.
 
-Use `file_*` on an authorized FTP or SFTP tab to reuse the connection. The `sftp_*` tools start separate SSH connections. When a new desktop session requires missing credentials, FlpyLink shows the profile file, group and labels. You have two minutes to connect or decline locally. The agent can check the decision with `session_open_status`.
+1. Check `tab_list` and `session_list` for sessions to reuse. To find a saved profile, call `profile_list` with optional filters such as `{"query":"prod east","protocol":"SSH"}`.
+2. Call `session_open` with the exact profile name. If a required saved password or SFTP key file is unavailable, the desktop shows the profile file, group, labels and access scope. You have two minutes to connect or decline locally. The agent can check `session_open_status`. Complete any login prompts in FlpyLink.
+3. Check login separately. For FTP/SFTP, wait for `file_session_ready` and check the tab’s grant before using `file_*`. Independent `sftp_*` tools open new SSH or SCP connections. RDP and VNC input stays with the user.
 
-FlpyLink exposes one local **stdio MCP server**: `flpylink mcp`. It automatically describes its tools and schemas to compatible AI clients (saved profiles, shared desktop SSH sessions, independent SSH commands and opt-in headless PTYs, remote filesystem operations, SCP transfers). Agents do not need an extra CLI, passwords, or separate documentation discovery.
+By default, file access requires a grant for each tab. The optional global setting grants local and remote `/` to all current and future FTP/SFTP tabs. Press **Ctrl+Shift+M** in the manager to review live sessions, take over SSH input or revoke a tab’s file grant. The AI activity filter shows current or recent activity. Choose **全部** (All) to find idle sessions. See [MCP integration](docs/MCP.md) for permissions and examples.
 
-In your trusted MCP client, register a **stdio server** with command `/usr/bin/flpylink` and args `["mcp"]`. Desktop SSH sessions require the same desktop user's D-Bus session; the host starts invisibly when needed. Sessions survive an MCP client's disconnect, and users can take over input. See [MCP integration](docs/MCP.md).
-
-## Install
-
-Binary CI/CD targets **Debian 13 amd64** and **Arch Linux x86_64** using system development/runtime packages. KDE Plasma / Wayland remains the primary desktop test environment. Replace the filename placeholders with the actual downloaded assets.
-
-```bash
-sudo apt install ./flpylink_VERSION_amd64.deb
-# Arch Linux / CachyOS
-sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
-```
-
-The package conflicts with and replaces the APT `remmina` / `remmina-common` packages. User profiles and Secret Service credentials are stored outside the package and are not removed by the package transaction.
-
-Before replacing an existing Remmina installation, read [docs/INSTALL.md](docs/INSTALL.md).
 ## Data compatibility
 
-FlpyLink deliberately reuses the existing Remmina data model:
-
-- profiles: `~/.local/share/remmina/*.remmina`
-- preferences: `~/.config/remmina/remmina.pref`
-- saved credentials: Secret Service schema `org.remmina.Password`
-- profile groups: `group=`
-- profile tags: `labels=tag1,tag2`
-
-Passwords are not migrated into plaintext files. See [docs/SECURITY.md](docs/SECURITY.md) for the credential and SFTP security model.
+FlpyLink reuses `~/.local/share/remmina/*.remmina` profiles, `group=` and `labels=` metadata, `~/.config/remmina/remmina.pref` preferences and the `org.remmina.Password` Secret Service schema. The profile editor preserves unknown fields and makes a backup before editing. Profile duplication copies saved credentials inside Secret Service. See the [security model](docs/SECURITY.md).
 
 ## Build from source
 
-Development dependencies are bootstrapped into repository-private directories; the bootstrap scripts do not install system packages automatically.
+The bootstrap scripts use repository-private dependency directories. KDE Plasma on Wayland is the primary desktop test environment.
 
 ```bash
 git clone https://github.com/flpyuk/flpylink.git
@@ -153,29 +101,8 @@ cd flpylink
 ./dev/run-qt.sh
 ```
 
-For component details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-## Roadmap
-
-Native RDP and VNC MVP pages now share the same `SessionWindow` as SSH/SFTP. The next priorities are RDP channel/feature completeness (clipboard, audio, drives, RD Gateway, dynamic resolution and multi-monitor), VNC polish, then native SPICE and broader quality work toward 1.0.
-
-See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and acceptance criteria.
-
-## Documentation
-
-- [Installation and migration](docs/INSTALL.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Security model](docs/SECURITY.md)
-- [Release policy and history](docs/RELEASES.md)
-- [Development TODO](docs/TODO.md)
-- [中文说明](README.zh-CN.md)
-
-## Contributing
-
-Bug reports, design discussion and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before changing profile persistence, credential handling or protocol session code.
+See [Architecture](docs/ARCHITECTURE.md), [Release policy](docs/RELEASES.md), [Development tasks](docs/TODO.md) and [Contributing](CONTRIBUTING.md).
 
 ## Upstream and license
 
-This repository is derived from the Remmina project and retains its history, copyright notices and GPL licensing. The original Remmina project lives at <https://gitlab.com/Remmina/Remmina>.
-
-FlpyLink is distributed under **GNU GPL v2 or later**, subject to the notices and exceptions in [COPYING](COPYING), [LICENSE](LICENSE) and [LICENSE.OpenSSL](LICENSE.OpenSSL). Existing upstream authors remain credited in [AUTHORS](AUTHORS).
+FlpyLink retains Remmina’s history, copyright notices and [author credits](AUTHORS). It is distributed under **GNU GPL v2 or later**, subject to the notices and exceptions in [COPYING](COPYING), [LICENSE](LICENSE) and [LICENSE.OpenSSL](LICENSE.OpenSSL).

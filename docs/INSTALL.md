@@ -8,78 +8,75 @@ Other Linux systems may build the source successfully if they provide compatible
 
 ## Important protocol warning
 
-The FlpyLink Debian package conflicts with and replaces the legacy `remmina-qt` package and the upstream APT `remmina` / `remmina-common` packages. The Arch package replaces legacy `remmina-qt` and conflicts with upstream pacman `remmina`. Current `main` provides native SSH, SFTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features are not yet implemented.
+The FlpyLink Debian package conflicts with and replaces the legacy `remmina-qt` package and the upstream APT `remmina` / `remmina-common` packages. The Arch package replaces legacy `remmina-qt` and conflicts with upstream pacman `remmina`. FlpyLink supports SSH, SFTP, FTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features remain unavailable.
 
 If you still depend on those protocols, keep the upstream Remmina package until the corresponding Qt pages are implemented.
 
 ## Migrating from RemminaQt
 
-FlpyLink was formerly named RemminaQt. It keeps existing Remmina-profile and wallet formats and the previous D-Bus identifiers so local configurations continue to work. Use `flpylink` and `flpylink mcp` for new launches. Download the FlpyLink-named package from [Releases](https://github.com/flpyuk/flpylink/releases) when it is available; older releases keep their original names. Replace the filename placeholders below with the downloaded asset.
+FlpyLink keeps the previous profile and wallet formats, Qt settings paths and D-Bus identifiers so existing configurations continue to work. Launch the desktop with `flpylink`. For [MCP clients](MCP.md), set the command to `flpylink` with the single argument `mcp`.
 
 ## User data
 
-Package installation/removal does not own these user files:
+The package manager leaves the following user data in place.
 
 - `~/.local/share/remmina/*.remmina`
 - `~/.local/share/remmina/.trash/`
 - `~/.config/remmina/remmina.pref`
-- desktop Secret Service entries under `org.remmina.Password`
-A package transaction should therefore preserve existing profiles and saved passwords. Even so, backing up the profile/config files before replacing an established installation is recommended:
+- `~/.config/Remmina/Remmina Qt.conf` (includes SSH panel layout and saved forwarding rules)
+- credentials in KWallet or Secret Service
+
+To back up existing profiles and preferences in their default Linux locations, run this Bash snippet before an upgrade.
 
 ```bash
-tar -C "$HOME" -caf remmina-profile-backup.tar.zst \
-  .local/share/remmina .config/remmina
+(
+  umask 077
+  paths=()
+  for path in .local/share/remmina .config/remmina .config/Remmina; do
+    [[ -d "$HOME/$path" ]] && paths+=("$path")
+  done
+  (( ${#paths[@]} )) && tar -C "$HOME" -caf "flpylink-$(date +%Y%m%d-%H%M%S).tar.zst" "${paths[@]}"
+)
 ```
 
-This archive does **not** contain Secret Service credentials; those remain in your desktop keyring.
+Keep this archive private. Wallet entries and SSH private keys stored outside these directories need separate backups.
 
 ## Install the release package
 
+Download your package and its matching `.sha256` file from the [v0.22.0 release](https://github.com/flpyuk/flpylink/releases/tag/v0.22.0). Run the commands for your system in the download directory. Continue only if the checksum matches.
+
 ### Debian 13
 
-Download the `.deb` from the GitHub release and install it with APT so dependencies and package conflicts are handled in one transaction:
-
 ```bash
-sudo apt install ./flpylink_VERSION_amd64.deb
+sha256sum --check flpylink_0.22.0_amd64.deb.sha256 &&
+  sudo apt install ./flpylink_0.22.0_amd64.deb
 ```
 
-Do not run `apt autoremove` blindly after replacing upstream Remmina; APT may mark libraries such as FreeRDP/VTE as automatically installed even if you still use them elsewhere.
+Review the packages that `apt autoremove` proposes after replacing upstream Remmina. APT may mark libraries such as FreeRDP or VTE as automatically installed even if you still use them elsewhere.
 
 ### Arch Linux / CachyOS
 
-Download the `.pkg.tar.zst` from the same GitHub release and install it through pacman:
-
 ```bash
-sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
+sha256sum --check flpylink-0.22.0-1-x86_64.pkg.tar.zst.sha256 &&
+  sudo pacman -U ./flpylink-0.22.0-1-x86_64.pkg.tar.zst
 ```
 
-Or build the package directly from a source checkout:
+You can also build the package directly from a source checkout.
 
 ```bash
 makepkg -si
 ```
 
-See `Arch-Packaging.md` for package-maintenance details.
-
-Expected command after either installation:
-
-```bash
-flpylink --version
-```
+See [Arch packaging](../Arch-Packaging.md) for package-maintenance details.
 
 ## Upgrade
 
-Install a newer release package over the existing package with the native package manager:
+1. Save drafts and finish transfers. Quitting disconnects active sessions and stops SSH port forwarding.
+2. Choose **退出 FlpyLink** (Quit FlpyLink) from the tray menu. Closing a window may leave the desktop process running.
+3. Use the [package commands above](#install-the-release-package) to upgrade in place. Profiles and credentials stay in their existing locations.
+4. Run `flpylink --version` and check for `FlpyLink 0.22.0`. Reopen the desktop and reconnect any MCP clients so they use the updated helper and tool list.
 
-```bash
-# Debian
-sudo apt install ./flpylink_VERSION_amd64.deb
-
-# Arch Linux / CachyOS
-sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
-```
-
-Profiles and Secret Service credentials stay in the same locations.
+After an SSH login, SFTP can reuse the matching private key in FlpyLink's temporary agent. Quitting clears the agent. If you open SFTP first after a restart and previously saved a passphrase only for SSH, the file tab may ask you to unlock the key once. See [SFTP credentials](SECURITY.md#sftp).
 
 ## Uninstall
 
@@ -107,17 +104,7 @@ For a temporary user-local development install, `dev/install-qt-user.sh` still e
 
 ## GitHub Actions artifacts
 
-Every push to `main` and pull request runs the Debian 13 build inside a clean
-`debian:13` container. The workflow compiles against Debian 13 system headers,
-runs the hermetic CTest suite, builds a `.deb`, and uploads the package plus
-its SHA-256 file as a workflow artifact.
-
-Every push to `main`, pull request, release tag and manual workflow dispatch also
-builds the root `PKGBUILD` inside a clean Arch Linux container. That package runs
-the CTest suite during `makepkg`, then a second fresh Arch Linux container
-installs the resulting `.pkg.tar.zst` and verifies both command entry points and
-linked libraries.
-
-After all Debian and Arch build/install checks succeed for a tag, the verified
-`.deb`, `.pkg.tar.zst`, and their SHA-256 files are uploaded to the matching
-GitHub Release (or a new release is created when one does not exist).
+The [Linux workflow](../.github/workflows/debian13.yml) builds and tests both
+packages, checks fresh installs and upgrades, then assembles one candidate for
+the commit. Only a matching tag push to the upstream repository can publish
+a [release](RELEASES.md) with both packages, their checksums and a manifest.

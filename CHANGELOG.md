@@ -1,3 +1,20 @@
+# FlpyLink changelog
+
+## [0.22.0](docs/releases/v0.22.0.md)
+
+- Added independently collapsible SSH performance, process and port forwarding panels. Manage local, remote and dynamic SOCKS listeners from the connected tab.
+- Improved connection search, session switching, file access labels and MCP setup.
+- Added desktop opening of saved SSH, SFTP, FTP, RDP and VNC profiles through MCP, with local review when interactive sign-in is needed.
+- Fixed Linux desktop discovery for MCP clients and redundant SFTP passphrase prompts after SSH login.
+
+## Earlier FlpyLink releases
+
+- [0.21.0-3](docs/releases/v0.21.0.md) added per-profile proxy routing, global file grants and the Arch launcher update.
+- [0.20.0](docs/releases/v0.20.0.md) introduced the shared Session Manager.
+- [0.16.0](docs/releases/v0.16.0.md) records the first public Qt baseline.
+
+# Upstream Remmina history
+
 ## v1.4.43
 [full changelog](https://gitlab.com/Remmina/Remmina/compare/v1.4.42...v1.4.43)
 

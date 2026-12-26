@@ -4,27 +4,16 @@ FlpyLink is being migrated incrementally. Compatibility with existing Remmina pr
 
 This roadmap describes direction, not a promise of release dates.
 
-## Current source baseline · 0.21.0 candidate
+## Current baseline · 0.22.0
 
-The Qt shell is usable as a daily SSH/SFTP client and now exposes a credential-safe MCP-only automation bridge:
+See the [release notes](releases/v0.22.0.md) for changes since 0.21.0.
 
-- Qt connection manager, profile editor, settings and tray;
-- groups, Remmina-compatible `labels=` tags and search;
-- single-instance D-Bus activation;
-- shared movable/closable `SessionWindow` tabs honoring `tab_mode`, with cloning, middle-click close and terminal focus restoration;
-- connection-manager access from active session windows;
-- native SSH through QTermWidget + OpenSSH, isolated terminal style previews and optional local defaults;
-- native SFTP through KIO, including keyboard Enter-to-open navigation;
-- MCP-only profile-based SSH exec/PTY and remote file operations without plaintext credential arguments;
-- transfer queue with speed/ETA/pause/resume/cancel;
-- interactive FTP/SFTP directory-content merges with review and pre-write revalidation;
-- mount-free KIO SFTP browsing, cached navigation, animated loading and explicit downloads;
-- Secret Service compatibility and safe profile duplication;
-- native direct RDP through FreeRDP 3 with framebuffer, mouse/keyboard, saved password and certificate handling;
-- native VNC through LibVNCClient with framebuffer, mouse/keyboard and saved password;
-- rootless Podman OpenSSH/XRDP/TigerVNC integration fixtures;
-- native quick switching, split terminal/file layouts, per-tab folder marks, local draft comparison and bounded MCP listing pages;
-- Debian 13 and Arch Linux builds, fresh installation and upgrade gates, with a separate internal macOS candidate. See the [package policy](RELEASES.md).
+- **Connection manager** — Search saved profiles by group, tag or name. Clone and switch tabs, preview terminal styles and return to the manager from a session window.
+- **SSH** — QTermWidget and OpenSSH support split terminal/file layouts and [collapsible panels](ARCHITECTURE.md#ssh-workspace) for Linux metrics, process management and local, remote or dynamic forwarding.
+- **FTP and SFTP** — Browse files through KIO, mark folders, compare drafts and review directory merges before uploading. SFTP can [reuse a matching key](SECURITY.md#sftp) already unlocked in FlpyLink's private agent.
+- **Desktop sessions** — Direct RDP uses FreeRDP 3 and VNC uses LibVNCClient. Both support remote display, keyboard, mouse and saved passwords.
+- **MCP** — Agents can [open saved profiles](MCP.md#open-a-saved-connection) for all five protocols, share SSH terminals and work within approved file roots. Desktop confirmation can hand interactive login to the user. RDP and VNC remain under human control.
+- **Distribution** — Debian 13 and Arch Linux packages go through automated builds, regression tests, clean installs and upgrade checks. macOS has a separate internal candidate. See the [release policy](RELEASES.md).
 
 ## Milestone 1 — RDP and VNC feature completeness
 
@@ -41,10 +30,9 @@ After the MVP is reliable:
 - reconnect and network-change behavior;
 - parity checks against the Remmina profile keys already preserved by the Qt editor.
 
-A generic session-page lifecycle should be extracted while RDP is added so future protocols do not require repeated type-specific code in `SessionWindow`.
-## Milestone 2 — native SPICE and shared session capabilities
+A shared session-page lifecycle would reduce repeated protocol-specific code in `SessionWindow`.
 
-With SSH/SFTP/RDP/VNC all using the Qt session window:
+## Milestone 2 — native SPICE and shared session capabilities
 
 - native SPICE page;
 - VNC clipboard, scaling and connection-quality polish;
@@ -54,12 +42,11 @@ With SSH/SFTP/RDP/VNC all using the Qt session window:
 ## Milestone 3 — distribution and quality
 
 - reproducible Debian packaging from the repository;
-- CI for build and regression tests;
-- release artifacts and checksums generated automatically;
 - crash reporting guidance and debug-symbol workflow;
 - accessibility and keyboard-navigation pass;
 - HiDPI/fractional-scaling testing on Wayland;
 - broader Debian/Ubuntu-family compatibility testing.
+
 ## 1.0 criteria
 
 A 1.0 release should mean more than “the Qt shell starts”. The target is:

@@ -1,6 +1,6 @@
 # Release policy
 
-See [0.21.0 release notes](releases/v0.21.0.md). A branch, a local
+See [0.22.0 release notes](releases/v0.22.0.md). A branch, a local
 candidate, a workflow artifact and a public release are different things.
 
 ## Version and channel
@@ -14,18 +14,18 @@ change increase `pkgrel`. Refresh `.SRCINFO` on Arch with
 
 | Event or ref (example) | Debian 13 amd64 | Arch x86_64 | Public behavior |
 | --- | --- | --- | --- |
-| Branch / PR | 0.21.0 | 0.21.0-1 | CI artifacts only |
-| `preview-0.21.0-rc.1` | 0.21.0~rc.1 | 0.21.0rc1-1 | Prerelease, never Latest |
-| `v0.21.0` | 0.21.0 | 0.21.0-1 | Stable release |
-| `v0.21.0-2` with `pkgrel=2` | 0.21.0-2 | 0.21.0-2 | Packaging revision |
+| Branch / PR | 0.22.0 | 0.22.0-1 | CI artifacts only |
+| `preview-0.22.0-rc.1` | 0.22.0~rc.1 | 0.22.0rc1-1 | Prerelease, never Latest |
+| `v0.22.0` | 0.22.0 | 0.22.0-1 | Stable release |
+| `v0.22.0-2` with `pkgrel=2` | 0.22.0-2 | 0.22.0-2 | Packaging revision |
 
 Only a matching **tag push** to the upstream repository may publish. Even
 a manual run against a tag stops at candidate artifacts. Previews change the
-version reported by the GUI and MCP to `0.21.0-rc.1`. For testers who need to
+version reported by the GUI and MCP to `0.22.0-rc.1`. For testers who need to
 upgrade to the stable build, distribute a numbered preview rather than a
 branch build: the branch version may sort equal to the future stable one.
 Use a higher RC number after publishing a preview. Both package managers sort
-the new preview after the previous public 0.20.1 packages and before 0.21.0.
+the new preview after the previous stable 0.21.0-3 packages and before 0.22.0.
 
 ## Local verification (no tag or publish)
 
@@ -38,11 +38,11 @@ untracked sources and the developer's desktop wallet are not build inputs.
 bash ci/linux-packages.sh metadata
 python3 -B ci/test-release.py
 # Print routes only; these do not run gh, create tags or upload anything.
-GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/preview-0.21.0-rc.1 python3 ci/release.py dry-run
-GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/v0.21.0 python3 ci/release.py dry-run
+GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/preview-0.22.0-rc.1 python3 ci/release.py dry-run
+GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/v0.22.0 python3 ci/release.py dry-run
 
 # Run the following in a fresh shell. Omit the next line for branch builds.
-export GITHUB_REF=refs/tags/preview-0.21.0-rc.1
+export GITHUB_REF=refs/tags/preview-0.22.0-rc.1
 export FLPYLINK_DIST="$(mktemp -d)"
 CMAKE_BUILD_PARALLEL_LEVEL=4 bash ci/linux-packages.sh check
 bash ci/linux-packages.sh verify
@@ -54,8 +54,10 @@ Keep the same ref and checkout for verification. Append `debian13` or
 `archlinux` to `build`, `verify`, `smoke`, `upgrade` or `check` to target one.
 `check` builds, runs the required suite without skipped tests, then installs
 in fresh roots. `ci/native_tests.py` checks the CTest inventory and a new
-JUnit report against the same names. Linux has 29 requirements including
-the private SFTP worker and mock wallet; the Mac profile shares 27. The
+JUnit report against the same names. The [test inventory](../ci/native_tests.py)
+lists 32 shared tests, including SSH panels and MCP connection approval.
+Linux adds three tests for the private SFTP worker, mock wallet and desktop
+session discovery, bringing its total to 35. The
 release gate rejects omitted, disabled, failed, skipped and duplicate cases.
 A test of a relocated `.app`-style settings layout on Linux is not a Mac run.
 
@@ -69,7 +71,8 @@ on Debian, `noto-fonts-cjk` and `ttf-dejavu` on Arch).
 `check both` also assembles the manifest; for independent builds
 run `bash ci/linux-packages.sh bundle` after checking both.
 
-Test real upgrades as a separate gate using the **public** RC packages:
+The upgrade gate uses the pinned **0.20.1 preview** packages as its baseline.
+To run the same checks locally, download both packages first.
 ```bash
 export FLPYLINK_UPGRADE_FROM="$(mktemp -d)"
 gh release download preview-0.20.1-rc.1 --repo flpyuk/flpylink \
@@ -137,7 +140,12 @@ bash qt/tests/run-sftp-transfers-loopback.sh build-qt
 bash qt/tests/run-ftp-transfers-loopback.sh build-qt
 ```
 
-The Linux SFTP fixture also starts the GUI's private agent. It keeps two tabs
+The passphrase fixture tests an already unlocked key with a stale or missing
+public key file, an unrelated agent identity, unattended access and wallet
+reuse after restarting the client. A successful key match must allow listing
+without a second passphrase prompt.
+
+The Linux SFTP transfer fixture also starts the GUI's private agent. It keeps two tabs
 on the same server open concurrently and verifies that the server accepted
 the distinct temporary keys for the desktop-agent and private-key profiles.
 The release suite requires the app-local KIO auth plugin and the system
@@ -201,5 +209,6 @@ all of the following are true:
 
 ## Earlier milestones
 
-- [v0.16.0: first public Remmina Qt baseline](releases/v0.16.0.md)
-- [v0.20.0: unified Session Manager](releases/v0.20.0.md)
+- [v0.21.0-3 · Profile proxies and global file grants](releases/v0.21.0.md)
+- [v0.20.0 · Unified Session Manager](releases/v0.20.0.md)
+- [v0.16.0 · First public Remmina Qt baseline](releases/v0.16.0.md)

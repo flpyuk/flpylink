@@ -50,11 +50,11 @@ It never falls back to a build with SSH or SFTP disabled.
 ### What the gate checks
 
 * A native shell and an empty output directory are required. The CTest
-  inventory has 27 shared requirements, including the draft editor, terminal
-  preview, activity control, profile preservation and MCP pair. CTest runs
+  inventory has 32 shared requirements, including SSH monitoring, port
+  forwarding, the draft editor, profile preservation and MCP approval. CTest runs
   all configured tests; the fresh JUnit report must contain every planned name
   exactly once without a disabled, skipped or failed result. The KWallet
-  fixture and Linux-only KIO auth worker are not macOS tests. The Fontconfig
+  fixture, private KIO auth worker and Linux desktop discovery run only on Linux. The Fontconfig
   variant does not simulate missing CoreText fonts.
 * The app must have a matching plist, commit stamp, launcher alias, icon,
   QTermWidget data, six native programs, Cocoa and offscreen Qt platforms,

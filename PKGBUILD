@@ -1,6 +1,6 @@
 pkgname=flpylink
-pkgver=0.21.0
-pkgrel=3
+pkgver=0.22.0
+pkgrel=1
 # Only a validated preview tag sets this. The checked-in .SRCINFO always
 # describes the base version; vercmp orders 0.x.yrcN before 0.x.y.
 if [[ ${FLPYLINK_PREVIEW_NUMBER:-0} != 0 ]]; then
