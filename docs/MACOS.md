@@ -1,27 +1,30 @@
 # macOS release candidate
 
-This target is a native Qt 6 application, not a Linux VM or an Electron shell.
-Offline fixture passes do not establish that a working Mac DMG exists. The candidate
-target is macOS 15+ on Apple Silicon. Intel can run the same workflow on
-`macos-15-intel`, but needs its own tested dependency set and DMG. Do not promise
-Universal 2 until Qt, KIO plugins/helpers, FreeRDP, LibVNCServer, QTermWidget, D-Bus
-and lftp all ship and pass for both slices.
+[Documentation](README.md) / macOS
+
+[Build](#build-and-stage) · [Verification](#what-the-gate-checks) · [Runtime](#runtime) · [Support criteria](#required-before-calling-a-mac-build-supported)
+
+> [!IMPORTANT]
+> This is an internal Qt 6 build for native testing. Public packages are available for [Linux](INSTALL.md). A successful offline check alone cannot establish that a Mac can install or run the app.
+
+| Target | Build requirement |
+| --- | --- |
+| Apple Silicon | macOS 15+ with an arm64 dependency set |
+| Intel | Separate x86_64 dependencies and DMG on `macos-15-intel` |
+
+Universal 2 requires both slices of Qt, KIO plugins and helpers, FreeRDP, LibVNCServer, QTermWidget, D-Bus and lftp to pass native tests.
 
 ## Build and stage
 
-Start **FlpyLink macOS candidate** manually, selecting the candidate branch
-and Apple Silicon or Intel. GitHub only offers manual dispatch after the
-workflow exists on the default branch. For the first run, use an authorized
-QA repository with this implementation on its default branch, or run the
-script on a Mac; do not merge or push solely to enable an unauthorized run.
+Start the [macOS candidate workflow](../.github/workflows/macos.yml) manually and select the branch and target CPU. For local builds use a native Mac with a clean checkout and an empty output folder.
+
 The workflow has read-only repository permissions and retains only an
 explicitly named **internal** DMG, its SHA-256 and a CPU-specific
 `*.dmg.build.json` record. It never uses release credentials, tags or
 publishes an asset. Use a clean Git checkout and empty output folder.
 The app's Resources include the source commit. The schema-2 build record
 also retains the inspected CPU, minimum OS, Mach-O count and app-tree SHA-256.
-This is a consistency check, **not** a trusted signature, notarization,
-Keychain test or proof of a successful native end-user install.
+These records establish consistency. Signing, notarization, Keychain access and installation on a clean Mac require separate checks.
 
 For a matching local macOS development environment:
 

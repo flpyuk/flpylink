@@ -1,20 +1,31 @@
-# FlpyLink — MCP integration
+# Connect an AI client to FlpyLink
 
-FlpyLink is an independent Qt-based fork of Remmina (`flpyuk/flpylink`), **not the GTK upstream application**. Its sole supported AI integration is the local `flpylink mcp` subcommand.
+[Documentation](https://github.com/flpyuk/flpylink/tree/main/docs) / MCP
 
-## Approving live FTP/SFTP transfers
+[Setup](#connecting-an-ai-client) · [Open a connection](#open-a-saved-connection) · [SSH](#verify-an-ssh-session-on-the-desktop) · [File access](#approving-live-ftpsftp-transfers) · [Transfers](#flpylink-file-tabs) · [Tool index](#available-tools) · [Troubleshooting](#troubleshooting)
 
-By default each tab needs a grant. To grant both roots automatically, open **Settings → AI / MCP**, enable **全局授权 AI 读写根目录 /**, and save. This applies to existing and future FTP/SFTP tabs across restarts. Every connected MCP client can then read and write files accessible to your local and remote accounts, including hidden files. Turning the option off cancels jobs using automatic grants and clears those grants. Revoking a single tab keeps it off until manually authorized, reopened or global access is switched on again.
+FlpyLink’s Model Context Protocol (MCP) server lets a trusted client open saved
+connections, work in a shared SSH terminal and transfer files through an approved
+FTP or SFTP tab. The desktop user can watch the session, take over terminal
+input or revoke file access.
 
-Global access covers directories in FTP/SFTP tabs. The desktop still needs to reach the server and log in. With global access on, use [`session_open`](#open-a-saved-connection) and the tab's `file_*` tools. Independent `sftp_*` tools start separate SSH or SCP connections and cannot reuse a tab's login.
-
-For a narrower grant, open the target remote folder in its FlpyLink tab. Choose **File → Allow AI file transfers…** (文件 → 允许 AI 传输文件…), enter or choose a specific local folder and select **Allow transfers**. To select the remote root explicitly, check **授权整个远端根目录 /** even if the listing is still loading. You can also enter `/` as the local directory. The one confirmation applies to both shown directories for this tab. Files are not overwritten by default.
-
-To review or change the grant, open **File** (文件) and choose the item ending in **Review or change…** (查看或更改…). The toolbar and **Activity Sessions** show the effective scope for each tab. For example, **AI 传输已授权** indicates a directory pair, **AI 远端根目录已授权** includes the remote root, and **AI 全局授权** indicates an automatic grant. To revoke access, choose **File → Revoke AI file transfer access** (文件 → 撤销 AI 文件传输权限) or close the tab.
+> [!IMPORTANT]
+> Register only clients you trust to operate your remote systems. Keep passwords
+> and private-key passphrases in the desktop wallet. Never put them in the MCP
+> configuration, chat, tool arguments or terminal input.
 
 ## Connecting an AI client
 
-FlpyLink's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP/HTTP/SSE endpoint. For a compatible MCP client, register a stdio server with the **actual installed executable path**. An Arch-style package installs:
+1. Open **AI / MCP** in the connection manager sidebar or in **设置** (Settings).
+2. Select **复制 JSON** (Copy JSON) and add the configuration to your client's
+   local stdio servers. For separate fields, use **复制路径** (Copy path) for
+   the command and enter `mcp` as its only argument.
+3. Reconnect the client. Check that `tools/list` includes `tab_list`,
+   `session_open` and `file_list`. Try `tab_list` to see the current desktop
+   tabs without starting a connection.
+
+Both Linux packages use this launcher. Install the GUI and helper together to
+enable the copy buttons. Register FlpyLink in the client after copying.
 
 ```json
 {
@@ -27,61 +38,33 @@ FlpyLink's MCP server runs over **local stdio JSON-RPC**. It does not open a TCP
 }
 ```
 
-Open **AI / MCP** in the connection manager sidebar or in **设置**. Choose **复制 JSON** for the full configuration. For clients with separate fields, use **复制路径** for the command and enter `mcp` as its sole argument. Both buttons require an executable GUI/helper pair in the current installation. Copying neither starts the client nor registers FlpyLink.
+For an uninstalled build, point `command` to the absolute path of `remmina-qt`
+with `remmina-qt-mcp` beside it. Keep `["mcp"]` as the argument list. After
+upgrades, quit FlpyLink from the tray, reopen it and reconnect your client.
 
-The subcommand starts the existing headless MCP helper without launching the GUI. For an uninstalled source build, use the absolute path to the built `remmina-qt` and the same `["mcp"]` args, with `remmina-qt-mcp` built beside it.
+`flpylink mcp` is the only supported AI entry point. The client starts a local
+JSON-RPC process over stdio. It opens no HTTP, SSE or TCP listener. Desktop
+tools use the same local account and D-Bus session as FlpyLink. A connection
+request can start the desktop host in the background.
 
-The MCP subprocess must run as the **same local desktop user** as FlpyLink. Desktop SSH sessions share a single Session Manager on the user's D-Bus session. If the GUI is not running, the bridge can start the desktop host in the background. GUI and MCP binaries must be upgraded together. Noninteractive profile-based SSH operations still work headlessly. Registration with AI clients is always explicit.
+### Choose the right connection
 
-On Linux, if the client omits the session bus address, FlpyLink can recover the same user's local bus and an unambiguous Wayland display. It respects explicit bus and display settings, isolated home or runtime directories and headless mode. If the client cannot access the user bus, reconnect it from the desktop session.
+| Goal | Start with | What happens |
+| --- | --- | --- |
+| Use an existing SSH terminal | `session_list` → `session_view` | Read the visible screen of the same terminal. |
+| Browse or transfer files in an open tab | `tab_list` → `file_list` | Use the tab’s login, proxy and directory grants. |
+| Open a saved profile | `profile_list` → `session_open` | Show a desktop tab. Matching FTP and SFTP tabs are reused. |
+| Run a background shell | `ssh_pty_start` | Start a managed SSH terminal without taking focus. |
+| Run an independent command or file operation | `ssh_exec` or `sftp_*` | Start a separate SSH or SCP process using a saved SSH/SFTP profile. |
 
-On connection, `initialize.instructions` identifies FlpyLink and describes workflow and security requirements; `tools/list` publishes every tool with argument schema, guidance and read/write annotations. Agents do not need to find local documentation or invoke any other helper CLI.
+Prefer an existing session. Independent tools cannot reuse a file tab’s login.
+Never switch to them to bypass a denied grant. Reopen a tab after changing its
+profile’s proxy settings.
 
-SSH, PTY and SCP operations use the saved profile's proxy selection. Live file operations use the open tab's route. Reopen the tab after changing the proxy.
+## Find a saved profile
 
-## Available tools
-
-| Tools | Behavior |
-| --- | --- |
-| `profile_list`, `profile_show` | Filter saved profiles by name, group and protocol. Inspect one profile with optional host and user details. |
-| `tab_list`, `file_list`, `file_list_page`, `file_stat` | Discover live tabs and their grants. Browse an approved FTP/SFTP folder or inspect one path. |
-| `file_mkdir`, `file_upload`, `file_download`, `file_upload_tree`, `file_download_tree` | Preview or apply changes in the selected tab’s approved directories. |
-| `file_status`, `file_cancel` | Check or cancel a file job using its original tab and job IDs. |
-| `session_list`, `session_view` | Discover all managed SSH sessions (GUI and MCP), including source, state, visibility and input owner; read their visible screen |
-| [`session_open`](#open-a-saved-connection), `session_open_status` | Open a saved SSH, FTP, SFTP, RDP or VNC profile. Read the result if FlpyLink asks the user to confirm. |
-| `session_send`, `session_key` | Enter literal text or keys into the shared terminal; text does not implicitly press Enter; rejected during human takeover |
-| `ssh_exec` | Start a **new** SSH connection for one remote command, returning capped output and exit status |
-| `ssh_pty_start`, `ssh_pty_read`, `ssh_pty_write`, `ssh_pty_close` | Create/manage a shared desktop SSH terminal in the background; read retained MCP-origin output with a per-client cursor |
-| `session_close`, `activity_list` | Close a managed SSH session unless the human owns input. List current noninteractive tasks. |
-| `sftp_ls`, `sftp_stat`, `sftp_cat` | Query a remote directory/file via OpenSSH and remote shell utilities (no SSHFS) |
-| `sftp_mkdir`, `sftp_rm`, `sftp_cp`, `sftp_mv` | Create/delete/copy/move **on the remote host**, with quoted paths |
-| `sftp_get`, `sftp_put` | Explicit SCP download/upload between remote and **local filesystem** |
-
-Use `session_list` to discover and reuse a session before opening another. The desktop host owns all interactive SSH processes, so the same session ID works across MCP clients and remains valid after an MCP client disconnects. IDs end with their tabs or the host process. Close unused AI sessions explicitly.
-
-In the GUI, choose **活动会话 / Activity Sessions** (Ctrl+Shift+M in the connection manager, or the tray/session menu). The list shows origin, visibility, process state and input control. The list can be filtered by AI activity, background state and file grants. Revoking a grant here affects only the selected file tab and stops its pending AI file jobs. Open Terminal reveals the exact same live terminal; it does not reconnect. Human takeover blocks MCP text, keys and close calls. AI ownership disables local terminal input. GUI-origin sessions initially use shared input for compatibility; MCP-origin sessions initially use AI input. Concurrent AI clients are not individually leased. Native process state does not establish that authentication succeeded.
-
-A graphical client fails closed if it cannot reach the desktop host; it never silently creates a separate PTY. For truly headless use only, explicitly set `REMMINA_QT_HEADLESS_PTY=1` to retain legacy process-local PTYs; these sessions are not attachable to the desktop and terminate on MCP exit. Without that opt-in use `ssh_exec` or start the desktop host. Short-lived exec and file tasks remain independent and are tracked in the GUI while a desktop host is available. The list excludes command text and credentials.
-
-When `session_list` reports `source=mcp-headless`, use `ssh_pty_read`, `ssh_pty_write` and `ssh_pty_close` in the same client. Desktop screen and key tools require a managed desktop session.
-
-Remote `cp -a` and `mv` keep data on the remote host. The synchronous SCP transfers `sftp_get` and `sftp_put` have a maximum timeout of 120 seconds. In [FlpyLink file tabs](#flpylink-file-tabs), single-file jobs time out after 120 seconds and directory tree jobs after 30 minutes.
-
-### Verify an SSH session on the desktop
-
-1. In **活动会话** (Ctrl+Shift+M in the connection manager), select **全部** and clear the search box. **AI 创建** identifies who opened a tab. **AI 活动** filters for current or recent activity, so an idle AI terminal can disappear from that filter.
-2. Match the SSH `id` in `session_list` to the `tab_id` in `tab_list`. Check `running` and `visible`. A hidden session can still be running. Pass the same ID as `session_id` to `session_view` to check the login result on the terminal screen.
-3. If someone wants to inspect the connection, leave the tab open for the agreed check. After they choose **断开** and confirm, refresh both lists to verify that the ID is gone. The dialog shows live tabs and tasks and keeps no connection history.
-
-### Find a saved profile
-
-Calling `profile_list` without arguments returns the full array of names, groups
-and protocols. Both filters are optional and ignore case. Each word in
-`query` must match part of one of those three fields. Words can match
-different fields. The `protocol` filter requires an exact match, so `FTP`
-excludes `SFTP`. Neither filter searches hostnames, usernames or credentials.
-
-For example, this call finds SSH profiles containing both “prod” and “east”.
+The examples below show the `params` object of a `tools/call` request.
+Use the profile names and IDs returned by your client.
 
 ```json
 {
@@ -90,13 +73,20 @@ For example, this call finds SSH profiles containing both “prod” and “east
 }
 ```
 
-### Open a saved connection
+With no filters, `profile_list` returns every saved name, group and protocol.
+Each word in `query` must match part of one of those fields. Words can match
+different fields. The `protocol` filter matches exactly, so `FTP` excludes
+`SFTP`. Both filters ignore case and exclude hostnames, usernames and secrets.
 
-Check `tab_list` and, for SSH, `session_list` first. Reuse an existing connection
-when possible. With authorization, call `session_open` with the exact, unique
-name from `profile_list` or the absolute path of a `.remmina` file discovered
-by the desktop host. The saved profile determines the protocol. Never include
-credentials in the call.
+Use `profile_show` with `profile` to inspect the authentication type.
+Add `"details": true` only when you need the server, username and
+`private_key_configured` flag.
+
+## Open a saved connection
+
+Check `tab_list` first and `session_list` for SSH. If a new connection is
+authorized, pass the exact unique name or the absolute path of a `.remmina`
+file discovered by FlpyLink. The saved profile determines the protocol.
 
 ```json
 {
@@ -105,22 +95,22 @@ credentials in the call.
 }
 ```
 
-Check `state` in `structuredContent`. An accepted request can still be waiting for a decision.
+Read `structuredContent.state` before continuing.
 
 | State | Next step |
 | --- | --- |
-| `starting` | The desktop opened a tab. Verify login separately. |
-| `existing` | The desktop selected a matching file tab. Check its current grant. |
-| `awaiting_confirmation` | Ask the user to review the request in FlpyLink. Poll `session_open_status` with the returned `request_id` every few seconds. |
+| `starting` | Locate `tab_id` in `tab_list` and verify login. |
+| `existing` | Check the selected file tab’s current grant. The tab keeps its ID, origin, grants and revocations. |
+| `awaiting_confirmation` | Ask the user to review **AI 连接请求** in FlpyLink. Poll `session_open_status` every few seconds with the returned `request_id`. |
 
-FlpyLink tries the saved connection first. If it cannot read a required saved
-password (`credential_unavailable`) or the configured SFTP private key
-(`private_key_unavailable`), it shows **AI 连接请求**. Review the protocol,
-server, profile name, group, labels, file path and access scope. Choose
-**连接** within two minutes to start the normal desktop login, or **拒绝**
-to decline. Complete any login prompts locally. Never send a password to the agent.
+### When the desktop asks for confirmation
 
-While waiting, use this read-only call. It cannot approve or open a connection.
+If the initial check cannot read a required saved password
+(`credential_unavailable`) or the configured SFTP private key file
+(`private_key_unavailable`), the desktop offers interactive login. Review the
+profile name, protocol, server, group, labels, file path and access scope.
+Choose **连接** (Connect) within two minutes or **拒绝** (Decline). Complete
+any login prompts in FlpyLink.
 
 ```json
 {
@@ -129,9 +119,18 @@ While waiting, use this read-only call. It cannot approve or open a connection.
 }
 ```
 
-Stop polling when a `tab_id` or an error arrives. Do not retry a declined or
-expired request automatically. For example, an SSH tab opened directly with
-saved credentials returns the following JSON in both `structuredContent` and the text response.
+This call only reads the decision. Stop polling when a `tab_id` or an error
+arrives. Never retry a declined or expired request automatically. Only one
+decision can be pending per desktop host. Repeated requests for that profile
+share the same ID. The host keeps up to 16 completed results for five minutes.
+
+### Verify login
+
+A tab can open before authentication finishes. An automatically opened SSH
+tab returns a result like this in both `structuredContent` and the text response.
+
+<details>
+<summary>Example SSH response before login completes</summary>
 
 ```json
 {
@@ -148,171 +147,177 @@ saved credentials returns the following JSON in both `structuredContent` and the
 }
 ```
 
-Match the `tab_id` in `tab_list`. New tabs opened after local confirmation
-have `origin=gui` and `user_confirmed=true`. These SSH terminals start with
-shared input. See `session_view` for their visible screen.
+</details>
 
-| Saved protocol | What opens and how to continue |
+| Protocol | How to continue |
 | --- | --- |
-| SSH | A new terminal. Only SSH returns `session_id` (equal to `tab_id`) and `input_owner`. Verify login with `session_view` before sending input. Respect human takeover. |
-| FTP or SFTP | A file browser. FlpyLink reuses a matching tab for the same profile and preserves its ID, source (`gui` or `mcp`), grants and revocations. The response then has `reused=true` and `state=existing`. New tabs follow the current per-tab or global policy. Check [readiness and access](#flpylink-file-tabs) before using `file_*`. |
-| RDP or VNC | A new remote desktop for the user. MCP cannot inspect the screen or control the keyboard or mouse. |
+| SSH | Only SSH returns `session_id` and `input_owner`. Read `session_view` using the returned ID. |
+| FTP or SFTP | Wait for the first successful directory listing and check [file permissions](#flpylink-file-tabs). |
+| RDP or VNC | The user operates the desktop. MCP has no screen, keyboard or mouse access to it. |
 
-Use `ssh_pty_start` for a background SSH shell, including with an SFTP profile.
-`session_open` always requires a desktop host, even with `REMMINA_QT_HEADLESS_PTY=1`.
-Each host allows eight MCP-requested tabs across all protocols, including
-locally confirmed tabs and background SSH sessions. Reuse consumes no additional slot.
-Close unused SSH sessions with `session_close` when authorized. Other tabs
-are closed in the GUI.
+New tabs opened after local approval have `origin=gui` and `user_confirmed=true`
+in `tab_list`. If login fails after the tab opens, inspect it locally and
+update the profile as needed. Save the password in the profile editor for
+password-protected VNC.
 
-Confirmation is available during the initial credential checks. If login fails
-after a tab opens, check the desktop and update the profile as needed. For
-password-protected VNC, save the password in the profile editor.
+The host allows eight MCP-requested tabs across protocols, including locally
+confirmed tabs and background SSH terminals. Reusing an existing file tab
+uses no extra slot. Close unused SSH sessions with `session_close` when
+authorized. Close other tabs in the GUI.
 
-For a saved SFTP profile with an explicit key, the desktop can reuse that
-key after a manual or MCP-managed SSH terminal has unlocked it in the same
-FlpyLink process. To use SFTP unattended after a restart, open the file tab
-manually once and choose to remember the passphrase for that key. The original
-SSH-only wallet entry may lack a key binding. Independent `sftp_*` calls use
-their own SSH or SCP process and do not inherit the desktop’s private agent.
+## Verify an SSH session on the desktop
 
-SSH tabs opened through MCP start with the performance, process and port
-forwarding panels collapsed. Saved forwarding rules never start automatically
-for these tabs, even after local confirmation. A user can open the panel and
-start a rule from the desktop.
+1. Press **Ctrl+Shift+M** in the connection manager or choose **活动会话**
+   (Activity Sessions) from the tray or session menu. Select **全部** (All)
+   and clear the search box. **AI 创建** identifies the origin. **AI 活动**
+   filters for current or recent activity and can hide idle terminals.
+2. Match `id` in `session_list` to `tab_id` in `tab_list`. Check `running` and
+   `visible`. A hidden terminal can still be running. Use **打开标签页** (Open
+   tab) to reveal the same terminal without reconnecting.
+3. Pass that ID as `session_id` to `session_view`. Check the visible screen
+   before sending input. Leave the tab open for any agreed inspection.
+   After **断开** (Disconnect), refresh both lists to confirm the ID is gone.
+   Activity Sessions shows live work only.
 
-If opening fails, check `structuredContent.reason_code`.
+### Input and ownership
 
-| Code | Next step |
-| --- | --- |
-| `invalid_profile`, `profile_not_found`, `ambiguous_profile` | Check the exact name in `profile_list`. Use the saved file's absolute path to distinguish duplicates. |
-| `invalid_endpoint`, `ssh_unavailable` | Check the saved server, port and proxy or the local SSH executable. |
-| `confirmation_busy` | Finish the other pending decision in FlpyLink. |
-| `connection_declined`, `confirmation_expired` | Stop. The user declined or the two-minute window closed. |
-| `profile_changed` | Review the profile and file access setting again. The earlier request no longer applies. |
-| `invalid_request_id`, `request_not_found` | Check the original ID and `tab_list`. The desktop may have restarted or dropped an old result. |
-| `unsupported_protocol`, `unsupported_tunnel`, `unsupported_gateway` | Check native support in this build. SPICE, Remmina SSH tunnels and RD Gateway are unsupported. FlpyLink refuses to bypass a required route. |
-| `session_limit` | Reuse an existing session or close unused tabs. |
-| `desktop_unavailable`, `session_open_unavailable` | Check the desktop user and D-Bus session. Reopen FlpyLink with the matching GUI and MCP helper. |
-| `desktop_unreachable`, `session_open_failed` | Check `tab_list` before retrying. The desktop may have opened a tab before the reply timed out. |
+Read the visible screen before typing. The same `session_id` works across
+MCP clients until the tab or desktop host closes.
 
-For **independent SSH and SCP operations**, `desktop_bus_unavailable` means
-the MCP process cannot reach the Linux user bus. Reconnect in the user's
-desktop session. For `credential_helper_unavailable`, repair the FlpyLink
-installation. For `credential_unavailable`, check the wallet and profile.
-If desktop login is needed, use `session_open` and continue in the approved
-tab. An independent operation is never replayed on approval.
-
-### Correct a rejected call
-
-FlpyLink checks the arguments published by `tools/list` before dispatch.
-If a client misspells `preview`, the transfer never starts. Check
-`isError` and `structuredContent.reason_code`. Use `tools/list` for
-`unknown_tool`, compare keys for `unexpected_argument`, and check the
-named field for codes such as `invalid_preview` or `invalid_timeout_ms`.
-The validation message includes the expected fields or type and omits the
-submitted values. Keep `preview` and `overwrite` as JSON booleans.
-
-## Security and limits
-
-- Passwords and private-key passphrases are never parameters or results of MCP tools. Saved credentials stay in KWallet / Secret Service, accessed through the private askpass helper (`flpylink-askpass` on Arch, `remmina-qt-askpass` in source builds and Debian packages).
-- Standalone SSH, SCP and background PTY tools stop if a required password is unavailable. Only the local user can start an interactive login from a pending `session_open` request.
-- Standalone commands use a default 30-second deadline (configurable up to 120 seconds) and cap output at **256 KiB**. Managed MCP-origin terminals retain up to **128 KiB** of output, with independent per-client read cursors and an overflow flag. GUI-origin sessions expose only their visible screen. The native terminal does not expose an exit status, so managed PTY reads report -1 for unknown. Headless PTYs retain their per-client cap.
-- `ssh_exec`, `session_send/key`, PTY write and SFTP mutating tools can affect real systems. Register the server only with trusted AI clients and authorize potentially destructive actions.
-- GUI sessions require the same per-user D-Bus context; no password recovery, external listener or privileged authentication channel is provided.
-- MCP tool `sftp_cat` and `ssh_exec` may legitimately return *remote file/command content*; agents should not request sensitive remote data without authorization.
-
-## Development tests
-
-```sh
-cmake --build <build-directory> --target remmina-qt remmina-qt-mcp
-ctest --test-dir <build-directory> --output-on-failure -R 'remmina-mcp'
+```json
+{
+  "name": "session_view",
+  "arguments": {"session_id": "<session ID>"}
+}
 ```
 
-Hermetic tests use fake SSH/SCP executables, exercise authentication failure, timeouts, output limits, remote quoting and PTY lifecycle. The shared-session integration test uses an isolated D-Bus and offscreen Qt environment and verifies that independent MCP processes see, read, operate and close the same GUI-owned terminal. Actual external SSH servers require additional integration tests.
+| `input_owner` | Meaning |
+| --- | --- |
+| `shared` | Local and MCP input are both available. This is the initial state for manual and locally confirmed terminals. |
+| `mcp` | MCP controls input and local typing is disabled. Automatically opened SSH terminals start here. |
+| `user` | **接管输入** (Take over) blocks MCP input and close requests. It leaves screen reads and running commands intact. |
+
+Use `session_send` for literal text, then `session_key` with `"key": "Enter"`
+to submit it. `session_send` adds no newline and accepts 1–65,536 UTF-8 bytes.
+`session_key` also accepts keys such as `Tab`, `Escape` and `Ctrl+C`.
+To change control in Activity Sessions, choose **共享输入** (Share input) or
+**交给 AI** (Give control to AI).
+
+Clients share input permissions. Disconnecting one leaves the terminal
+running. Rediscover IDs after closing tabs or restarting FlpyLink.
+
+MCP-requested SSH tabs start with the performance, process and forwarding
+panels collapsed. Even after local confirmation, saved forwarding rules stay
+stopped until the user starts them in the desktop panel.
+
+### Background and headless sessions
+
+`ssh_pty_start` accepts a saved SSH or SFTP profile. For MCP-origin terminals,
+`ssh_pty_read` returns up to 128 KiB of retained output with a separate cursor
+per client. Check `output_lost` for overflow. Native terminals use `exit_code=-1`
+when the status is unknown. For GUI-origin terminals, `session_view` returns
+only the visible screen. `ssh_pty_write` accepts 1–8,192 UTF-8 bytes and
+requires an explicit newline to submit a command. Close with `ssh_pty_close`.
+
+Without a graphical environment or desktop host, explicitly setting
+`REMMINA_QT_HEADLESS_PTY=1` enables process-local PTYs. For
+`source=mcp-headless`, use `ssh_pty_read`, `ssh_pty_write` and `ssh_pty_close`
+in the same client. These sessions end with the MCP process and cannot attach
+to the desktop. A graphical client that loses the desktop host reports an error.
+`session_open` always requires the host. For a single headless command, use
+`ssh_exec`.
+
+## Approving live FTP/SFTP transfers
+
+By default, approve one directory pair in one file tab.
+
+1. Navigate to the desired remote folder. Choose **文件 → 允许 AI 传输文件…**
+   (File → Allow AI file transfers).
+2. Choose the local folder, verify both paths and select **允许传输** (Allow
+   transfers). To approve all remote directories, check **授权整个远端根目录 /**
+   even while the listing loads. Entering `/` for the local path grants the
+   local root.
+3. Review the toolbar label. **AI 传输已授权** indicates a directory pair,
+   **AI 远端根目录已授权** includes the remote root and **AI 全局授权** indicates
+   an automatic grant. In **文件**, choose the label ending in **查看或更改…**
+   to review or change the paths.
+
+To stop AI jobs and clear the grant, choose **文件 → 撤销 AI 文件传输权限**,
+select **撤销文件授权** in Activity Sessions, or close the tab. Navigating to
+another folder leaves the approved roots unchanged.
+
+> [!WARNING]
+> **设置 → AI / MCP → 全局授权 AI 读写根目录 /** grants every connected MCP client
+> access to both roots (`/`) on current and future FTP/SFTP tabs after saving.
+> Each client can read and write files accessible to your local and remote
+> accounts, including hidden files. The setting persists across restarts.
+> Login and the first directory listing must still succeed.
+
+Turning off global access clears automatic grants and cancels their jobs.
+A tab revoked individually stays off until manually authorized, reopened or
+global access is enabled again.
 
 ## FlpyLink file tabs
 
-Prefer these tools to the legacy profile-based shell/SCP tools when someone
-already has a GUI FTP/SFTP tab open. Follow [the one-step approval](#approving-live-ftpsftp-transfers)
-in that exact tab. With global access off, opening a tab, discovering profiles or logging in does not grant AI access. Local grants are canonical, reject symbolic-link
-traversal, and clear with remote revocation or tab close.
-File jobs use the same Qt/KIO transport and tab authentication as the GUI, including the FTP control-channel listing fallback, without shell access, mouse control, credentials in arguments, or
-an externally listening API. KIO can reuse or open a worker connection as
-needed; this is not a promise of reusing the TCP socket.
+Use `tab_list` to find the correct `tab_id` in desktop window and tab order.
+The `file_*` tools use the tab’s authenticated Qt/KIO transport, including the
+FTP control-channel listing fallback. KIO can reuse or open worker connections
+as needed. No remote shell or desktop automation is required.
 
-The file pane shows the latest recursive batch separately from the manual
-queue: preview mode, current phase, completed writes, in-flight files,
-skips and errors. The progress card observes in-memory job counters. It does
-not add MCP calls, directory listings or file names to the UI. **Stop** cancels
-that batch without changing the grant or reverting completed writes. Changing
-or revoking the scope clears the card.
+| Field in `tab_list` | What to check |
+| --- | --- |
+| `file_session_ready` | When present, wait for `true`. MCP and locally confirmed tabs include this field. Manually opened tabs omit it. |
+| `file_agent_allowed` | Required for every file operation, including listing and metadata. |
+| `file_agent_local_allowed` | Also required for uploads and downloads. |
+| `file_agent_global` | Identifies an automatic grant. |
+| `file_agent_remote_root` | Use **relative** `remote_path` values under this directory. Use `.` for the root where permitted. |
+| `file_agent_local_root` | Use an **absolute** `local_path` inside this directory. |
 
-1. `tab_list`: Discover tabs in the same window and tab order as the GUI.
-   For a tab with `origin=mcp` or `user_confirmed=true`, wait for
-   `file_session_ready=true` after the first successful directory listing.
-   This also applies with global access enabled. If `file_session_not_ready`
-   persists, inspect the file tab in FlpyLink for a listing or login error.
-   Tabs opened independently by the user omit `file_session_ready`.
-   Every file operation requires `file_agent_allowed` on the selected `tab_id`.
-   Transfers also require `file_agent_local_allowed`. The `file_agent_global` flag identifies an automatic grant. The approved directories, when present, are
-   `file_agent_remote_root` and `file_agent_local_root`. They belong to that
-   tab and do not follow later navigation. An empty tab list with
-   `structuredContent.reason_code = desktop_unavailable` means the bridge
-   cannot see the running GUI in this desktop session, not that a grant is off.
-   If a tool is missing, compare the live `tools/list` and ensure the running
-   GUI and MCP helper are from the same release before changing any grants.
-   On `invalid_remote_path` or `invalid_local_path`, check the path syntax and
-   scope against the selected tab’s roots first. A bad path is not a request
-   for another grant. `file_access_off` and `local_access_off` mean the
-   corresponding permission is missing.
-2. `file_list` / `file_stat`: Read structured directory entries and metadata.
-   Specify `remote_path` relative to the approved directory (`.` for the
-   directory itself). Optional `page_size` is an integer from 1 to 250 (default
-   250). Poll `file_status` until completed for the first page. While `has_more`,
-   call `file_list_page` with the **same tab_id and job_id** and set `offset` to
-   the previous `next_offset`. Pages are immediate, stable for this job and
-   do not issue another remote read. The snapshot is listing order, not a
-   transaction: start a new list to see later changes. The tab retains at most
-   four multi-page snapshots, subject to job eviction and scope revocation.
-   Restart on `listing_expired`. Each snapshot stores up to 8,192 rows and
-   2 MiB of metadata; names over 400 UTF-16 units are not retained.
-   `total_entries` counts observations; `omitted_entries` counts entries not
-   retained. If the latter is nonzero, even the last page is incomplete.
-   `truncated` indicates more pages or omitted entries. Never infer absence
-   from an incomplete list. Use `file_stat` for known paths.
-3. `file_mkdir`: Create a directory (parent must exist).
-   `file_upload` / `file_download`: Transfer one file, with an explicit
-   absolute local path and a remote path relative to the approved directory.
-   Run with `preview: true` and inspect the resolved path and destination
-   existence before applying changes. Existing files are never replaced
-   unless `overwrite: true` is requested explicitly. Re-check the job result;
-   preview is not a lock or a guarantee against concurrent remote writes.
-4. `file_status` / `file_cancel`: Use the same `tab_id` and `job_id`.
-   Every actual start returns quickly; poll until `completed`, `partial`,
-   `failed`, `timed_out` or `cancelled`. Single-file jobs are bounded by
-   four active jobs per tab and 120 seconds each; a tree job owns those
-   transfer slots for up to 30 minutes. Jobs light the tab's AI indicator while they are active.
+For a configured SFTP key, a desktop SSH login can unlock that key in
+FlpyLink’s private agent. The file tab checks for a match first. After a
+restart, the SSH-only wallet entry may lack a key binding. To enable unattended
+SFTP, open the file tab manually and choose to remember the passphrase when
+prompted. Independent `sftp_*` operations use their own SSH or SCP process.
 
-No remote absolute paths, parent traversal, redirected tab credentials, or
-pre-existing symbolic-link traversal are accepted by these tools. Server-side
-concurrent changes are not a security sandbox; use a jailed SFTP/FTP account
-when the remote OS must enforce filesystem restrictions independently.
-The old `sftp_*` remain for compatibility, but are not attached to GUI tabs.
-Do not switch to those tools after a GUI grant denial; check the selected tab
-and ask the user to confirm the intended scope instead.
+### List and inspect files
+
+```json
+{
+  "name": "file_list",
+  "arguments": {"tab_id": "<tab ID>", "remote_path": ".", "page_size": 100}
+}
+```
+
+Poll `file_status` with the same `tab_id` and returned `job_id` while the job
+is running. Use `file_stat` with a known `remote_path` for metadata.
+`file_list` defaults to the approved root and 250 entries per page.
+
+- While `has_more` is true, call `file_list_page` with both IDs and set
+  `offset` to the previous `next_offset`. Each page reads the same in-memory
+  snapshot immediately. Start a new listing to see changes or recover from
+  `listing_expired`.
+- `total_entries` counts entries observed. `truncated` indicates more pages
+  or omitted entries. If `omitted_entries` is positive, the last page still
+  leaves gaps. Never infer absence from an incomplete listing.
+
+### Transfer one file
+
+Use `file_upload` or `file_download` with both paths. For `file_mkdir`, pass
+the new relative directory name under an existing parent. Set `"preview": true`
+first and check the destination and any existing file. Apply by repeating the
+call without `preview`. Only use `"overwrite": true` for explicitly authorized
+file replacements.
 
 ### Deploy a directory with one batch job
 
-Select the FTP/SFTP tab with `tab_list`. In its desktop window, use
-**文件 → 允许 AI 传输文件…** to approve the exact local and remote directories.
-This permission is per tab; it does not authorize any other connection.
+This preview maps the **contents** of `dist` into `public` under the approved
+remote directory. Omit `remote_path` or use `.` to target the root.
 
 ```json
 {
   "name": "file_upload_tree",
   "arguments": {
-    "tab_id": "<tab ID from tab_list>",
+    "tab_id": "<tab ID>",
     "local_path": "/home/me/project/dist",
     "remote_path": "public",
     "preview": true
@@ -320,53 +325,18 @@ This permission is per tab; it does not authorize any other connection.
 }
 ```
 
-The example maps the **contents** of `dist` into `public` under the approved
-remote directory. Use `remote_path: "."` (the default) to deploy directly in the
-authorized remote directory. After checking the preview, submit the same
-call without `preview`. Both calls return a `job_id`. Poll
-`file_status { "tab_id": "...", "job_id": "..." }` every few seconds for the
-whole batch; use `file_cancel` with the same two IDs to stop it. Do not start
-one MCP operation per file.
-
-- The client scans and validates the local tree, compares each existing
-  target directory at most once, creates missing directories (including
-  empty subdirectories), then transfers up to four files concurrently.
-  Other file operations in that tab can start again after the job ends.
-- The result shows phase, planned/completed files and folders, aggregate
-  bytes, number of directory listings and bounded path/reason samples.
-  For both tree directions, a preview includes `local_path` and the resolved
-  `resolved_remote_path` (path only, no connection details). Keep using the
-  original relative `remote_path` for the actual call. Check
-  `files_skipped_existing` and `errors_total`; `partial` is not full success.
-  Preview performs no writes; a preview followed by a real upload is two
-  independent snapshots, not a reservation or an atomic transaction.
-- Hidden static files are included. Symbolic links are never intentionally
-  followed; local links are rejected during planning, existing remote links
-  or wrong types are not overwritten. Use a jailed server account where
-  the server must enforce scope against concurrent changes.
-- Existing regular files stay unchanged unless `overwrite: true` is
-  explicitly authorized. Remote files absent from the source are not
-  deleted. `partial` means the request was not fully applied (including
-  skipped existing files); `failed`, `cancelled` and `timed_out` are never
-  reported as success. Completed writes are not rolled back; inspect the
-  counts and destination before resuming.
-- One active tree per tab, at most 30,000 source entries, 512 GiB of source
-  data and 30 minutes per job. Closing the tab or revoking the permission
-  stops work and removes the active AI badge.
-
+FlpyLink scans the local tree, compares each existing target directory at
+most once, creates missing directories when applying and transfers up to four
+files concurrently. A batch includes hidden files and empty folders. Extra
+destination files remain untouched.
 
 ### Download a directory with one batch job
-
-`file_download_tree` uses the same tab and permission as uploads. It reads
-the contents of a relative remote directory (`.` defaults to the approved
-root) into an absolute directory inside the approved local scope, creating
-missing directories and preserving empty and hidden entries. For example:
 
 ```json
 {
   "name": "file_download_tree",
   "arguments": {
-    "tab_id": "<tab ID from tab_list>",
+    "tab_id": "<tab ID>",
     "remote_path": "public",
     "local_path": "/home/me/downloads/public-backup",
     "preview": true
@@ -374,18 +344,155 @@ missing directories and preserving empty and hidden entries. For example:
 }
 ```
 
-Check the preview, then submit without `preview`. Use one `file_status`
-call every few seconds with the returned `job_id`, or `file_cancel` to stop.
-The job scans directory entries directly, including directories with more
-than 250 entries; there is no need to paginate through `file_list`.
+The batch reads the remote directory directly, including hidden entries and
+empty folders. No manual pagination is needed. It creates missing folders and
+stages each file privately beside its target. The file appears at its destination
+once complete. Temporary files are cleaned up on completion, failure or cancellation.
 
-Local files are published only after their transfer completes; the
-application creates private temporary files beside the targets and removes
-them on completion, failure or cancellation. Existing files are left alone
-unless `overwrite: true` is set, and extras are never removed. Non-regular
-files, symbolic links and targets outside the authorized roots are rejected.
-A preview does not lock a changing server; use a jailed FTP/SFTP account
-when the server itself must enforce boundaries. Completed files may remain
-after a partial failure or cancellation. Review the counts and per-path error
-samples rather than treating `partial` as a full copy. The same 30,000-entry,
-512 GiB, four-transfer and 30-minute bounds apply.
+### Review, apply and monitor
+
+Preview and execution each return a separate `job_id`. Poll every few seconds
+with the original tab and the current job ID. Use `file_cancel` with the same
+two IDs to stop that job.
+
+```json
+{
+  "name": "file_status",
+  "arguments": {"tab_id": "<tab ID>", "job_id": "<job ID>"}
+}
+```
+
+1. **Review the preview.** Check `local_path`, `resolved_remote_path`,
+   `files_skipped_existing` and `errors_total` for tree jobs. A preview writes
+   nothing and cannot lock a changing destination.
+2. **Apply the batch.** Repeat the call without `preview`, keeping the original
+   relative `remote_path`. Existing regular files stay unchanged unless you
+   explicitly authorize `"overwrite": true`. Neither direction deletes extras.
+3. **Check the result.** Poll until `completed`, `partial`, `failed`, `timed_out`
+   or `cancelled`. Review transferred files, directories, bytes, listing counts
+   and error samples. `partial` can include skipped existing files. Stopping a
+   job leaves completed writes in place.
+
+The file pane shows the latest batch separately from the manual queue. Its
+progress card tracks the phase, preview status, writes, in-flight files,
+skips and errors from in-memory counters. **Stop** cancels that batch while
+keeping the grant. Changing or revoking the scope clears the card.
+
+## Available tools
+
+The `initialize` result includes workflow guidance in `instructions`.
+`tools/list` supplies each tool’s current input schema and read/write annotations.
+The client can discover these at runtime without additional files or helper commands.
+
+| Task | Tools |
+| --- | --- |
+| Find saved profiles | `profile_list`, `profile_show` |
+| Discover tabs and manage connection requests | `tab_list`, `session_open`, `session_open_status` |
+| Operate an SSH terminal | `session_list`, `session_view`, `session_send`, `session_key`, `session_close` |
+| Manage a background SSH shell | `ssh_pty_start`, `ssh_pty_read`, `ssh_pty_write`, `ssh_pty_close` |
+| Read an approved file tab | `file_list`, `file_list_page`, `file_stat` |
+| Write or transfer in a file tab | `file_mkdir`, `file_upload`, `file_download`, `file_upload_tree`, `file_download_tree` |
+| Monitor or cancel a file job | `file_status`, `file_cancel` |
+| Run one independent command or inspect active tasks | `ssh_exec`, `activity_list` |
+| Inspect remote files through SSH | `sftp_ls`, `sftp_stat`, `sftp_cat` |
+| Change remote files through SSH | `sftp_mkdir`, `sftp_rm`, `sftp_cp`, `sftp_mv` |
+| Transfer one file through SCP | `sftp_get`, `sftp_put` |
+
+### Independent SSH and SCP calls
+
+These synchronous calls use a saved SSH/SFTP `profile` and its proxy.
+They require noninteractive authentication. If a required saved password is
+missing, use `session_open` for desktop login and continue in the approved tab.
+Approving the tab never replays the original command. The desktop tracks active
+tasks in `activity_list` by ID, profile and kind without command text or credentials.
+
+| Call | Arguments and effect |
+| --- | --- |
+| `ssh_exec` | Run one remote shell `command`. Check its output, timeout and exit code. |
+| `sftp_ls`, `sftp_stat`, `sftp_cat` | List, inspect or read a remote `path`. Only `sftp_ls` defaults to `.`. |
+| `sftp_mkdir`, `sftp_rm` | Create a remote directory and its parents or remove a single file at `path`. |
+| `sftp_cp`, `sftp_mv` | Both `source` and `destination` are remote. The server runs `cp -a` or `mv` without relaying data through the client. |
+| `sftp_get` | Download a remote `source` to a **local** `destination`. |
+| `sftp_put` | Upload a **local** `source` to a remote `destination`. |
+
+The `sftp_*` tools quote paths for remote shell commands or invoke system SCP.
+They require no SSHFS mount. Check destinations before replacing files.
+
+## Security and limits
+
+Only perform authorized actions. Commands, terminal input and transfers can
+change real systems. Screen contents, remote files and command output can
+contain sensitive data. Ask before accessing sensitive content or making
+destructive changes.
+
+Saved credentials stay in KWallet or Secret Service. The private askpass
+helper (`flpylink-askpass` on Arch, `remmina-qt-askpass` in Debian and source
+builds) supplies them locally. Unattended requests cannot ask for passwords.
+Only a local decision in the pending connection dialog can start interactive login.
+
+File tabs reject absolute remote paths, URLs, parent traversal and symlinks
+along the requested paths. Local grants use canonical directories. Tree jobs
+reject links, incompatible target types and non-regular files. Use a jailed
+server account for server-enforced boundaries during concurrent changes.
+
+| Resource | Limit |
+| --- | --- |
+| Independent SSH / SCP | `timeout_ms` from 1,000 to 120,000, default 30,000. Output capped at 256 KiB. |
+| Desktop sessions | Eight MCP-requested tabs per host across all protocols. MCP-origin terminals retain up to 128 KiB of output. |
+| File jobs | Four active jobs per tab, 120 seconds each. One tree job takes all four slots for up to 30 minutes. |
+| Directory transfer | Up to 30,000 source entries and 512 GiB of source data per job. |
+| Directory listings | `page_size` from 1 to 250. Up to four multi-page snapshots per tab, subject to eviction and revocation. |
+| Listing snapshot | Up to 8,192 rows and 2 MiB of metadata. Names over 400 UTF-16 units are omitted. |
+
+## Troubleshooting
+
+Read `isError` and, when available, `structuredContent.reason_code`. A
+`desktop_unavailable` result from `tab_list` can accompany an empty tab list.
+Check desktop connectivity before changing file access.
+
+| Code | What to check |
+| --- | --- |
+| `desktop_unavailable`, `desktop_bus_unavailable` | Run both clients as the same desktop user. Check the user D-Bus session. |
+| `session_open_unavailable`, `file_tab_api_unavailable`, `file_tab_operation_unavailable` | Check `tools/list`, update the GUI and MCP helper together, then restart both. |
+| `desktop_unreachable`, `session_open_failed` | Check `tab_list` before retrying. A tab may have opened before the reply timed out. |
+| `invalid_profile`, `profile_not_found`, `ambiguous_profile` | Match the exact name from `profile_list`. Use the saved file's absolute path to distinguish duplicates. |
+| `invalid_endpoint`, `ssh_unavailable` | Check the server, port, proxy and local SSH executable. |
+| `credential_helper_unavailable`, `credential_unavailable` | Repair the helper or check the wallet and profile. Look for `awaiting_confirmation` on desktop requests. |
+| `confirmation_busy` | Finish the other pending decision in FlpyLink. |
+| `connection_declined`, `confirmation_expired` | Stop. Do not retry automatically. |
+| `profile_changed` | Review the updated profile and file permissions before requesting a connection. |
+| `invalid_request_id`, `request_not_found` | Check the original ID and `tab_list`. The host may have restarted or dropped an old result. |
+| `unsupported_protocol`, `unsupported_tunnel`, `unsupported_gateway` | Check native support. SPICE, Remmina SSH tunnels and RD Gateway are unsupported. Required routes cannot be bypassed. |
+| `session_limit` | Reuse an existing session or close unused tabs with authorization. |
+| `tab_not_found`, `not_file_tab` | Select a current FTP or SFTP tab from `tab_list`. |
+| `file_session_not_ready` | Wait for login and the first listing. Inspect the tab for an error if it persists. |
+| `file_access_off`, `local_access_off` | Check the selected tab’s grant. Ask the user to confirm the intended directories once. |
+| `invalid_remote_path`, `invalid_local_path` | Check syntax and roots before requesting any change to permissions. |
+| `listing_expired`, `invalid_offset` | Restart the listing if expired. Use the previous page’s `next_offset` for a continuation. |
+
+Linux can recover a missing bus address on the same user’s desktop and locate
+a single unambiguous Wayland display. FlpyLink respects explicit settings,
+isolated home or runtime directories and headless mode. If discovery fails,
+reconnect your client from the desktop session.
+
+### Correct a rejected call
+
+FlpyLink validates calls against `tools/list` before dispatch. A misspelled
+`preview` prevents the transfer from starting. Refresh the tool list for
+`unknown_tool`, compare argument names for `unexpected_argument` and check
+the named field for `invalid_preview` or `invalid_timeout_ms`. Validation
+messages omit submitted values. Use JSON booleans for `preview` and `overwrite`.
+
+## Development tests
+
+From the repository root, with a configured Qt build, run the focused suite.
+
+```sh
+cmake --build build-qt
+ctest --test-dir build-qt --output-on-failure -R 'mcp|ssh-agent-shared-session'
+```
+
+The tests use fake SSH/SCP programs for authentication failures, timeouts,
+output limits, path quoting and PTY lifecycle. An isolated D-Bus and offscreen Qt
+test verifies that separate MCP processes can operate the same GUI terminal.
+Real network endpoints require separate integration tests.

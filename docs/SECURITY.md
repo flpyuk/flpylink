@@ -1,24 +1,51 @@
 # Security model
 
-FlpyLink inherits sensitive connection data from existing Remmina installations. Preserving that data without widening exposure is a core design constraint.
+[Documentation](README.md) / Security
+
+[Credentials](#credentials) · [MCP](#mcp-only-automation) · [File access](#workspace-data-boundaries) · [SFTP](#sftp) · [Report a vulnerability](#reporting-security-issues)
+
+FlpyLink uses the desktop wallet for saved secrets. A trusted MCP client can still act with the permissions of your local and remote accounts. Review the access you grant before connecting a client.
+
+| Control | What it changes | What remains accessible |
+| --- | --- | --- |
+| Take over SSH input | Blocks MCP text, keys and close requests for that terminal. | The visible screen and commands already running. |
+| Revoke a file grant | Stops AI file jobs on the selected tab. | Completed writes, other tabs and independent SSH or SCP operations. |
+| Enable global file access | Grants local and remote `/` on existing and future FTP/SFTP tabs, including hidden files. | Operating system and server permissions still apply. |
+| Quit FlpyLink | Ends desktop sessions, forwarding and the private agent. | Saved profiles, wallet entries and persistent preferences, including the global file setting. |
+
+See [MCP permissions](MCP.md#approving-live-ftpsftp-transfers) for the controls in the desktop UI.
 
 ## Credentials
 
-Saved credentials remain in the desktop Secret Service under the upstream Remmina schema:
-
-- schema: `org.remmina.Password`
-- profile identity: absolute `.remmina` path
-- common keys: `password`, `ssh_passphrase`, `gateway_password`
-
-A `.remmina` profile may contain a marker such as `password=.`, but the actual password is not written there by the Qt frontend.
+Linux builds support KWallet and Secret Service. The latter uses the upstream `org.remmina.Password` schema. The absolute profile path and an entry key such as `password`, `ssh_passphrase` or `gateway_password` identify each secret. The Qt editor writes markers such as `password=.` in a profile and keeps the value in the wallet.
 
 ## Askpass helper
 
-`remmina-qt-askpass` is the narrow bridge between OpenSSH and Secret Service. Saved credentials are looked up without placing them in process arguments, URLs or logs.
+A private helper (`flpylink-askpass` on Arch, `remmina-qt-askpass` on Debian) connects OpenSSH to the wallet. Saved credentials are looked up without placing them in process arguments, URLs or logs.
 
 When a saved password is available, the helper returns it before initializing the GUI platform. This allows non-interactive OpenSSH authentication without requiring an X11/Wayland prompt.
 
 For automation, `REMMINA_ASKPASS_NO_PROMPT=1` changes the failure mode: the helper may return an already-stored credential, but it must not open a password dialog when no saved credential is available.
+
+### MCP and remembered private-key passphrases
+
+The optional SSH terminal passphrase is saved under the pre-existing
+`ssh_passphrase` secret key only in KWallet / Secret Service. The connection
+file may contain `remmina_qt_remember_passphrase=1` and/or a non-secret
+`ssh_passphrase=.` marker, never the passphrase itself. The custom Qt askpass
+password dialog is available to interactive logins. Unattended requests stop if a
+required secret is missing. On KDE the askpass helper opens
+KWallet from a headless Qt core application, so saving and reusing a credential
+does not depend on a display server. Forgetting a credential also clears any
+copy in the other installed backend. Absent entries need no action.
+
+### In-window SSH authentication on Wayland
+
+GUI-owned OpenSSH sessions pass only a random socket path and one-time token in the child environment. The helper keeps passwords and passphrases out of arguments, environment variables and MCP tool results. The user-only Qt local socket forwards interactive SSH authentication prompts to a modal FlpyLink-owned dialog, preventing an askpass window from being hidden behind Wayland windows. If the user chooses "remember" for an SSH private-key passphrase, only the askpass helper saves the secret in the configured wallet. Cancelling a prompt does not save or return any secret. Unattended requests cannot open this dialog.
+
+### Ephemeral GUI-only SSH Agent
+
+To avoid asking again when a private-key SSH terminal opens SFTP, FlpyLink creates an isolated foreground `ssh-agent` per GUI process. The socket lives under a user-private (0700) runtime directory and is inherited only by its GUI-owned children, including the KIO SFTP worker. OpenSSH adds a private key to it only after successful user-authorized unlock. The agent stores only unlocked signing capability in memory, never writes decrypted key material to disk, and is terminated on GUI exit or Linux parent death. The user's existing SSH Agent remains unchanged and is still used for explicit SSH-Agent profile authentication. The agent socket, like every SSH Agent, is accessible to other processes running as the same user if its path is known; keep desktop user sessions trusted.
 
 ## MCP-only automation
 
@@ -32,25 +59,7 @@ Opening a tab does not prove that login succeeded. For both automatic and locall
 
 On Linux, the bridge can restore a missing session bus address only for the login user's own private runtime directory and socket. It preserves explicit bus addresses, including empty values, and skips recovery with a different home or runtime directory, mismatched real and effective UIDs or explicit headless PTY mode.
 
-The server is a local stdio child process registered by a trusted MCP client; it has no HTTP/TCP listener. The `tools/list` schema identifies read-only versus write-capable operations. GUI-session tools work through the current desktop user's D-Bus service and expose only the visible SSH terminal screen, not scrollback or credentials. Standalone SSH/PTY and remote file tools use OpenSSH/SCP, enforce bounded output and timeouts, and terminate owned PTYs on exit. Agents should obtain authorization for destructive operations.
-
-## MCP and remembered private-key passphrases
-
-`flpylink mcp` is a subprocess-only stdio server. It has no network
-listener or separate credential endpoint; the existing D-Bus GUI session
-still limits terminal access to the desktop session. The MCP client must be
-trusted because sending keys/text can run commands on the remote host.
-
-The optional private-key passphrase is saved under the pre-existing
-`ssh_passphrase` secret key only in KWallet / Secret Service. The connection
-file may contain `remmina_qt_remember_passphrase=1` and/or a non-secret
-`ssh_passphrase=.` marker, never the passphrase itself. The custom Qt askpass
-password dialog is interactive only; the existing non-interactive CLI
-fail-closed behavior remains unchanged. On KDE the askpass helper opens
-KWallet from a headless Qt core application, so saving and reusing a credential
-does not depend on a display server. Forgetting a credential also clears any
-copy in the other installed backend; an absent backend or missing entry is
-already forgotten.
+The server runs as a local stdio child process with no network listener. The `tools/list` schema identifies read-only versus write-capable operations. GUI-session tools work through the current desktop user's D-Bus service and expose only the visible SSH terminal screen, not scrollback or credentials. Independent commands and file transfers use OpenSSH or SCP with bounded output and timeouts. Desktop-managed terminals survive MCP disconnection. Only process-local headless PTYs end with their MCP process. Agents should obtain authorization for destructive operations.
 
 ## Profile editing and duplication
 
@@ -83,11 +92,15 @@ The optional `flpylink_proxy` field stores only a route (`direct`, `socks5://hos
 
 ## SFTP
 
+### Choosing and unlocking the key
+
 If a native SFTP profile is in private-key mode without a path, FlpyLink asks the user to select the local key before contacting the server. It does not evaluate arbitrary SSH config commands or search the account's keys for an unlockable one. If selected, the app saves only the chosen path to the connection profile after successful local key unlock; canceling either dialog leaves the profile unchanged. Users can keep a selection limited to one tab.
 
 Before the first KIO request, each private-key SFTP tab checks whether the application-owned SSH agent can sign with the exact key configured for this connection. The asynchronous `ssh-add -T` probe reads the public identity from the OpenSSH key file through a file descriptor so a missing or stale adjacent `.pub` cannot change which identity is tested. This reuses a key unlocked by an SSH terminal without copying its passphrase. The tab rechecks the agent socket and key identity before accepting the result. KIO still verifies the remote host.
 
 If the key is absent or its format does not support this check, SFTP follows its existing unlock flow. The OS wallet entry is scoped to the profile, canonical key path and key-envelope digest. Only successful local decryption permits saving the passphrase. A legacy SSH-only saved phrase has no key binding, so opening SFTP first after restarting FlpyLink can still require an initial unlock. Replacing the key or duplicating a profile does not copy the original native SFTP credential. Unattended requests cannot prompt.
+
+### Files, URLs and worker isolation
 
 KIO receives authenticated internal URLs only inside the process/job boundary. Displayed URLs, item-model URLs and external drag MIME must never include passwords.
 
@@ -106,7 +119,7 @@ per-key sandbox. Other builds retain the temporary password-mode suppression.
 The parallel downloader's SSH child and remote-copy process also use the
 profile's selected agent. Interactive and MCP URLs remain ordinary SFTP URLs.
 
-Same-host GUI copy prefers remote `cp -a`, and same-host move uses remote rename; if remote copy is unavailable, any KIO fallback that may relay payload through the client requires explicit user approval rather than silently changing the data path.
+Same-endpoint SFTP copy tries remote `cp -a` first. Moves use remote rename. A [KIO fallback](SFTP_TRANSFERS.md#copy-and-move-on-the-server) that could relay data through the client requires explicit approval.
 
 ## RDP and VNC
 
@@ -129,11 +142,3 @@ Changes touching credentials or remote URLs must preserve these invariants:
 ## Reporting security issues
 
 Do not post credentials, private keys, host secrets or sensitive profile contents in public issues. Use GitHub private security reporting when available; otherwise open a minimal public issue asking for a private contact channel without including the sensitive details.
-
-## In-window SSH authentication on Wayland
-
-GUI-owned OpenSSH sessions pass only a random socket path and one-time token in the child environment; no password or passphrase is placed on argv, environment variables, disk, or MCP tool results. The user-only Qt local socket forwards interactive SSH authentication prompts to a modal FlpyLink-owned dialog, preventing an askpass window from being hidden behind Wayland windows. If the user chooses "remember" for an SSH private-key passphrase, only `remmina-qt-askpass` saves the secret in the configured wallet. Cancelling a prompt does not save or return any secret; MCP automation continues to fail closed without an interactive dialog.
-
-## Ephemeral GUI-only SSH Agent
-
-To avoid asking again when a private-key SSH terminal opens SFTP, FlpyLink creates an isolated foreground `ssh-agent` per GUI process. The socket lives under a user-private (0700) runtime directory and is inherited only by its GUI-owned children, including the KIO SFTP worker. OpenSSH adds a private key to it only after successful user-authorized unlock. The agent stores only unlocked signing capability in memory, never writes decrypted key material to disk, and is terminated on GUI exit or Linux parent death. The user's existing SSH Agent remains unchanged and is still used for explicit SSH-Agent profile authentication. The agent socket, like every SSH Agent, is accessible to other processes running as the same user if its path is known; keep desktop user sessions trusted.

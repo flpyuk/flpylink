@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="144" viewBox="0 0 1000 144" role="img" aria-labelledby="name">
+  <title id="name">FlpyLink</title>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".4">
+      <stop stop-color="#0e2e39"/>
+      <stop offset=".46" stop-color="#0c192c"/>
+      <stop offset="1" stop-color="#142b4c"/>
+    </linearGradient>
+    <linearGradient id="tile" x2="1" y2="1">
+      <stop stop-color="#132641"/>
+      <stop offset="1" stop-color="#0b1226"/>
+    </linearGradient>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse" x="10" y="12">
+      <circle r="1.1" cx="10" cy="10" fill="#c4dbff" opacity=".12"/>
+    </pattern>
+    <g id="traces" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <path d="M0 22H92Q100 22 107 29L133 55Q140 62 148 62H215" opacity=".32"/>
+      <path d="M0 62H49Q60 62 68 70L92 94Q100 102 111 102H179Q190 102 198 94L222 70Q230 62 241 62H293" opacity=".66"/>
+      <path d="M0 122H40L60 102H78M153 0L191 38Q195 42 204 42H257M180 144L214 110Q222 102 232 102H267" opacity=".25"/>
+      <g fill="#102539">
+        <circle cx="60" cy="64" r="4"/>
+        <circle cx="148" cy="62" r="4" opacity=".65"/>
+        <circle cx="267" cy="102" r="4" opacity=".5"/>
+      </g>
+      <circle cx="293" cy="62" r="11" opacity=".14"/>
+      <circle cx="293" cy="62" r="4" fill="currentColor"/>
+    </g>
+  </defs>
+  <rect width="1000" height="144" rx="18" fill="url(#sky)"/>
+  <rect width="1000" height="144" rx="18" fill="url(#grid)"/>
+  <use href="#traces" color="#59e3bc"/>
+  <use href="#traces" color="#93b9ff" transform="translate(1000 144) rotate(180)"/>
+  <!-- Application mark, shared with qt/branding/flpylink.svg. -->
+  <g transform="translate(345 30) scale(.65625)">
+    <rect x="4" y="4" width="120" height="120" rx="29" fill="url(#tile)"/>
+    <rect x="5" y="5" width="118" height="118" rx="28" fill="none" stroke="#30455b" stroke-width="2"/>
+    <path d="M37 89V50a12 12 0 0 1 12-12h29M37 63h25" fill="none" stroke="#59e3bc" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M91 39v39a12 12 0 0 1-12 12H54" fill="none" stroke="#93b9ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="91" cy="37" r="7" fill="#d4e4ff"/>
+    <circle cx="37" cy="91" r="7" fill="#baf8de"/>
+  </g>
+  <text x="445" y="91" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" font-size="56" letter-spacing="-2" textLength="209" lengthAdjust="spacingAndGlyphs" fill="#f2f7ff">FlpyLink</text>
+</svg>

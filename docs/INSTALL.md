@@ -1,32 +1,78 @@
 # Installation and migration
 
-## Supported release targets
+[Documentation](README.md) / Installation
 
-The release CI baselines are **Debian 13 amd64** and **Arch Linux x86_64**, primarily tested for the Qt/KDE desktop path. CachyOS uses the Arch package format and can install the same `.pkg.tar.zst` artifact with pacman.
+[Install a package](#install-the-release-package) · [Upgrade](#upgrade) · [Back up user data](#user-data) · [Uninstall](#uninstall) · [Build from source](#build-from-source)
 
-Other Linux systems may build the source successfully if they provide compatible Qt 6, KF6/KIO, libsecret, OpenSSH components, but they are not release-tested yet.
+FlpyLink publishes Linux packages for **Debian 13 amd64** and **Arch Linux x86_64**. CachyOS uses the Arch package. Both packages install the desktop app and its MCP helper together.
 
-## Important protocol warning
+> [!IMPORTANT]
+> Both packages replace the former `remmina-qt` package and conflict with upstream `remmina`. Debian also replaces `remmina-common`. Review the package manager’s proposed changes before confirming. If your work requires SPICE or advanced RDP channels, keep your current client. FlpyLink supports SSH, SFTP, FTP, direct RDP and VNC.
 
-The FlpyLink Debian package conflicts with and replaces the legacy `remmina-qt` package and the upstream APT `remmina` / `remmina-common` packages. The Arch package replaces legacy `remmina-qt` and conflicts with upstream pacman `remmina`. FlpyLink supports SSH, SFTP, FTP, direct RDP and VNC sessions. SPICE and advanced RDP channel features remain unavailable.
+## Install the release package
 
-If you still depend on those protocols, keep the upstream Remmina package until the corresponding Qt pages are implemented.
+Download **both files** for your system from [FlpyLink v0.22.0](https://github.com/flpyuk/flpylink/releases/tag/v0.22.0). Keep the original filenames in the same folder and run the matching command from that folder. Each command checks the download before starting the installer.
 
-## Migrating from RemminaQt
+### Debian 13
 
-FlpyLink keeps the previous profile and wallet formats, Qt settings paths and D-Bus identifiers so existing configurations continue to work. Launch the desktop with `flpylink`. For [MCP clients](MCP.md), set the command to `flpylink` with the single argument `mcp`.
+[Download .deb](https://github.com/flpyuk/flpylink/releases/download/v0.22.0/flpylink_0.22.0_amd64.deb) · [Download SHA-256 checksum](https://github.com/flpyuk/flpylink/releases/download/v0.22.0/flpylink_0.22.0_amd64.deb.sha256)
+
+```bash
+sha256sum --check flpylink_0.22.0_amd64.deb.sha256 &&
+  sudo apt install ./flpylink_0.22.0_amd64.deb
+```
+
+If you later run `apt autoremove`, review the list first. Other applications may still use libraries such as FreeRDP or VTE.
+
+### Arch Linux / CachyOS
+
+[Download .pkg.tar.zst](https://github.com/flpyuk/flpylink/releases/download/v0.22.0/flpylink-0.22.0-1-x86_64.pkg.tar.zst) · [Download SHA-256 checksum](https://github.com/flpyuk/flpylink/releases/download/v0.22.0/flpylink-0.22.0-1-x86_64.pkg.tar.zst.sha256)
+
+```bash
+sha256sum --check flpylink-0.22.0-1-x86_64.pkg.tar.zst.sha256 &&
+  sudo pacman -U ./flpylink-0.22.0-1-x86_64.pkg.tar.zst
+```
+
+The `-1` in the filename is the Arch package revision. To build your own package, see [Arch packaging](../Arch-Packaging.md).
+
+### First launch
+
+Run `flpylink --version` in your desktop session. Both packages report `FlpyLink 0.22.0`. Open **FlpyLink** from the application menu or run `flpylink`.
+
+| If you see… | Check |
+| --- | --- |
+| Missing Chinese characters | Install `fonts-noto-cjk` on Debian or `noto-fonts-cjk` on Arch. |
+| Poor terminal font rendering | Try `fonts-dejavu-core` on Debian or `ttf-dejavu` on Arch. |
+| An older version on the command line | Run `type -a flpylink`. A development install in `~/.local/bin` may take precedence over `/usr/bin/flpylink`. |
+
+## Upgrade
+
+1. Save drafts and finish transfers. Quitting disconnects active sessions and stops SSH port forwarding.
+2. Choose **退出 FlpyLink** (Quit FlpyLink) from the tray menu. Closing a window may leave the desktop process running.
+3. [Install the new package](#install-the-release-package) over the existing version. Your profiles, preferences and wallet entries stay in place.
+4. [Check the version](#first-launch), reopen FlpyLink and reconnect any MCP clients to refresh their tool lists.
+
+### Migrating from RemminaQt
+
+FlpyLink keeps the previous profile format, wallet entries, Qt settings paths and D-Bus identifiers. Use `flpylink` to launch the desktop app. For [MCP clients](MCP.md), set the command to `/usr/bin/flpylink` with the single argument `mcp`.
+
+After SSH login, SFTP can reuse a matching key in FlpyLink’s temporary agent. Quitting clears the agent. If you previously saved the passphrase only for SSH, opening SFTP first after a restart may require one unlock. See [SFTP credentials](SECURITY.md#sftp).
 
 ## User data
 
-The package manager leaves the following user data in place.
+The package manager leaves these items in place on upgrade and removal.
 
-- `~/.local/share/remmina/*.remmina`
-- `~/.local/share/remmina/.trash/`
-- `~/.config/remmina/remmina.pref`
-- `~/.config/Remmina/Remmina Qt.conf` (includes SSH panel layout and saved forwarding rules)
-- credentials in KWallet or Secret Service
+| Data | Default Linux location |
+| --- | --- |
+| Connection profiles and trash | `~/.local/share/remmina/*.remmina` and `~/.local/share/remmina/.trash/` |
+| Shared preferences | `~/.config/remmina/remmina.pref` |
+| Qt preferences, SSH layouts and forwarding rules | `~/.config/Remmina/Remmina Qt.conf` |
+| Saved credentials | KWallet or Secret Service |
 
-To back up existing profiles and preferences in their default Linux locations, run this Bash snippet before an upgrade.
+<details>
+<summary>Back up profiles and preferences before upgrading</summary>
+
+Run this in Bash from a private directory outside the folders listed above. It creates a timestamped archive there using GNU tar and Zstandard. Adjust the paths if you use custom XDG directories.
 
 ```bash
 (
@@ -35,62 +81,31 @@ To back up existing profiles and preferences in their default Linux locations, r
   for path in .local/share/remmina .config/remmina .config/Remmina; do
     [[ -d "$HOME/$path" ]] && paths+=("$path")
   done
-  (( ${#paths[@]} )) && tar -C "$HOME" -caf "flpylink-$(date +%Y%m%d-%H%M%S).tar.zst" "${paths[@]}"
+  if (( ${#paths[@]} )); then
+    archive="flpylink-$(date +%Y%m%d-%H%M%S).tar.zst"
+    tar -C "$HOME" -caf "$archive" "${paths[@]}" && printf 'Saved %s\n' "$archive"
+  else
+    printf 'No default profile or settings directories found.\n'
+  fi
 )
 ```
 
-Keep this archive private. Wallet entries and SSH private keys stored outside these directories need separate backups.
+Keep the archive private. Make separate backups of your wallet and any SSH private keys stored outside these directories.
 
-## Install the release package
-
-Download your package and its matching `.sha256` file from the [v0.22.0 release](https://github.com/flpyuk/flpylink/releases/tag/v0.22.0). Run the commands for your system in the download directory. Continue only if the checksum matches.
-
-### Debian 13
-
-```bash
-sha256sum --check flpylink_0.22.0_amd64.deb.sha256 &&
-  sudo apt install ./flpylink_0.22.0_amd64.deb
-```
-
-Review the packages that `apt autoremove` proposes after replacing upstream Remmina. APT may mark libraries such as FreeRDP or VTE as automatically installed even if you still use them elsewhere.
-
-### Arch Linux / CachyOS
-
-```bash
-sha256sum --check flpylink-0.22.0-1-x86_64.pkg.tar.zst.sha256 &&
-  sudo pacman -U ./flpylink-0.22.0-1-x86_64.pkg.tar.zst
-```
-
-You can also build the package directly from a source checkout.
-
-```bash
-makepkg -si
-```
-
-See [Arch packaging](../Arch-Packaging.md) for package-maintenance details.
-
-## Upgrade
-
-1. Save drafts and finish transfers. Quitting disconnects active sessions and stops SSH port forwarding.
-2. Choose **退出 FlpyLink** (Quit FlpyLink) from the tray menu. Closing a window may leave the desktop process running.
-3. Use the [package commands above](#install-the-release-package) to upgrade in place. Profiles and credentials stay in their existing locations.
-4. Run `flpylink --version` and check for `FlpyLink 0.22.0`. Reopen the desktop and reconnect any MCP clients so they use the updated helper and tool list.
-
-After an SSH login, SFTP can reuse the matching private key in FlpyLink's temporary agent. Quitting clears the agent. If you open SFTP first after a restart and previously saved a passphrase only for SSH, the file tab may ask you to unlock the key once. See [SFTP credentials](SECURITY.md#sftp).
+</details>
 
 ## Uninstall
 
-```bash
-# Debian
-sudo apt remove flpylink
+| System | Command |
+| --- | --- |
+| Debian | `sudo apt remove flpylink` |
+| Arch Linux / CachyOS | `sudo pacman -R flpylink` |
 
-# Arch Linux / CachyOS
-sudo pacman -R flpylink
-```
-
-This removes package-owned application files but leaves user profiles and credentials untouched. Remove user data manually only if you explicitly want to erase it.
+These commands remove the application. Delete [user data](#user-data) separately only if you intend to erase it.
 
 ## Build from source
+
+On Debian amd64, run the following from the repository root. The bootstrap scripts use APT to download dependencies into the checkout. The build uses private Qt, KF6 and QTermWidget directories.
 
 ```bash
 ./dev/bootstrap-qt-deps.sh
@@ -98,13 +113,8 @@ This removes package-owned application files but leaves user profiles and creden
 ./dev/run-qt.sh
 ```
 
-The bootstrap/build flow uses repository-private dependency directories so development can proceed without overwriting system Qt/KF6/QTermWidget installations.
-
-For a temporary user-local development install, `dev/install-qt-user.sh` still exists, but release users should prefer the native `.deb` or `.pkg.tar.zst` package so package ownership is explicit.
+For a temporary development install under `~/.local`, see [the user install script](../dev/install-qt-user.sh). Other distributions may work with compatible dependencies. See the [Qt development guide](../qt/README.md) for the build and test workflow.
 
 ## GitHub Actions artifacts
 
-The [Linux workflow](../.github/workflows/debian13.yml) builds and tests both
-packages, checks fresh installs and upgrades, then assembles one candidate for
-the commit. Only a matching tag push to the upstream repository can publish
-a [release](RELEASES.md) with both packages, their checksums and a manifest.
+The [Linux workflow](../.github/workflows/debian13.yml) tests fresh installs and upgrades before assembling a candidate. Only a matching tag push to the project repository can publish the packages, checksums and manifest. See the [release policy](RELEASES.md) for details.

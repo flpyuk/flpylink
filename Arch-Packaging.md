@@ -1,53 +1,50 @@
-# Arch Linux / CachyOS packaging
+# Arch Linux and CachyOS packaging
 
-FlpyLink ships an Arch `PKGBUILD` at the repository root. It builds against
-system Qt 6, KF6/KIO, QTermWidget, FreeRDP, LibVNCClient and libsecret packages
-instead of the Debian-oriented private dependency directories used by the local
-development bootstrap scripts.
+[Documentation](docs/README.md) / Arch packaging
+
+For prebuilt packages, use the [download and checksum instructions](docs/INSTALL.md#arch-linux--cachyos). This guide covers building the current checkout into a pacman package and checking it before distribution.
 
 ## Build and install
 
-From the repository root:
+Install the Arch `base-devel` tools first. Run the following command as a regular user from the repository root.
 
 ```bash
 makepkg -si
 ```
 
-`makepkg` resolves the dependencies through pacman, runs the CTest suite and
-produces a package named like:
+`makepkg -si` resolves dependencies with pacman, builds the Qt client and installs the package. The [PKGBUILD](PKGBUILD) uses system Qt 6, KF6/KIO, QTermWidget, FreeRDP, LibVNCClient and libsecret. Generated build files stay under `.makepkg/`. The package uses the filename pattern `flpylink-VERSION-REV-x86_64.pkg.tar.zst`.
 
-```text
-flpylink-VERSION-REV-x86_64.pkg.tar.zst
-```
+> [!IMPORTANT]
+> Installing FlpyLink replaces the former `remmina-qt` package and conflicts with upstream `remmina` because both install shared desktop integration files. Review pacman’s proposed changes first. Existing [profiles and credentials](docs/INSTALL.md#user-data) remain in place.
 
-Install an already-built release package with:
+## Check a package before installation
+
+To build without installing FlpyLink, use `makepkg -s` in a clean checkout. Both build commands run the [native Linux tests](ci/test-linux.sh). Inspect the resulting package from the repository root.
 
 ```bash
-sudo pacman -U ./flpylink-VERSION-REV-x86_64.pkg.tar.zst
+package="$(makepkg --packagelist)"
+pacman -Qip "$package"
+bash qt/tests/verify-arch-mcp-package.sh "$package"
 ```
 
-The package replaces the former `remmina-qt` package and conflicts with the upstream Arch `remmina` package because both
-install shared Remmina desktop integration files. User profiles and Secret
-Service credentials under the home directory are not package-owned and are
-left untouched.
+The verification script extracts the package into a temporary directory, checks library dependencies and launchers, and exercises MCP and shared GUI sessions with an isolated home and D-Bus.
+
+| Installed path | Purpose |
+| --- | --- |
+| `/usr/bin/flpylink` | Desktop launcher and the `flpylink mcp` subcommand |
+| `/usr/libexec/flpylink/` | Application binaries, private helpers and KIO plugins |
+| `/usr/libexec/flpylink/flpylink-source.txt` | Source revision and version in CI release packages |
 
 ## Release maintenance
 
-When changing the application version, keep these values in sync:
-
-- `qt/CMakeLists.txt`: `project(RemminaQtShell VERSION ...)`
-- `PKGBUILD`: `pkgver=...`
-- Git tag: `v...`
-
-Then regenerate `.SRCINFO`:
+1. Keep the project version in [qt/CMakeLists.txt](qt/CMakeLists.txt) and `pkgver` in [PKGBUILD](PKGBUILD) in sync. Reset `pkgrel` to `1` for a new application version. Increment it for a packaging revision.
+2. Regenerate [.SRCINFO](.SRCINFO) and inspect the diff.
+3. Check the release metadata and the [tag format](docs/RELEASES.md#version-and-channel) before publishing.
 
 ```bash
 makepkg --printsrcinfo > .SRCINFO
+git diff -- PKGBUILD .SRCINFO qt/CMakeLists.txt
+bash ci/linux-packages.sh metadata
 ```
 
-Tags matching `v*` are built in a clean Arch Linux container by GitHub Actions.
-The workflow runs the package tests, installs the resulting package into a
-second fresh Arch Linux container, checks both CLI entry points and verifies
-that the installed ELF binaries have no unresolved shared libraries. The
-verified `.pkg.tar.zst` and SHA-256 file are then attached to the GitHub Release
-alongside the Debian package.
+The [Linux workflow](.github/workflows/debian13.yml) builds in a clean Arch container and checks fresh installs and upgrades in separate containers. The [release policy](docs/RELEASES.md) covers the combined Debian and Arch package manifest and checksums.

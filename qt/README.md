@@ -1,55 +1,89 @@
-# Qt frontend internals
+# Qt desktop client
 
-<img src="branding/flpylink.svg" width="76" height="76" alt="FlpyLink logo" />
+[Documentation](../docs/README.md) / Qt development
 
-This directory contains the Qt 6 frontend used by FlpyLink.
+This directory contains the desktop UI, native protocol sessions, credential helper and stdio MCP server. Run the commands below from the **repository root**. Use [`qt/CMakeLists.txt`](CMakeLists.txt) as the CMake entry point. The top-level CMake project builds the inherited GTK client.
 
-For user-facing documentation, start at the repository [README](../README.md). For migration priorities and design boundaries, see:
-
-- [Architecture](../docs/ARCHITECTURE.md)
-- [Roadmap](../docs/ROADMAP.md)
-- [Security model](../docs/SECURITY.md)
+[Build](#build) · [Run](#run) · [Tests](#tests) · [Source map](#source-map) · [Architecture](../docs/ARCHITECTURE.md)
 
 ## Build
+
+Start with CMake 3.21 or newer, a C++20 compiler, pkg-config and Qt 6.6 or newer. A full desktop build also uses KF6/KIO, QTermWidget, FreeRDP 3, LibVNCClient and libsecret. See the [Debian 13 build script](../ci/debian13-build.sh) and [Arch package definition](../PKGBUILD) for the complete dependency lists, including test tools and runtime workers.
+
+Choose one dependency setup per build directory. Use a fresh build directory when changing toolchains.
+
+### System packages on Linux
+
+With distribution development packages installed, configure the same dependency lookup used by the Linux packages. The five path overrides skip repository-local dependency copies that may be left from a previous build.
+
+```bash
+cmake -S qt -B build-qt -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+  -DREMMINA_KIO_DEPS=/nonexistent -DREMMINA_QTERMWIDGET_DEPS=/nonexistent \
+  -DREMMINA_FREERDP_DEPS=/nonexistent -DREMMINA_VNC_DEPS=/nonexistent \
+  -DREMMINA_SECRET_DEPS=/nonexistent
+cmake --build build-qt --parallel 4
+```
+
+### Private dependencies on Debian
+
+The [bootstrap script](../dev/bootstrap-qt-deps.sh) downloads and extracts packages into repository-local `.deps-*` directories. Its [terminal step](../dev/bootstrap-terminal-deps.sh) rebuilds QTermWidget with a local key map fallback. It expects Debian amd64 paths, APT source repositories for `apt source qtermwidget` and QTermWidget 2.4.0. If the source version differs, use the system package build above.
 
 ```bash
 ./dev/bootstrap-qt-deps.sh
 ./dev/build-qt.sh
-./dev/run-qt.sh
 ```
 
-Run these commands from the repository root. The development build can use repository-private dependencies. Debian 13 and Arch Linux release builds use the distribution's Qt, KF6/KIO and QTermWidget packages.
+> [!TIP]
+> Check CMake's status lines for SSH, SFTP, RDP, VNC and the askpass helper. A development build can succeed with optional capabilities disabled. The [Linux test runner](../ci/README.md#native-tests) checks the required test inventory.
 
-## Main components
+## Run
 
-- `MainWindow` manages profile search, groups, tags and tray actions. `ProfileDocument`, `ProfileModel` and `ProfileEditor` preserve existing profile data.
-- `SessionWindow` hosts native session tabs. `SessionManager` tracks SSH sessions, background attachment and input ownership across the GUI and MCP.
-- `SshSessionPage` hosts QTermWidget and OpenSSH. [`SshWorkspace`](../docs/ARCHITECTURE.md#ssh-workspace) manages collapsible panels. `SshMonitor` and `SshForwardPanel` use the terminal's OpenSSH control socket.
-- `SftpSessionPage` handles FTP and SFTP browsing, cached listings, the transfer queue and remote-first file operations. Before opening an SFTP directory with a configured private key, the page checks whether FlpyLink's private agent can already sign with that key.
-- [`flpylink mcp`](../docs/MCP.md) starts the stdio bridge in `mcpserver.cpp`. `McpDesktop` locates the Linux session bus. `ConnectionRequests` and `ConnectionApprovalDialog` handle requests that need a local decision before login.
-- `secretaskpass.cpp` connects OpenSSH to KWallet or Secret Service on Linux. Unattended requests cannot display a password dialog.
+```bash
+./build-qt/remmina-qt --version
+./build-qt/remmina-qt
+```
+
+The build-tree executable retains its historical name. Installed packages expose `flpylink`.
+To test the local MCP build, set the client's command to the absolute path of `build-qt/remmina-qt` and pass `["mcp"]`. Keep the matching helper beside the executable. See [MCP configuration](../docs/MCP.md).
+
+The desktop uses a single host per user session. An existing host can receive your launch request. Save edits and finish transfers before quitting it from the tray if you need to test a different build.
 
 ## Tests
 
+Run the configured suite, or use `-R` for one area during development.
+
 ```bash
 ctest --test-dir build-qt --output-on-failure
+ctest --test-dir build-qt --output-on-failure -R 'ssh-monitor|ssh-forward|sessionworkspace'
 ```
 
-The hermetic suite covers SSH monitoring, process actions, port forwarding, the MCP protocol, local approval and shared sessions on an isolated D-Bus. For an optional Linux test with an encrypted OpenSSH key, a private agent and a real KIO listing, run the [isolated loopback fixture](../docs/RELEASES.md#isolated-file-transfers) as a non-root user.
+| Working on | CTest filter |
+| --- | --- |
+| Profiles, preferences and credentials | `profile\|preferences\|askpass` |
+| Session ownership and MCP | `mcp\|session-activity` |
+| File browsing and editor drafts | `sftp\|kio\|draft` |
 
-```bash
-bash qt/tests/run-sftp-passphrase-loopback.sh build-qt
-```
+For a real OpenSSH and KIO check, run the [isolated loopback fixtures](../docs/RELEASES.md#isolated-file-transfers) as a non-root user. The [Podman fixtures](../dev/test-servers/README.md) provide additional SSH, XRDP and TigerVNC endpoints for manual integration tests.
 
-`dev/test-servers/up.sh` starts optional rootless OpenSSH/XRDP/TigerVNC fixtures for manual network integration.
+## Source map
 
-## Current boundary
+| Area | Entry points |
+| --- | --- |
+| Startup and connection manager | [Application entry](src/main.cpp) · [Main window](src/mainwindow.cpp) · [Profile editor](src/profileeditor.cpp) |
+| Profiles and credentials | [Document](src/profiledocument.cpp) · [SSH arguments](src/profileconnection.cpp) · [Askpass](src/secretaskpass.cpp) · [Private agent](src/privateagent.cpp) |
+| Session lifecycle | [Native tabs](src/sessionwindow.cpp) · [Shared SSH sessions](src/sessionmanager.h) · [Activity and ownership](src/sessionactivitydialog.cpp) |
+| SSH workspace | [Terminal](src/sshsessionpage.cpp) · [Panels](src/sshworkspace.cpp) · [Metrics](src/sshmonitor.cpp) · [Port forwarding](src/sshforwardpanel.cpp) |
+| FTP and SFTP | [Browser and transfers](src/sftpsessionpage.cpp) · [Worker isolation](src/sftpauthscope.h) · [Remote editor](src/remotetexteditor.cpp) |
+| Remote desktops | [FreeRDP 3](src/rdpsessionpage.cpp) · [LibVNCClient](src/vncsessionpage.cpp) |
+| MCP | [Tool schemas and dispatch](src/mcpserver.cpp) · [Independent operations](src/mcpoperations.cpp) · [Desktop discovery](src/mcpdesktop.h) · [Connection requests](src/connectionrequests.cpp) |
 
-SSH, SFTP, FTP, direct RDP and VNC are native Qt sessions. RDP uses FreeRDP 3 with a worker-thread event loop and Qt framebuffer/input integration. VNC uses LibVNCClient with the same worker/GUI split. SPICE and advanced RDP channels remain pending.
+See the [security model](../docs/SECURITY.md) for credential and URL handling and the [roadmap](../docs/ROADMAP.md) for protocol limitations.
 
 ## SFTP file operations
 
-- External file drops now highlight the actual remote directory target; dropping over non-directory space is visually distinguished as the current directory.
-- SFTP remote items support internal copy/cut/paste with `Ctrl+C`, `Ctrl+X` and `Ctrl+V`; cut/move uses KIO's remote rename path, while copy first runs remote `cp -a`. A KIO copy relay is only offered as an explicit fallback because it may download and re-upload payload.
-- Files opened externally from SFTP are downloaded to the local cache and watched for edits. When FlpyLink regains focus after a content change, the user can upload, skip the sync or defer the decision. A remote stat check runs before overwrite.
-- Cut items are shown in a subdued italic state until moved or replaced in the internal remote clipboard.
+When investigating a [file transfer](../docs/SFTP_TRANSFERS.md), start with the matching method in [`SftpSessionPage`](src/sftpsessionpage.cpp).
+
+- **Directory listing** — `requestDirectoryListing()` checks the configured identity before starting the KIO job. Keep the generation check so a late reply cannot replace the current folder.
+- **Local drops** — `uploadUrls()` receives the highlighted folder or the current directory. Keep drag-out disabled. Users can download or open a cached copy.
+- **Remote clipboard** — `pasteClipboard()` uses KIO remote rename for moves. Copies first try remote `cp -a` in `copyRemoteItemsServerSide()`. A fallback through the client requires explicit approval.
+- **External edits** — `scanOpenedRemoteFiles()` checks cached copies. After the user approves an upload, `checkRemoteAndUploadOpenedFile()` compares remote metadata before overwriting.

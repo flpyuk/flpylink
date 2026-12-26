@@ -1,8 +1,10 @@
-# Development TODO
+# Completed development work
 
-This file tracks concrete usability work that should survive individual chat sessions.
+[Documentation](README.md) / Development history
 
-## 2026-12-26 SSH workspace and desktop connections
+These checklists record completed work and the tests that cover it. See the [roadmap](ROADMAP.md) for future work or the [changelog](../CHANGELOG.md) for published versions.
+
+## December 2026 · SSH workspace and desktop connections
 
 - [x] Add independently collapsible performance, process and forwarding panels, draggable dividers and a terminal-only view. Keep the existing paired SFTP tab and transfer queue alive while folded.
 - [x] Sample Linux CPU, load, memory, root filesystem and network rates. Pause sampling on hidden tabs. Provide a searchable process table and confirm signals against the recorded process start time.
@@ -12,7 +14,7 @@ This file tracks concrete usability work that should survive individual chat ses
 
 See the [SSH workspace](ARCHITECTURE.md#ssh-workspace) for lifecycle and test coverage.
 
-## 2026-10-17 GUI deployment / SFTP key follow-up
+## October 2026 · Desktop packaging and SSH keys
 
 - [x] Fix busy toolbar widget visibility by controlling its QWidgetAction as well as the QProgressBar; automated listing/empty/cache regression passes.
 - [x] Add Settings → AI / MCP with per-install executable detection and copyable stdio JSON.
@@ -25,7 +27,7 @@ See the [SSH workspace](ARCHITECTURE.md#ssh-workspace) for lifecycle and test co
 - [x] Isolate password, desktop-agent and private-key SFTP worker pools on Linux. See [authentication boundaries](SECURITY.md#sftp).
 - [x] Document the [full desktop restart and MCP reconnection](INSTALL.md#upgrade) needed after replacing an installed executable.
 
-## 2026-08-17 automation and session batch
+## August 2026 · Automation and session management
 
 - [x] Integrate saved Remmina profiles with MCP without copying credentials into `~/.ssh/config` (migrated to MCP-only on 2026-10-17).
 - [x] Support profile-based `ssh_exec` and `ssh_pty_start` with non-interactive authentication through the existing askpass boundary.

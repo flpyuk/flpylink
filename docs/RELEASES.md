@@ -1,7 +1,12 @@
-# Release policy
+# Linux release policy
 
-See [0.22.0 release notes](releases/v0.22.0.md). A branch, a local
-candidate, a workflow artifact and a public release are different things.
+[Documentation](README.md) / Release engineering
+
+[Versions](#version-and-channel) · [Local builds](#local-verification-no-tag-or-publish) · [Upgrades](#upgrade-tests) · [Publication](#candidate-review-and-publication) · [Other platforms](#other-platforms)
+
+For downloads and user-facing changes, see [v0.22.0](releases/v0.22.0.md) and [installation](INSTALL.md). This guide describes the [Linux workflow](../.github/workflows/debian13.yml) for maintainers.
+
+**Build both packages → verify clean installs → test upgrades → check one manifest → publish from a matching tag.** Only a tag push to `flpyuk/flpylink` can publish.
 
 ## Version and channel
 
@@ -19,8 +24,7 @@ change increase `pkgrel`. Refresh `.SRCINFO` on Arch with
 | `v0.22.0` | 0.22.0 | 0.22.0-1 | Stable release |
 | `v0.22.0-2` with `pkgrel=2` | 0.22.0-2 | 0.22.0-2 | Packaging revision |
 
-Only a matching **tag push** to the upstream repository may publish. Even
-a manual run against a tag stops at candidate artifacts. Previews change the
+A manual run against a tag stops at candidate artifacts. Previews change the
 version reported by the GUI and MCP to `0.22.0-rc.1`. For testers who need to
 upgrade to the stable build, distribute a numbered preview rather than a
 branch build: the branch version may sort equal to the future stable one.
@@ -61,6 +65,8 @@ session discovery, bringing its total to 35. The
 release gate rejects omitted, disabled, failed, skipped and duplicate cases.
 A test of a relocated `.app`-style settings layout on Linux is not a Mac run.
 
+### Installed package checks
+
 Both fresh installs and upgrades use the installed
 `flpylink` / `flpylink mcp` launchers with a private D-Bus, an offscreen GUI
 and a synthetic SSH process to check tab reuse, hidden startup and reattachment.
@@ -71,8 +77,11 @@ on Debian, `noto-fonts-cjk` and `ttf-dejavu` on Arch).
 `check both` also assembles the manifest; for independent builds
 run `bash ci/linux-packages.sh bundle` after checking both.
 
+### Upgrade tests
+
 The upgrade gate uses the pinned **0.20.1 preview** packages as its baseline.
 To run the same checks locally, download both packages first.
+
 ```bash
 export FLPYLINK_UPGRADE_FROM="$(mktemp -d)"
 gh release download preview-0.20.1-rc.1 --repo flpyuk/flpylink \
@@ -162,37 +171,29 @@ are optional local integration checks, not a hosted CI or WAN speed claim.
 
 ## Candidate review and publication
 
-The Linux workflow requires both builds, both clean installs and both upgrades.
-Download **one** `flpylink-linux-candidate` artifact, not per-platform packages
-from different runs. For offline review, compare `source_commit` in
-`release-manifest.json` with the reviewed Git commit. Verify the SHA-256 values.
-The install-time record is `/usr/libexec/flpylink/flpylink-source.txt` on Arch
-and `/usr/libexec/remmina-qt/flpylink-source.txt` on Debian. Some minimal
-Arch roots intentionally omit `/usr/share/doc`. Build records
-(`*.build.json`) remain internal. Six release files are allowed: the two
-packages, one checksum per package, `release-manifest.json` and `SHA256SUMS`.
-Mixed commits, wrong versions, linked files, stale artifacts, malformed hashes
-and moved tags fail closed. There is no overwrite fallback.
+1. Download one `flpylink-linux-candidate` artifact after both builds, clean installs and upgrades pass. Keep packages from the same run together.
+2. Compare `source_commit` in `release-manifest.json` with the reviewed commit. Verify `SHA256SUMS` before installation.
+3. Check the installed revision in `/usr/libexec/flpylink/flpylink-source.txt` on Arch or `/usr/libexec/remmina-qt/flpylink-source.txt` on Debian. Minimal Arch roots can omit `/usr/share/doc`.
+4. Tag only an approved release. After the tag workflow succeeds, verify the release page, its notes and the six public assets.
 
-Checksums detect inconsistent files; they are not publisher signatures. Build
-dependencies come from live distribution repositories, so the recorded source
-and epoch do not imply bit-identical package bytes across repository updates.
-Only explicitly approved releases should be tagged.
+| Public asset | Count | Purpose |
+| --- | --- | --- |
+| `.deb` and `.pkg.tar.zst` | 2 | Debian and Arch installers |
+| `.sha256` | 2 | Individual package checksums |
+| `release-manifest.json` | 1 | Commit, version, architecture, sizes and hashes |
+| `SHA256SUMS` | 1 | Both packages and the manifest |
+
+Per-build records (`*.build.json`) stay internal. The release tooling rejects mixed commits, wrong versions, linked files, stale artifacts, malformed hashes and moved tags. It never overwrites a release.
+
+> [!NOTE]
+> Checksums detect inconsistent files. Publisher authentication requires a separate signature. Distribution repositories change over time, so rebuilding a recorded commit can produce different package bytes.
 
 ## Other platforms
 
-[macOS](MACOS.md) stays a separate manual, single-CPU internal candidate.
-Neither an offline metadata test nor a Linux build is a native Mac pass.
-There is no Windows installer: the current session backend uses POSIX PTYs,
-Unix sockets/process management, QTermWidget, KIO and desktop D-Bus. Shipping a
-native Windows client needs a tested platform port and installer, not a Linux
-archive renamed as a Windows artifact. RDP and VNC support are remote
-protocols, not claims about the client OS.
+The [macOS candidate](MACOS.md) uses a separate manual workflow for one CPU architecture at a time. Windows has no installer. The Linux workflow rejects extra files or platform targets, including Windows executables and macOS disk images.
 
-`ci/linux-packages.sh` rejects unsupported targets even for `metadata`.
-The release allowlist also rejects extra executables, Windows archives and
-Mac disk images from the Linux bundle. Do not add a Windows upload job until
-all of the following are true:
+<details>
+<summary>Requirements for a future Windows release</summary>
 
 1. A native Qt build can start the paired GUI and stdio subcommand from an
    installed path containing spaces, without `/proc/self/exe`, `execv` or
@@ -206,6 +207,8 @@ all of the following are true:
    SSH/SFTP, MCP, upgrade, preferences preservation, uninstall, architecture,
    checksum and signing checks on the actual installer. A successful WSL
    build is a Linux result only.
+
+</details>
 
 ## Earlier milestones
 

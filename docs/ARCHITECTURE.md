@@ -1,26 +1,35 @@
 # Architecture
 
-FlpyLink is intentionally layered around compatibility boundaries. The project does not treat the existing Remmina data format as disposable migration input; profiles and credentials remain first-class shared data.
+[Documentation](README.md) / Architecture
+
+[Profiles](#profiledata-layer) · [MCP](#automation-layer) · [Sessions](#session-layer) · [SSH](#ssh-workspace) · [SFTP](#sftp) · [Credentials](#credential-boundary)
+
+FlpyLink runs native protocol sessions in a Qt desktop process. The desktop owns live tabs, their SSH processes and file permissions. An MCP client starts a separate stdio process that can attach to those tabs over the user’s D-Bus session.
 
 ```mermaid
 flowchart TD
-    A[MainWindow / ProfileEditor] --> B[ProfileModel / ProfileDocument]
-    B --> C[.remmina profiles]
-    A --> D[SessionWindow]
-    D --> E[SSH workspace]
-    D --> F[SFTP / FTP file browser]
-    D --> G[RDP / VNC native pages]
-    E --> H[QTermWidget + OpenSSH]
-    E --> M[Host metrics, processes and forwarding]
-    M -->|Control socket| H
-    F --> I[KDE KIO workers]
-    F --> J[In-memory directory cache + transfers]
-    H --> K[FlpyLink askpass helper]
-    F --> K
-    K --> L[Desktop wallet]
-    H --> N[App-private SSH agent]
-    F -->|Check configured key| N
+    User[Desktop user] --> GUI[Qt desktop]
+    Client[MCP client] -->|stdio| Bridge[flpylink mcp]
+    Bridge -->|User D-Bus| GUI
+    Bridge -->|Independent calls| Tasks[OpenSSH / SCP]
+    GUI --> Profiles[Saved profiles]
+    GUI --> Manager[Session window]
+    Manager --> Terminal[SSH workspace]
+    Manager --> Files[FTP / SFTP]
+    Manager --> Remote[RDP / VNC]
+    Terminal --> SSH[QTermWidget + OpenSSH]
+    Files --> KIO[KIO workers]
+    Remote --> Frame[FreeRDP / LibVNCClient]
+
+    classDef host fill:#132641,stroke:#779dce,color:#f2f7ff
+    classDef session fill:#dff7f2,stroke:#2e9182,color:#123d3a
+    classDef endpoint fill:#e7effb,stroke:#7599c8,color:#153965
+    class GUI,Bridge,Manager host
+    class Terminal,Files,Remote session
+    class Client,User,Profiles,Tasks,SSH,KIO,Frame endpoint
 ```
+
+See the [source map](../qt/README.md#source-map) for implementation files and the [security model](SECURITY.md) for credential and permission boundaries.
 
 ## UI layer
 
@@ -28,14 +37,7 @@ flowchart TD
 
 ## Profile/data layer
 
-`ProfileDocument` is deliberately conservative:
-
-- reads the `[remmina]` section without interpreting secret values;
-- changes only allowlisted fields;
-- preserves unknown/plugin-specific lines;
-- writes atomically through `QSaveFile`;
-- creates `.bak` before editing an existing profile;
-- keeps secret markers such as `password=.` separate from the actual Secret Service value.
+`ProfileDocument` reads the `[remmina]` section and preserves unknown lines. It edits only allowed fields, backs up an existing file to `.bak` and writes atomically with `QSaveFile`. A marker such as `password=.` stays in the profile. The corresponding secret stays in the wallet.
 
 The profile model exposes Remmina-compatible `group=` and comma-separated `labels=` metadata. Tag normalization only occurs when the Qt editor explicitly saves the labels field. `ProfileConnection` is the shared non-GUI adapter that discovers/resolves profiles and translates SSH-related fields into safe OpenSSH/SCP arguments and environment settings.
 
@@ -55,13 +57,26 @@ The host reuses matching FTP and SFTP tabs to preserve grants and revocations. N
 
 ## Session layer
 
-`SessionWindow` is the shared top-level window for native sessions. It uses movable/closable Qt tabs and honors Remmina's existing `tab_mode` preference (group, protocol, all, or separate windows). Tab switches restore SSH terminal focus, middle-click closes a tab, cloning recreates the active page from the same in-memory profile, and the session menu can surface the existing connection manager for opening another saved profile. For SSH tabs, the SessionManager registry is authoritative for the GUI activity list and main-window D-Bus object. GUI-origin and MCP-origin tabs share IDs, process state, visibility and input ownership; attaching to a background session reveals its existing terminal rather than reconnecting. Temporary remote operations publish bounded activity metadata without command contents.
+`SessionWindow` groups movable tabs according to the existing `tab_mode` preference. Users can group by profile group, protocol or a single window, or keep separate windows.
+
+| Operation | State and lifetime |
+| --- | --- |
+| Switch tabs | Restore focus to the selected SSH terminal. |
+| Clone a session | Create a new page from its in-memory profile. |
+| Attach to a background SSH session | Reveal the same terminal with its existing ID and input owner. |
+| Close a tab | End its live session. Disconnecting an MCP client leaves desktop-managed tabs available. |
+
+`SessionManager` supplies SSH IDs, process state, visibility and input ownership to both the activity dialog and D-Bus. Temporary operations publish bounded activity metadata without command contents.
 
 SSH, RDP and VNC have separate native pages inside the same `SessionWindow`. FTP and SFTP share `SftpSessionPage`. RDP and VNC keep their blocking protocol event loops on worker threads and marshal framebuffer updates to the GUI thread. A shared session-page capability contract remains a future cleanup for title, reconnect, fullscreen/scaling, clipboard and lifecycle behavior.
 
 ## SSH
 
-The SSH page embeds QTermWidget and launches the system OpenSSH client. FlpyLink's `session_list/view/send/key` MCP tools reach the running GUI through `org.remmina.RemminaQt` on the per-user D-Bus session bus. No second SSH process is created: screen reads come from QTermWidget's emulated buffer after stripping its scrollback prefix, and injected text/keys go back into the same PTY. The session ID is intentionally ephemeral and dies with the tab or desktop host, not with an MCP client. MCP-origin terminals retain bounded output with a cursor per MCP client, separate from the GUI's display. Explicitly opted-in true-headless PTYs retain the old process-local mode. Linux release packages use the distribution’s QTermWidget library and data. Development builds may use an application-private resource directory for key maps.
+The SSH page embeds QTermWidget and launches the system OpenSSH client. Linux packages use the distribution’s QTermWidget library and data. Development builds may use an application-private directory for key maps.
+
+- `session_list` discovers live terminals. `session_view` reads the visible QTermWidget screen after stripping scrollback.
+- `session_send` and `session_key` write to the same PTY without starting another connection.
+- MCP-origin terminals retain bounded output with a cursor per MCP client. The explicitly enabled headless mode keeps PTYs local to the MCP process.
 
 OpenSSH requests saved passwords through `SSH_ASKPASS`. The helper supplies them without putting credentials on the command line.
 
@@ -97,41 +112,27 @@ forwarding lifecycle, terminal identity and independent panel toggles.
 
 ### Split-view directory preview
 
-“跟随预览” is opt-in and limited to the file tab created by that specific live GUI SSH session. With both panes visible, it reads framed OSC 7 reports (`file://host/absolute/path`) from that terminal alone. It never interprets shell prompts, typed commands, or QTermWidget’s local working directory as a remote path. Reconnecting, hiding the split workspace or changing input ownership stops the preview. Standalone file tabs are never opted in.
+**跟随预览** is an opt-in preview for the file tab paired with one live SSH terminal. While both panes are visible it accepts framed OSC 7 reports (`file://host/absolute/path`) from that terminal. Shell prompts, typed commands and QTermWidget’s local working directory never supply a remote path.
 
-OSC 7 is untrusted display input, **not** evidence of a shell’s actual working directory. The strip only displays in-memory SFTP snapshots from the last 15 seconds. The confirmed file directory is the preview root; if an AI transfer grant exists it must match that directory. Every descendant must be an unambiguous non-link directory from a fresh direct listing. Unknown or expired paths require manual browsing. This is not live directory synchronization or a canonical remote path check: no network request, PTY command, editable destination, model change or grant can result from a report.
+1. The last confirmed file directory acts as the root. An active AI transfer grant must match it.
+2. Each descendant must be an unambiguous directory, without a symlink, in a direct listing cached within the last 15 seconds.
+3. Unrecognized or expired paths require manual navigation. Reconnecting, hiding the split view or changing input ownership stops the preview.
+
+An OSC 7 report can only change the preview strip. It cannot issue network requests or PTY commands, navigate the file model, change an editable destination or grant access.
 
 ## SFTP
 
-The SFTP page uses KDE KIO jobs for directory listing, upload, download, rename, delete and cached-open operations. Same-endpoint moves use KIO/SFTP remote rename. Same-endpoint copy cannot rely on generic KIO copy because the SFTP worker may fall back to a client-side get+put relay, so the GUI first executes remote `cp -a`; only an explicit user-approved fallback may use KIO copy. KJob byte counters and speed signals feed the in-window transfer queue. Cached files opened in local applications are watched with `QFileSystemWatcher`; content changes are confirmed by SHA-256 rather than timestamps alone. When the application becomes active again, the page can offer to upload the edited cache file, and performs a KIO stat check against the download-time remote size/mtime before overwriting.
+`SftpSessionPage` uses KDE KIO jobs without SSHFS or FUSE mounts. Keyring lookups and listings run asynchronously. Navigation cancels obsolete jobs and can display a cached directory during revalidation. The view handles loading, empty and error states.
 
-For password/keyboard-interactive SFTP, the page isolates the KIO/libssh worker from `SSH_AUTH_SOCK` to prevent slow/false GCR SSH-Agent authentication paths while preserving the original agent socket for native SSH sessions.
+| Operation | Data path |
+| --- | --- |
+| Browse and transfer | KIO handles listing, upload, download, rename and deletion. KJob byte counts and speed signals drive the queue. Eligible parallel downloads use [lftp](SFTP_TRANSFERS.md#parallel-sftp-downloads). |
+| Move on one endpoint | KIO asks the SFTP worker for a remote rename. |
+| Copy on one endpoint | The GUI tries remote `cp -a`. A KIO fallback may relay the payload through the client and requires explicit confirmation. |
+| Drag and drop | A local drop starts upload. Remote drag-out is disabled. Download or open a cached copy to get a local file. |
+| Open externally | `QFileSystemWatcher` tracks cached files. SHA-256 confirms content changes. Before overwriting, the client checks remote size and modification time against the download snapshot. |
 
-The Qt SFTP page never creates FUSE/SSHFS mounts. Dragging local files **into** the window still uploads through KIO; remote drag-out is deliberately disabled. Use **Download** (or double-click for cached-open) to get a real local file. Navigation cancels obsolete KIO jobs and can show recent directory entries from an in-memory cache while revalidating. Initial keyring lookup runs asynchronously to avoid freezing the window. The list displays loading, empty and error states.
-
-## Credential boundary
-
-Actual passwords live in the desktop Secret Service using the upstream Remmina schema `org.remmina.Password`, keyed by absolute profile path plus a secret key such as `password`, `ssh_passphrase` or `gateway_password`.
-
-The helper supports lookup/store/delete and profile-to-profile secret copying. Profile duplication therefore keeps credentials without exposing the secret value to the main UI or writing it into the copied `.remmina` file.
-
-See [SECURITY.md](SECURITY.md) for the rules that changes in this area must preserve.
-
-## Packaging boundary
-
-Arch packages expose only `/usr/bin/flpylink`. The GUI, MCP and askpass executables live together in `/usr/libexec/flpylink`. The `flpylink mcp` subcommand invokes the private MCP executable.
-
-Debian 13 also exposes `/usr/bin/flpylink` and keeps the compatibility launchers
-`remmina-qt` and `remmina-qt-mcp`. The GUI, MCP and askpass binaries live under
-`/usr/libexec/remmina-qt`. Both Linux packages use system Qt, KF6/KIO,
-QTermWidget, FreeRDP, LibVNCClient and OpenSSH. See the [installation guide](INSTALL.md)
-for package conflicts and migration steps.
-
-## Upstream code
-
-The repository still contains the original Remmina source tree and Git history. The Qt frontend lives under `qt/` and is migrated incrementally. Changes to inherited Remmina code should preserve upstream attribution and licensing even when the long-term goal is to stop depending on its GTK runtime.
-
-## SSH key reuse across GUI SSH and KIO SFTP
+### SSH key reuse across GUI SSH and KIO SFTP
 
 The primary desktop host starts a private `ssh-agent` in a user-only runtime
 directory and stops it on exit. On Linux the agent also exits if its parent
@@ -150,3 +151,25 @@ If the agent cannot use the key, the existing SFTP unlock flow applies. The
 desktop can remember a passphrase in the wallet after successful decryption.
 The entry belongs to that profile and key. Unattended requests cannot prompt.
 See [credential handling](SECURITY.md) for the exact scope.
+
+## Credential boundary
+
+On Linux the helper supports KWallet and Secret Service. Secret Service uses the Remmina schema `org.remmina.Password` with the absolute profile path and a key such as `password`, `ssh_passphrase` or `gateway_password`.
+
+The helper supports lookup/store/delete and profile-to-profile secret copying. Profile duplication therefore keeps credentials without exposing the secret value to the main UI or writing it into the copied `.remmina` file.
+
+See [SECURITY.md](SECURITY.md) for the rules that changes in this area must preserve.
+
+## Packaging boundary
+
+Arch packages expose only `/usr/bin/flpylink`. The GUI, MCP and askpass executables live together in `/usr/libexec/flpylink`. The `flpylink mcp` subcommand invokes the private MCP executable.
+
+Debian 13 also exposes `/usr/bin/flpylink` and keeps the compatibility launchers
+`remmina-qt` and `remmina-qt-mcp`. The GUI, MCP and askpass binaries live under
+`/usr/libexec/remmina-qt`. Both Linux packages use system Qt, KF6/KIO,
+QTermWidget, FreeRDP, LibVNCClient and OpenSSH. See the [installation guide](INSTALL.md)
+for package conflicts and migration steps.
+
+## Upstream code
+
+The repository still contains the original Remmina source tree and Git history. The Qt frontend lives under `qt/` and is migrated incrementally. Changes to inherited Remmina code should preserve upstream attribution and licensing even when the long-term goal is to stop depending on its GTK runtime.
