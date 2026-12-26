@@ -67,6 +67,12 @@ When `session_list` reports `source=mcp-headless`, use `ssh_pty_read`, `ssh_pty_
 
 Remote `cp -a` and `mv` keep data on the remote host. The synchronous SCP transfers `sftp_get` and `sftp_put` have a maximum timeout of 120 seconds. In [FlpyLink file tabs](#flpylink-file-tabs), single-file jobs time out after 120 seconds and directory tree jobs after 30 minutes.
 
+### Verify an SSH session on the desktop
+
+1. In **活动会话** (Ctrl+Shift+M in the connection manager), select **全部** and clear the search box. **AI 创建** identifies who opened a tab. **AI 活动** filters for current or recent activity, so an idle AI terminal can disappear from that filter.
+2. Match the SSH `id` in `session_list` to the `tab_id` in `tab_list`. Check `running` and `visible`. A hidden session can still be running. Pass the same ID as `session_id` to `session_view` to check the login result on the terminal screen.
+3. If someone wants to inspect the connection, leave the tab open for the agreed check. After they choose **断开** and confirm, refresh both lists to verify that the ID is gone. The dialog shows live tabs and tasks and keeps no connection history.
+
 ### Find a saved profile
 
 Calling `profile_list` without arguments returns the full array of names, groups
