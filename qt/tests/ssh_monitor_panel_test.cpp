@@ -81,9 +81,24 @@ int main(int argc, char **argv)
     perf.resize(190, 300);
     app.processEvents();
     auto *scroll = perf.findChild<QScrollArea *>();
-    if (!scroll || scroll->verticalScrollBar()->maximum() <= 0 ||
-        scroll->horizontalScrollBar()->maximum() > 0) return 7;
+    if (!scroll) return 7;
+    const auto fits = [scroll] {
+        if (scroll->verticalScrollBar()->maximum() > 0 &&
+            scroll->horizontalScrollBar()->maximum() == 0) return true;
+        qWarning() << "Unexpected performance panel layout. Viewport" << scroll->viewport()->size()
+                   << "content" << scroll->widget()->size();
+        return false;
+    };
+    if (!fits()) return 7;
     if (!prefix.isEmpty() && !perf.grab().save(prefix + "-narrow.png")) return 8;
+    // Force a wider title even on desktops whose default font fits on one line.
+    auto *title = perf.findChild<QLabel *>("performanceLoadTitle");
+    if (!title) return 21;
+    auto wide = title->font();
+    wide.setPointSize(16);
+    title->setFont(wide);
+    app.processEvents();
+    if (!fits() || title->height() <= title->fontMetrics().height()) return 22;
     table->sortByColumn(1, Qt::AscendingOrder);
     table->selectRow(0);
     if (force->isEnabled() || end->isEnabled()) return 9;

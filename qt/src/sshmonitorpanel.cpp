@@ -204,7 +204,10 @@ SshPerformancePanel::SshPerformancePanel(QWidget *parent) : QWidget(parent)
     m_cpu = row(tr("CPU"));
     m_cpuChart = new SshTrend(false);
     stats->addWidget(m_cpuChart);
-    stats->addWidget(label(tr("负载  ·  1 / 5 / 15 分钟")));
+    auto *loadTitle = label(tr("负载 · 1/5/15 分钟"));
+    loadTitle->setObjectName("performanceLoadTitle");
+    loadTitle->setWordWrap(true);
+    stats->addWidget(loadTitle);
     m_load = label({});
     m_load->setWordWrap(true);
     stats->addWidget(m_load);
@@ -233,6 +236,8 @@ SshPerformancePanel::SshPerformancePanel(QWidget *parent) : QWidget(parent)
     stats->addWidget(m_netChart);
     m_rx = row(tr("接收"), false, palette().highlight().color());
     m_tx = row(tr("发送"), false, SshTrend::uploadColor(palette()));
+    m_rx->setWordWrap(true);
+    m_tx->setWordWrap(true);
     stats->addSpacing(10);
     m_uptime = label({});
     m_uptime->setWordWrap(true);
@@ -266,7 +271,7 @@ void SshPerformancePanel::setSnapshot(const QJsonObject &data)
     };
     m_cpu->setText(percent(value("cpu")));
     m_cpuChart->append(value("cpu"));
-    m_load->setText(load("load1") + "   /   " + load("load5") + "   /   " + load("load15"));
+    m_load->setText(load("load1") + " / " + load("load5") + " / " + load("load15"));
     const auto capacity = [](const Capacity &part, double used, double total) {
         const double ratio = total > 0 && used >= 0 ? 100*used/total : -1;
         part.share->setText(percent(ratio));
