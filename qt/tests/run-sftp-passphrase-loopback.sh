@@ -5,7 +5,7 @@ umask 077
 
 build="$(realpath "${1:?usage: $0 path-to-qt-build}")"
 test -x "$build/sftp-passphrase-loopback-test"
-for tool in bwrap dbus-run-session sshd ssh-keygen python3 getent timeout; do
+for tool in bwrap dbus-run-session sshd ssh-keygen ssh-add ssh-agent python3 getent timeout; do
     command -v "$tool" >/dev/null || { echo "Missing fixture tool: $tool" >&2; exit 77; }
 done
 test "$(id -u)" != 0 || { echo "Fixture expects a non-root desktop user." >&2; exit 77; }
@@ -18,6 +18,8 @@ sshd="$(command -v sshd)"
 data="$(mktemp -d "$build/sftp-key-loopback.XXXXXX")"
 trap 'rm -rf -- "$data"' EXIT
 mkdir -m 700 -p "$data/home/.ssh" "$data/home/remote/sftp-regression-folder" "$data/runtime"
+printf '#!/bin/sh\necho fixture-only-not-a-real-secret\n' > "$data/home/fixture-askpass"
+chmod 700 "$data/home/fixture-askpass"
 ssh-keygen -q -t ed25519 -N '' -f "$data/server"
 ssh-keygen -q -t ed25519 -N 'fixture-only-not-a-real-secret' -f "$data/home/.ssh/id_ed25519"
 ssh-keygen -q -t ed25519 -N 'fixture-other-key' -f "$data/home/.ssh/other"
@@ -78,11 +80,11 @@ if bwrap --unshare-net --ro-bind / / --tmpfs /tmp --dev /dev --proc /proc \
             /tmp/flpy-fixture/profile.remmina /tmp/flpy-fixture/another.remmina /tmp/flpy-fixture/unspecified.remmina
     ' fixture "$sshd"; then
     count="$(grep -c 'Accepted publickey for' "$data/sshd.log" || true)"
-    test "$count" -eq 5 || { cat "$data/sshd.log" >&2; exit 1; }
+    test "$count" -eq 7 || { cat "$data/sshd.log" >&2; exit 1; }
     selected="$(ssh-keygen -lf "$data/home/.ssh/native-deploy.pub" | cut -d' ' -f2)"
     selected_count="$(grep 'Accepted publickey for' "$data/sshd.log" | grep -Fc -- "$selected" || true)"
     test "$selected_count" -eq 2 || { cat "$data/sshd.log" >&2; exit 1; }
-    printf 'Real loopback SFTP listed directories across five GUI processes and fresh agents.\n'
+    printf 'Real loopback SFTP listed directories across seven GUI processes and fresh agents.\n'
 else
     cat "$data/sshd.log" >&2
     exit 1

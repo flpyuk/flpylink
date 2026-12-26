@@ -1431,10 +1431,8 @@ bool SftpSessionPage::preparePrivateKeyForListing()
     const QByteArray scope = sftpPassphraseStorageKey(keyPath);
     // KIO's worker must inherit the same socket the unlock process uses.
     const QByteArray socket = RemminaQtSshAgent::socketForSshChild(1);
-    const QString helper = askpassHelperPath();
     const QString sshAdd = QStandardPaths::findExecutable(QStringLiteral("ssh-add"));
-    if (!RemminaQtSshAgent::hasPrivateAgent() || scope.isEmpty() || socket.isEmpty() ||
-        !QFileInfo::exists(helper) || sshAdd.isEmpty()) {
+    if (!RemminaQtSshAgent::hasPrivateAgent() || scope.isEmpty() || socket.isEmpty() || sshAdd.isEmpty()) {
         showListingFailure(tr("无法读取配置的 SSH 私钥，或 FlpyLink 专用 SSH agent 未启动。"));
         return true;
     }
@@ -1442,40 +1440,84 @@ bool SftpSessionPage::preparePrivateKeyForListing()
         showListingFailure(tr("当前有密码模式的 SFTP 标签页。关闭它后重新打开本私钥标签页。"));
         return true;
     }
-    if (!m_chosenKeyPending && RemminaQtSshAgent::g_sftpLoadedKeys.contains(scope)) return false;
+    if (!m_chosenKeyPending && m_verifiedKeyScope == scope && m_keyAgentSocket == socket) return false;
 
-    if (!m_agentOrigin && !startKeyUnlockServer()) return true;
+    m_verifiedKeyScope.clear();
+    m_keyUnlockScope = scope;
+    m_keyAgentSocket = socket;
+    runKeyCheck(sshAdd, keyPath, true);
+    return true;
+}
+
+bool SftpSessionPage::keyContextUnchanged() const
+{
+    return RemminaQtSshAgent::hasPrivateAgent() &&
+           RemminaQtSshAgent::socketForSshChild(1) == m_keyAgentSocket &&
+           qgetenv("SSH_AUTH_SOCK") == m_keyAgentSocket &&
+           sftpPassphraseStorageKey(m_profile.sshPrivateKey) == m_keyUnlockScope;
+}
+
+void SftpSessionPage::runKeyCheck(const QString &sshAdd, const QString &keyPath, bool probe)
+{
+    auto env = credentialEnvironment(m_profile.filePath, m_agentOrigin || probe);
+    env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(m_keyAgentSocket));
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    if (probe) {
+        env.remove(QStringLiteral("SSH_ASKPASS"));
+        env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("never"));
+    } else {
+        const auto helper = askpassHelperPath();
+        if (!QFileInfo::exists(helper) || (!m_agentOrigin && !startKeyUnlockServer())) {
+            finishKeyUnlock(false);
+            return;
+        }
+        env.insert(QStringLiteral("SSH_ASKPASS"), helper);
+        env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
+        env.insert(QStringLiteral("REMMINA_QT_SFTP_PASSPHRASE_KEY"), QString::fromLatin1(m_keyUnlockScope));
+        if (!m_agentOrigin) {
+            env.insert(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"), m_keyUnlockServer->fullServerName());
+            env.insert(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"), QString::fromLatin1(m_keyUnlockToken));
+            env.remove(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"));
+        }
+    }
+
     auto *process = new QProcess(this);
     m_keyUnlockProcess = process;
-    m_keyUnlockScope = scope;
-    auto env = credentialEnvironment(m_profile.filePath, m_agentOrigin);
-    env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(socket));
-    env.insert(QStringLiteral("SSH_ASKPASS"), helper);
-    env.insert(QStringLiteral("SSH_ASKPASS_REQUIRE"), QStringLiteral("force"));
-    env.insert(QStringLiteral("REMMINA_QT_SFTP_PASSPHRASE_KEY"), QString::fromLatin1(scope));
-    if (!m_agentOrigin) {
-        env.insert(QStringLiteral("REMMINA_QT_ASKPASS_SOCKET"), m_keyUnlockServer->fullServerName());
-        env.insert(QStringLiteral("REMMINA_QT_ASKPASS_TOKEN"), QString::fromLatin1(m_keyUnlockToken));
-        env.remove(QStringLiteral("REMMINA_ASKPASS_NO_PROMPT"));
-    }
-    // The local ssh-add retry prompt is parsed by our askpass helper.
-    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     process->setProcessEnvironment(env);
     process->setStandardOutputFile(QProcess::nullDevice());
     process->setStandardErrorFile(QProcess::nullDevice());
-    connect(process, &QProcess::finished, this, [this, process](int code, QProcess::ExitStatus status) {
-        if (m_keyUnlockProcess == process)
-            finishKeyUnlock(code == 0 && status == QProcess::NormalExit);
+    const auto done = [this, process, probe, sshAdd, keyPath](bool success) {
+        if (m_keyUnlockProcess != process) return;
+        if (probe && !success && keyContextUnchanged()) {
+            // An absent identity or unsupported key format uses the existing
+            // key-scoped unlock path. Never try a generic SSH passphrase here.
+            m_keyUnlockProcess.clear();
+            process->deleteLater();
+            runKeyCheck(sshAdd, keyPath, false);
+            return;
+        }
+        finishKeyUnlock(success);
+    };
+    connect(process, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
+        done(code == 0 && status == QProcess::NormalExit);
     });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
-        if (m_keyUnlockProcess == process && error == QProcess::FailedToStart) finishKeyUnlock(false);
+    connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) done(false);
     });
-    setStatus(tr("正在解锁此 SFTP 配置的 SSH 私钥…"));
-    process->start(sshAdd, {QStringLiteral("-q"), keyPath});
-    QTimer::singleShot(125000, process, [process] {
+    QTimer::singleShot(probe ? 3000 : 125000, process, [process] {
         if (process->state() != QProcess::NotRunning) process->kill();
     });
-    return true;
+    if (probe) {
+        // SSH may already have loaded this identity via AddKeysToAgent.
+        // Test the public identity embedded in the configured OpenSSH file.
+        // Giving -T the original pathname would let a stale .pub take precedence.
+        setStatus(tr("正在检查 SSH 会话中已解锁的私钥…"));
+        process->setStandardInputFile(keyPath);
+        process->start(sshAdd, {QStringLiteral("-T"), QStringLiteral("/dev/stdin")});
+    } else {
+        setStatus(tr("正在解锁此 SFTP 配置的 SSH 私钥…"));
+        process->start(sshAdd, {QStringLiteral("-q"), keyPath});
+    }
 }
 
 bool SftpSessionPage::startKeyUnlockServer()
@@ -1620,8 +1662,8 @@ void SftpSessionPage::finishKeyUnlock(bool success)
     m_keyUnlockProcess.clear();
     m_keyUnlockServer.clear();
     m_keyUnlockToken.clear();
-    success = success && sftpPassphraseStorageKey(m_profile.sshPrivateKey) == m_keyUnlockScope;
-    if (success) RemminaQtSshAgent::g_sftpLoadedKeys.insert(m_keyUnlockScope);
+    success = success && keyContextUnchanged();
+    if (success) m_verifiedKeyScope = m_keyUnlockScope;
     if (success && !m_agentOrigin) {
         const bool pathSaved = !m_chosenKeyPending || (m_saveChosenKey && saveChosenPrivateKey());
         if (pathSaved) {

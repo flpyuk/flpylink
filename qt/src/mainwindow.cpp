@@ -1856,6 +1856,10 @@ QJsonObject startAgentConnection(const RemminaProfile &profile, ConnectionMode m
     const auto agentSocket = RemminaQtSshAgent::socketForSshChild(profile.sshAuth);
     env.remove(QStringLiteral("SSH_AUTH_SOCK"));
     if (!agentSocket.isEmpty()) env.insert(QStringLiteral("SSH_AUTH_SOCK"), QString::fromLocal8Bit(agentSocket));
+    // Managed terminals share the same app-private agent as manually opened
+    // tabs. Never add keys to the user's external agent.
+    if (profile.sshAuth == 1 && !profile.sshPrivateKey.trimmed().isEmpty() && RemminaQtSshAgent::hasPrivateAgent())
+        args = QStringList{"-o", "AddKeysToAgent=yes", "-o", "IdentitiesOnly=yes"} + args;
     // Keep hidden, managed terminals alive when the main window is closed.
     qApp->setQuitOnLastWindowClosed(false);
     const QString id = SessionWindow::openAgentSshSession(profile, args, env.toStringList(), ssh);

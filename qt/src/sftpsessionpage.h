@@ -117,6 +117,8 @@ private:
     void requestDirectoryListing();
     bool tryFtpStatListing(quint64 generation);
     bool preparePrivateKeyForListing();
+    bool keyContextUnchanged() const;
+    void runKeyCheck(const QString &sshAdd, const QString &keyPath, bool probe);
     bool startKeyUnlockServer();
     void promptForPrivateKey();
     bool saveChosenPrivateKey();
@@ -250,6 +252,8 @@ private:
     bool m_saveChosenKey = false;
     QByteArray m_keyUnlockToken;
     QByteArray m_keyUnlockScope;
+    QByteArray m_keyAgentSocket;
+    QByteArray m_verifiedKeyScope;
     QByteArray m_keyUnlockRemember;
 
     quint64 m_listingGeneration = 0;

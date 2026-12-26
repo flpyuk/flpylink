@@ -46,7 +46,8 @@ static int guiRun(int argc, char **argv)
     QApplication app(argc, argv);
     const QString file = QFileInfo(QString::fromLocal8Bit(argv[2])).absoluteFilePath();
     const QString mode = QString::fromLocal8Bit(argv[3]);
-    const int expected = mode == QStringLiteral("reuse") || mode == QStringLiteral("wrong-host") ||
+    const int expected = mode.startsWith("agent-hit") ||
+                         mode == QStringLiteral("reuse") || mode == QStringLiteral("wrong-host") ||
                          mode == QStringLiteral("pick-cancel") ? 0 :
                          mode == QStringLiteral("wrong-then-remember") ? 2 : 1;
     ProfileDocument doc;
@@ -61,7 +62,20 @@ static int guiRun(int argc, char **argv)
     p.sshPrivateKey = doc.value(QStringLiteral("ssh_privatekey"));
     PrivateAgent agent;
     if (!agent.start()) return 4;
-    SftpSessionPage page(p);
+    if (mode.startsWith("agent-")) {
+        // Simulate AddKeysToAgent after terminal login. Only the test's
+        // application-private agent is populated, never the wallet.
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("SSH_ASKPASS", qEnvironmentVariable("HOME") + "/fixture-askpass");
+        env.insert("SSH_ASKPASS_REQUIRE", "force");
+        QProcess add;
+        add.setProcessEnvironment(env);
+        add.setStandardInputFile(QProcess::nullDevice());
+        add.start("ssh-add", {"-q", mode.startsWith("agent-hit") ? p.sshPrivateKey
+                                   : qEnvironmentVariable("HOME") + "/.ssh/native-deploy"});
+        if (!add.waitForFinished(4000) || add.exitCode() != 0) return 23;
+    }
+    SftpSessionPage page(p, nullptr, mode == "agent-hit-auto");
     page.show();
     int prompts = 0;
     int picks = 0;
@@ -98,7 +112,7 @@ static int guiRun(int argc, char **argv)
             auto *remember = dialog->findChild<QCheckBox *>(QStringLiteral("rememberKeyPassphrase"));
             if (!secret || !remember || !remember->isEnabled()) { app.exit(5); return; }
             ++prompts;
-            if (mode == QStringLiteral("cancel") || mode == QStringLiteral("pick-unlock-cancel") || prompts > expected) {
+            if (mode.endsWith(QStringLiteral("cancel")) || prompts > expected) {
                 dialog->reject();
                 continue;
             }
@@ -169,6 +183,15 @@ static int controller(int argc, char **argv)
         }
         return true;
     };
+    // A stale adjacent .pub must neither suppress the expected prompt for
+    // the wrong key nor cause a redundant prompt for the right one.
+    const auto base = qEnvironmentVariable("HOME") + "/.ssh/";
+    const auto pub = base + "id_ed25519.pub";
+    if (!QFile::rename(pub, pub + ".orig") || !QFile::copy(base + "native-deploy.pub", pub)) return 24;
+    if (!run(profile, "agent-hit") || !run(profile, "agent-miss-cancel") ||
+        !wallet.entries.isEmpty()) return 25;
+    if (!QFile::remove(pub) || !run(profile, "agent-hit-auto") || !wallet.entries.isEmpty() ||
+        !QFile::rename(pub + ".orig", pub)) return 26;
     if (!run(profile, QStringLiteral("cancel")) || !wallet.entries.isEmpty()) return 8;
     if (!run(profile, QStringLiteral("once")) || !wallet.entries.isEmpty()) return 9;
     if (!run(profile, QStringLiteral("wrong-then-remember")) || wallet.entries.size() != 1 ||
