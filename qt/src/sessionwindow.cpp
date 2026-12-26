@@ -2,6 +2,7 @@
 
 #include "preferencesdocument.h"
 #include "sshsessionpage.h"
+#include "sshworkspace.h"
 #include "sessionmanager.h"
 #include "fileaccesslabel.h"
 #include <QJsonDocument>
@@ -288,7 +289,7 @@ QString SessionWindow::openRequestedTab(const RemminaProfile &profile, bool user
     auto *window = windowForProfile(profile);
     QString id;
     if (userConfirmed && protocol == QStringLiteral("SSH"))
-        id = window->addSshSession(profile);
+        id = window->addSshSession(profile, {}, {}, {}, true, true);
 #ifdef REMMINA_HAVE_KIO
     else if (protocol == QStringLiteral("SFTP") || protocol == QStringLiteral("FTP"))
         id = window->addSftpSession(profile, true, {}, !userConfirmed);
@@ -701,9 +702,13 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 }
 
 QString SessionWindow::addSshSession(const RemminaProfile &profile, QStringList arguments,
-                                     QStringList environment, QString executable, bool select)
+                                     QStringList environment, QString executable, bool select, bool requestedByAgent)
 {
-    auto *page = new SshSessionPage(profile, m_tabs, std::move(arguments), std::move(environment), std::move(executable));
+    auto *page = new SshSessionPage(profile, m_tabs, std::move(arguments), std::move(environment),
+                                    std::move(executable), requestedByAgent);
+    connect(page->workspace(), &SshWorkspace::panelsChanged, this, [this, page] {
+        if (m_tabs->currentWidget() == page) updateWorkspace();
+    });
     const QString id = page->agentSessionId();
     SessionManager::instance().add(id, this, page);
     connect(page, &QObject::destroyed, [id] { SessionManager::instance().remove(id); });
@@ -1139,6 +1144,37 @@ void SessionWindow::setupMenus()
     m_switchPane = sftp;
     sftp->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
     connect(sftp, &QAction::triggered, this, &SessionWindow::openCurrentSftp);
+    const auto panelAction = [this, sessionMenu](SshWorkspace::Panel panel, Glyph icon,
+                                                const QString &name, const QString &label) {
+        auto *action = sessionMenu->addAction(WorkspaceIcons::icon(icon), label);
+        action->setObjectName(name);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, panel](bool open) {
+            if (auto *page = qobject_cast<SshSessionPage *>(m_tabs->currentWidget())) {
+                page->workspace()->setExpanded(panel, open);
+                if (!open && !m_filesFocused) page->focusTerminal();
+            }
+        });
+        return action;
+    };
+    m_performance = panelAction(SshWorkspace::Performance, Glyph::Activity, "sshPerformance", tr("性能监控"));
+    m_performance->setIconText(tr("性能"));
+    m_performance->setToolTip(tr("展开或收起主机性能面板，收起后暂停监控"));
+    m_processes = panelAction(SshWorkspace::Processes, Glyph::Processes, "sshProcesses", tr("进程管理"));
+    m_processes->setIconText(tr("进程"));
+    m_processes->setToolTip(tr("展开或收起远端进程列表"));
+    m_forwarding = panelAction(SshWorkspace::Forwarding, Glyph::Ports, "sshForwarding", tr("端口转发"));
+    m_collapsePanels = sessionMenu->addAction(tr("收起所有面板"));
+    m_collapsePanels->setObjectName(QStringLiteral("collapseSshPanels"));
+    connect(m_collapsePanels, &QAction::triggered, this, [this] {
+        auto *page = qobject_cast<SshSessionPage *>(m_tabs->currentWidget());
+        if (!page) return;
+        endSplit();
+        for (auto panel : {SshWorkspace::Performance, SshWorkspace::Processes, SshWorkspace::Forwarding})
+            page->workspace()->setExpanded(panel, false);
+        page->focusTerminal();
+        updateWindowTitle();
+    });
     m_splitAction = sessionMenu->addAction(WorkspaceIcons::icon(Glyph::Rows),
                                             tr("同屏显示终端与文件"));
     m_splitAction->setObjectName(QStringLiteral("splitSession"));
@@ -1233,6 +1269,7 @@ void SessionWindow::setupMenus()
     palette->setToolTip(tr("快速切换标签、搜索操作或复制命令片段 (Ctrl+Shift+P)"));
     connect(palette, &QAction::triggered, this, [this, manager, live, zoomIn, zoomOut, fullscreen] {
         QList<QAction *> actions{m_switchPane, m_splitAction, m_sideBySide, m_find, manager, live, fullscreen};
+        if (m_performance->isVisible()) actions << m_performance << m_processes << m_forwarding << m_collapsePanels;
         if (currentSshPage()) actions << m_appearance << zoomIn << zoomOut << m_resetZoom;
         showPalette(actions);
     });
@@ -1264,6 +1301,7 @@ void SessionWindow::setupMenus()
     find->setObjectName(QStringLiteral("findInSession"));
     reconnect->setIconText(tr("重连"));
     m_workspace->addAction(palette);
+    m_workspace->addActions({m_performance, m_processes, m_forwarding});
     m_workspace->addAction(sftp);
     m_workspace->addAction(m_splitAction);
     m_workspace->addAction(m_sideBySide);
@@ -1514,6 +1552,22 @@ void SessionWindow::updateWorkspace()
     if (auto *show = findChild<QAction *>(QStringLiteral("sessionShowMenuBar")))
         menuBar()->setVisible((!ssh && !files) || show->isChecked());
     m_input->setVisible(ssh != nullptr);
+    // Keep controls on screen while the user is focused on the paired file pane.
+    auto *terminal = qobject_cast<SshSessionPage *>(m_tabs->currentWidget());
+    for (auto *action : {m_performance, m_processes, m_forwarding, m_collapsePanels})
+        action->setVisible(terminal != nullptr);
+    if (terminal) {
+        auto *panels = terminal->workspace();
+        m_performance->setChecked(panels->expanded(SshWorkspace::Performance));
+        m_processes->setChecked(panels->expanded(SshWorkspace::Processes));
+        m_forwarding->setChecked(panels->expanded(SshWorkspace::Forwarding));
+        const auto count = panels->forwardCount();
+        m_forwarding->setIconText(count ? tr("端口转发 · %1").arg(count) : tr("端口转发"));
+        m_forwarding->setToolTip(count ? tr("%1 条转发运行中，收起面板不会停止转发").arg(count)
+                                      : tr("管理本地、远程和动态 SOCKS 端口转发"));
+        m_collapsePanels->setEnabled(m_splitFiles || m_performance->isChecked() ||
+                                     m_processes->isChecked() || m_forwarding->isChecked());
+    }
     m_paste->setEnabled(!ssh || ssh->inputOwner() != QStringLiteral("mcp"));
     if (ssh) {
         const QString owner = ssh->inputOwner() == QStringLiteral("mcp") ? tr("AI 控制")
@@ -1599,6 +1653,10 @@ void SessionWindow::closeEvent(QCloseEvent *event)
 #endif
     QMainWindow::closeEvent(event);
     if (!event->isAccepted()) return;
+    // WA_DeleteOnClose deletes later. A quick reconnect must not attach a
+    // fresh terminal and its forwards to a window already scheduled to die.
+    if (!m_registryKey.isEmpty() && sessionWindows().value(m_registryKey) == this)
+        sessionWindows().remove(m_registryKey);
     endSplit();
     for (int i = m_tabs->count() - 1; i >= 0; --i) {
         if (qobject_cast<SshSessionPage *>(tabPage(i))) removeTab(i);

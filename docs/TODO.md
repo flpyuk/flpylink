@@ -2,16 +2,13 @@
 
 This file tracks concrete usability work that should survive individual chat sessions.
 
-## 2026-12-26 SSH workspace requests
+## 2026-12-26 SSH workspace
 
-The Qt terminal already supports a paired SFTP browser through **同屏**.
-Ctrl+Shift+S switches between terminal and files. In split view, Ctrl+Shift+L
-switches layouts when the window is wide enough.
+- [x] Add independently collapsible performance, process and forwarding panels, draggable dividers and a terminal-only view. Keep the existing paired SFTP tab and transfer queue alive while folded.
+- [x] Sample Linux CPU, load, memory, root filesystem and network rates. Pause sampling on hidden tabs. Provide a searchable process table and confirm signals against the recorded process start time.
+- [x] Manage local, remote and dynamic SOCKS forwarding on the current SSH connection. Save rules per profile and support opt-in startup on manual connections. Check listener conflicts and release on disconnect.
 
-The following requests have no assigned release.
-
-- [ ] **Port forwarding.** Add a **端口转发** action to the SSH session. Let users configure local, remote and dynamic SOCKS forwarding, inspect the listening address and destination, and start or stop one rule without closing the terminal. Show bind failures and server refusals. Verify that disconnecting releases the listeners.
-- [ ] **Host performance.** Add a collapsible **性能** panel alongside the terminal and files. Show remote CPU, memory, disk usage and network rates. Keep monitoring separate from terminal input and scrollback. Stop sampling on disconnect and show unavailable metrics explicitly.
+See the [SSH workspace](ARCHITECTURE.md#ssh-workspace) for lifecycle and test coverage.
 
 ## 2026-10-17 GUI deployment / SFTP key follow-up
 

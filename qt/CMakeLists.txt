@@ -386,13 +386,19 @@ if(REMMINA_QTERMWIDGET_ENABLED)
     target_include_directories(flpylink-terminal-look PUBLIC src ${REMMINA_QTERMWIDGET_INCLUDES})
     target_link_libraries(flpylink-terminal-look PUBLIC
         Qt6::Core Qt6::Gui Qt6::Widgets ${REMMINA_QTERMWIDGET_LIBS})
+    add_library(flpylink-ssh-workspace STATIC
+        src/sshworkspace.cpp src/sshworkspace.h
+        src/sshmonitor.cpp src/sshmonitor.h
+        src/sshmonitorpanel.cpp src/sshmonitorpanel.h
+        src/sshforwardpanel.cpp src/sshforwardpanel.h)
+    target_link_libraries(flpylink-ssh-workspace PUBLIC flpylink-terminal-look Qt6::Network)
     target_sources(remmina-qt PRIVATE
         src/sessionwindow.cpp src/sessionwindow.h src/sessionmanager.h
         src/sshsessionpage.cpp src/sshsessionpage.h)
     if(REMMINA_QTERMWIDGET_INCLUDES)
         target_include_directories(remmina-qt PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
     endif()
-    target_link_libraries(remmina-qt PRIVATE flpylink-terminal-look)
+    target_link_libraries(remmina-qt PRIVATE flpylink-ssh-workspace)
     target_compile_definitions(remmina-qt PRIVATE REMMINA_HAVE_QTERMWIDGET=1)
 
     if(NOT REMMINA_QTERMWIDGET_PRIVATE AND EXISTS "/usr/share/qtermwidget6")
@@ -411,6 +417,14 @@ if(REMMINA_QTERMWIDGET_ENABLED)
     endif()
 
     if(BUILD_TESTING)
+        foreach(test IN ITEMS ssh-monitor ssh-monitor-panel ssh-forward-panel)
+            string(REPLACE "-" "_" source "${test}")
+            add_executable(${test}-test tests/${source}_test.cpp)
+            target_link_libraries(${test}-test PRIVATE flpylink-ssh-workspace)
+            add_test(NAME ${test} COMMAND ${test}-test)
+            set_tests_properties(${test} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8")
+        endforeach()
+
         add_executable(sessionwindow-tab-test
             tests/sessionwindow_tab_test.cpp
             src/sessionwindow.cpp src/sessionwindow.h
@@ -422,7 +436,7 @@ if(REMMINA_QTERMWIDGET_ENABLED)
             target_include_directories(sessionwindow-tab-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
         endif()
         target_link_libraries(sessionwindow-tab-test PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network flpylink-terminal-look)
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network flpylink-ssh-workspace)
         add_test(NAME sessionwindow-groups-ssh-tabs COMMAND sessionwindow-tab-test)
         set_tests_properties(sessionwindow-groups-ssh-tabs PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -442,7 +456,7 @@ if(REMMINA_QTERMWIDGET_ENABLED)
                 ${REMMINA_QTERMWIDGET_INCLUDES} ${REMMINA_KIO_INCLUDES})
             target_compile_definitions(sessionworkspace-test PRIVATE REMMINA_HAVE_KIO=1)
             target_link_libraries(sessionworkspace-test PRIVATE flpylink-text-editor Qt6::Core Qt6::Gui
-                Qt6::Widgets Qt6::Network flpylink-terminal-look ${REMMINA_KIO_LIBS})
+                Qt6::Widgets Qt6::Network flpylink-ssh-workspace ${REMMINA_KIO_LIBS})
             add_test(NAME sessionworkspace-ssh-files COMMAND sessionworkspace-test)
             set_tests_properties(sessionworkspace-ssh-files PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8" TIMEOUT 20)
@@ -457,7 +471,7 @@ if(REMMINA_QTERMWIDGET_ENABLED)
             target_include_directories(agent-session-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
         endif()
         target_link_libraries(agent-session-test PRIVATE
-            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network flpylink-terminal-look)
+            Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network flpylink-ssh-workspace)
         add_test(NAME ssh-agent-shared-session COMMAND agent-session-test)
         set_tests_properties(ssh-agent-shared-session PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LANG=C.UTF-8")
@@ -668,7 +682,7 @@ if(BUILD_TESTING AND REMMINA_QTERMWIDGET_ENABLED AND REMMINA_SECRET_ENABLED)
                 target_include_directories(ssh-askpass-gui-test PRIVATE ${REMMINA_QTERMWIDGET_INCLUDES})
             endif()
             target_link_libraries(ssh-askpass-gui-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets
-                Qt6::Network flpylink-terminal-look)
+                Qt6::Network flpylink-ssh-workspace)
             add_dependencies(ssh-askpass-gui-test remmina-qt-askpass)
             # This tests the no-saved-secret dialog, not the user's desktop wallet.
             # Don't let an installed wallet auto-activate and block the fake SSH child.

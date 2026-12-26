@@ -12,7 +12,8 @@ namespace WorkspaceIcons {
 enum class Glyph {
     Terminal, Folder, Desktop, Cloud, Grid, Tag, Star, Search, Sort, Refresh,
     Menu, Settings, Edit, Connect, Files, Undo, Save, Upload, Download, Replace,
-    Columns, Rows, Back, Forward, Up, Home, Copy, Document, Shield, Close
+    Columns, Rows, Back, Forward, Up, Home, Copy, Document, Shield, Close,
+    Activity, Processes, Ports
 };
 
 inline void draw(QPainter &p, const QRectF &bounds, Glyph glyph, QColor color)
@@ -29,6 +30,15 @@ inline void draw(QPainter &p, const QRectF &bounds, Glyph glyph, QColor color)
     };
     QPainterPath path;
     switch (glyph) {
+    case Glyph::Activity:
+        line(2, 12, 6, 12); line(6, 12, 9, 4); line(9, 4, 14, 20);
+        line(14, 20, 17, 12); line(17, 12, 22, 12); break;
+    case Glyph::Processes:
+        rect(3, 3, 18, 18); line(7, 16, 7, 12); line(12, 16, 12, 7); line(17, 16, 17, 10); break;
+    case Glyph::Ports:
+        rect(2, 5, 5, 5, 1); rect(17, 14, 5, 5, 1);
+        line(7, 7, 21, 7); line(17, 3, 21, 7); line(17, 11, 21, 7);
+        line(3, 17, 17, 17); line(3, 17, 7, 13); line(3, 17, 7, 21); break;
     case Glyph::Columns:
         rect(2, 4, 20, 16, 3); line(12, 4, 12, 20); break;
     case Glyph::Rows:

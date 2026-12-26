@@ -60,6 +60,36 @@ The SSH page embeds QTermWidget and launches the system OpenSSH client. FlpyLink
 
 Saved passwords are supplied through `SSH_ASKPASS` using `remmina-qt-askpass`, so credentials are not placed in the SSH command line.
 
+### SSH workspace
+
+Each desktop SSH terminal starts OpenSSH with a private control socket in a
+temporary directory owned by the user. Multiplexing ends with the terminal.
+`SshWorkspace` watches for the socket after login and owns the panels, splitters
+and sampling lifecycle. Manual connections restore panel visibility per saved
+profile, destination and user. Displaying SFTP still requires an explicit action.
+
+`SshMonitor` requests a separate channel on that socket for each sample, with
+no PTY and no fallback login. About every three seconds, visible panels request
+Linux counters from `/proc`, `awk`, `df`, `ps` (procps) and `getconf` as needed.
+CPU and network rates use successive samples. The process table is limited to
+2048 rows and excludes command arguments and environment variables. Search and
+sorting run locally. A confirmed termination sends SIGTERM or SIGKILL only after
+rechecking the PID and kernel start time. Users need permission on the host.
+
+`SshForwardPanel` uses OpenSSH control requests to start and cancel individual
+local, remote and SOCKS forwards. The default bind address is 127.0.0.1.
+Changing the bind address can expose services to other clients. The server
+controls which forwards it permits and how remote ports bind. A running rule
+means the listener was accepted. Its destination may still be unreachable.
+Folding a panel preserves the listeners. Closing the SSH connection releases them.
+Only manual SSH connections start rules marked for automatic startup. MCP
+requests, including those confirmed in the desktop dialog, start with panels
+collapsed and do not auto-start saved rules.
+
+The `ssh-monitor`, `ssh-monitor-panel`, `ssh-forward-panel` and
+`sessionworkspace-ssh-files` tests cover the collector, process actions,
+forwarding lifecycle, terminal identity and independent panel toggles.
+
 ### Split-view directory preview
 
 “跟随预览” is opt-in and limited to the file tab created by that specific live GUI SSH session. With both panes visible, it reads framed OSC 7 reports (`file://host/absolute/path`) from that terminal alone. It never interprets shell prompts, typed commands, or QTermWidget’s local working directory as a remote path. Reconnecting, hiding the split workspace or changing input ownership stops the preview. Standalone file tabs are never opted in.

@@ -21,6 +21,7 @@ COMMON = frozenset("""
     profileconnection-redacts-secrets profiledocument-preserves-fields session-activity-ownership-ui
     mcp-configuration-settings-ui profileeditor-protocol-tabs preferencesdocument-preserves-secrets
     mcp-connection-approval-dialog mcp-connection-requests
+    ssh-monitor ssh-monitor-panel ssh-forward-panel
     selection-transition-does-not-crash
 """.split())
 # KWallet fixtures and the application-private Linux worker are not available

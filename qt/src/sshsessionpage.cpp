@@ -1,4 +1,5 @@
 #include "sshsessionpage.h"
+#include "sshworkspace.h"
 #include "profileproxy.h"
 #include "sshdirectoryreport.h"
 #include "protocolhelpers.h"
@@ -45,7 +46,7 @@
 
 SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
                                QStringList agentArguments, QStringList agentEnvironment,
-                               QString agentExecutable)
+                               QString agentExecutable, bool requestedByAgent)
     : QWidget(parent), m_profile(std::move(profile)),
       m_agentSessionId(QStringLiteral("ssh-") + QUuid::createUuid().toString(QUuid::Id128).left(12)),
       m_agentArguments(std::move(agentArguments)), m_agentEnvironment(std::move(agentEnvironment)),
@@ -59,7 +60,8 @@ SshSessionPage::SshSessionPage(RemminaProfile profile, QWidget *parent,
         QCoreApplication::applicationDirPath() + QStringLiteral("/color-schemes"));
     m_terminal = new QTermWidget(0, this);
     m_terminal->setKeyBindings(QStringLiteral("default"));
-    layout->addWidget(m_terminal);
+    m_workspace = new SshWorkspace(m_profile, m_terminal, agentOrigin() || requestedByAgent, this);
+    layout->addWidget(m_workspace);
     m_terminal->setHistorySize(10000);
     m_terminal->setScrollBarPosition(QTermWidgetInterface::ScrollBarRight);
     m_appearance = TerminalAppearance::load();
@@ -523,6 +525,7 @@ QStringList SshSessionPage::sshEnvironment() const
 
 void SshSessionPage::closeSessionAsync()
 {
+    m_workspace->stopMaster();
     const int pid = m_terminal->getShellPID();
     if (pid <= 0) {
         deleteLater();
@@ -559,7 +562,7 @@ void SshSessionPage::startSession()
     if (agentOrigin()) {
         m_terminal->setEnvironment(m_agentEnvironment);
         m_terminal->setShellProgram(m_agentExecutable);
-        m_terminal->setArgs(m_agentArguments);
+        m_terminal->setArgs(m_workspace->startMaster() + m_agentArguments);
         m_terminal->startShellProgram();
         m_running = true;
         emit statusChanged(tr("AI 正在连接 %1…").arg(m_profile.server));
@@ -579,7 +582,7 @@ void SshSessionPage::startSession()
     m_directorySourceId = QUuid::createUuid().toString(QUuid::Id128);
     m_terminal->setEnvironment(sshEnvironment());
     m_terminal->setShellProgram(ssh);
-    m_terminal->setArgs(sshArguments());
+    m_terminal->setArgs(m_workspace->startMaster() + sshArguments());
     m_terminal->startShellProgram();
     m_running = true;
     emit statusChanged(tr("正在连接 %1…").arg(m_profile.server));
@@ -588,6 +591,7 @@ void SshSessionPage::startSession()
 
 void SshSessionPage::onFinished()
 {
+    m_workspace->stopMaster();
     m_running = false;
     m_directorySourceId.clear();
     watchDirectoryReports(false);
@@ -597,6 +601,10 @@ void SshSessionPage::onFinished()
 
 void SshSessionPage::reconnect()
 {
+    if (agentSessionRunning()) {
+        emit statusChanged(tr("SSH 仍在运行，请先断开后再连接。"));
+        return;
+    }
     // QTermWidget with auto-close disabled intentionally keeps the terminal view
     // after the child process exits, but it does not emit finished().  Do not let
     // the cached running flag block a new OpenSSH process after a disconnect.

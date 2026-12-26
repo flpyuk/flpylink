@@ -11,6 +11,7 @@
 class QTermWidget;
 class QLocalServer;
 class QLocalSocket;
+class SshWorkspace;
 
 class SshSessionPage final : public QWidget {
     Q_OBJECT
@@ -18,7 +19,8 @@ class SshSessionPage final : public QWidget {
 public:
     explicit SshSessionPage(RemminaProfile profile, QWidget *parent = nullptr,
                             QStringList agentArguments = {}, QStringList agentEnvironment = {},
-                            QString agentExecutable = {});
+                            QString agentExecutable = {}, bool requestedByAgent = false);
+    SshWorkspace *workspace() const { return m_workspace; }
     bool agentOrigin() const { return !m_agentExecutable.isEmpty(); }
     QString inputOwner() const { return m_inputOwner; }
     void setInputOwner(const QString &owner);
@@ -73,6 +75,7 @@ private:
 
     RemminaProfile m_profile;
     QTermWidget *m_terminal = nullptr;
+    SshWorkspace *m_workspace = nullptr;
     TerminalAppearance m_appearance;
     QLocalServer *m_askpassServer = nullptr;
     QString m_askpassToken;

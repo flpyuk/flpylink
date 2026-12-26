@@ -68,6 +68,14 @@ Press **Ctrl+Shift+D**, cycle through changed regions with **F7** and
 prompt cancels the pending upload, so you must confirm separately.
 When a conflict is detected you can compare the freshly read server copy
 with your draft instead of overwriting unseen changes.
+
+In SSH tabs, toggle **性能** (Linux performance), **进程** (processes) and
+**端口转发** (port forwarding) independently. Drag dividers to resize panels.
+Search for **收起所有面板** with **Ctrl+Shift+P** to focus on the terminal.
+Hidden panels pause sampling. Forwarding rules keep running until stopped or
+disconnected. Saved rules can start automatically on manual logins.
+See the [SSH workspace](docs/ARCHITECTURE.md#ssh-workspace) for details.
+
 Open **AI / MCP** in the sidebar to copy the executable path or the complete
 stdio configuration and review file permissions. The optional global access
 switch grants local and remote `/` to all current and future FTP/SFTP tabs.

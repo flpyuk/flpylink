@@ -74,7 +74,8 @@ private:
     void focusSplitPane(bool files);
     void removeTab(int index);
     QString addSshSession(const RemminaProfile &profile, QStringList arguments = {},
-                          QStringList environment = {}, QString executable = {}, bool select = true);
+                          QStringList environment = {}, QString executable = {}, bool select = true,
+                          bool requestedByAgent = false);
     QString addSftpSession(const RemminaProfile &profile, bool allowDuplicate = false,
                            const QString &directorySource = {}, bool agentOrigin = false);
     QString addVncSession(const RemminaProfile &profile, bool agentOrigin = false);
@@ -150,6 +151,10 @@ private:
     QWidget *m_fileSlot = nullptr;
     QAction *m_sideBySide = nullptr;
     QAction *m_splitAccessStatus = nullptr;
+    QAction *m_performance = nullptr;
+    QAction *m_processes = nullptr;
+    QAction *m_forwarding = nullptr;
+    QAction *m_collapsePanels = nullptr;
     bool m_filesFocused = false;
     bool m_changingSplit = false;
 };

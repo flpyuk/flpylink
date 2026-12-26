@@ -1,5 +1,7 @@
 #include "sessionwindow.h"
 #include "sshsessionpage.h"
+#include "sshmonitor.h"
+#include "sshmonitorpanel.h"
 #include "remotetexteditor.h"
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -22,6 +24,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
+#include <cmath>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
@@ -197,6 +200,18 @@ int main(int argc, char **argv)
     QFile local(scratch.filePath(QStringLiteral("ssh-fixture")));
     if (!local.open(QIODevice::WriteOnly)) return 3;
     local.write("#!/bin/sh\n"
+                "if [ \"$1\" = -F ]; then\n"
+                "  test -f \"$4\" || exit 1\n"
+                "  cat <<'END'\n"
+                "U 934500\nC 1100 720\nN 5500000 980000\nH 100\n"
+                "L 1.27 0.81 0.75\nM 16777216 6291456\nD 104857600 32505856\n"
+                "P 134 7300 9832 9 68608 S www-data nginx\n"
+                "P 235 7500 2309 6 58364 S worker node\n"
+                "P 178 7880 1460 2 40380 S cache redis-server\n"
+                "P 221 9000 1200 3 77824 S postgres postgres\n"
+                "END\n  exit 0\nfi\n"
+                "test \"$1\" = -S && test \"$4\" = ControlMaster=yes || exit 1\n"
+                "touch \"$2\"\n"
                 "printf '\\033[1;36mFlpyLink\\033[0m  ·  Local workspace preview\\n\\n'\n"
                 "printf '\\033[1;32mdev@demo\\033[0m:\\033[1;34m/www\\033[0m $ ls\\n'\n"
                 "printf '\\033[1;34massets  images\\033[0m  index.html  manifest.json  robots.txt\\n\\n'\n"
@@ -257,6 +272,51 @@ int main(int argc, char **argv)
     auto *ssh = qobject_cast<SshSessionPage *>(tabs->currentWidget());
     if (!ssh || !capture(QStringLiteral("-ssh")) || !ssh->agentSessionRunning()) return 7;
     const auto sshId = ssh->agentSessionId();
+    auto *perf = window->findChild<QAction *>("sshPerformance");
+    auto *proc = window->findChild<QAction *>("sshProcesses");
+    auto *ports = window->findChild<QAction *>("sshForwarding");
+    auto *collapse = window->findChild<QAction *>("collapseSshPanels");
+    auto *processTable = ssh->findChild<QTableView *>("processTable");
+    auto *performance = ssh->findChild<SshPerformancePanel *>();
+    auto *monitor = ssh->findChild<SshMonitor *>();
+    if (!perf || !proc || !ports || !collapse || !processTable || !performance ||
+        !monitor || perf->isChecked() || proc->isChecked() || ports->isChecked()) return 130;
+    const auto pidBeforePanels = ssh->findChild<QTermWidget *>()->getShellPID();
+    QJsonObject sample;
+    const auto received = QObject::connect(monitor, &SshMonitor::snapshot,
+                                           [&](const QJsonObject &data) { sample = data; });
+    perf->trigger();
+    proc->trigger();
+    for (int i = 0; i < 80 && !sample.contains("processes"); ++i) settle(25);
+    if (!performance->isVisible() || !processTable->isVisible() ||
+        processTable->model()->rowCount() != 4 || !sample.contains("memUsed")) return 131;
+    if (!prefix.isEmpty()) {
+        for (int i = 0; i < 42; ++i) {
+            sample.insert("cpu", 32 + 13 * std::sin(i*.46) + 7 * std::sin(i*.83));
+            sample.insert("rxRate", 1024 * 1024 * (15 + 8 * std::sin(i*.51) + 4 * std::sin(i*.87)));
+            sample.insert("txRate", 1024 * 1024 * (5 + 3 * std::sin(i*.42) + std::cos(i*.9)));
+            performance->setSnapshot(sample);
+        }
+        if (!capture("-dashboard")) return 132;
+    }
+    ports->trigger();
+    auto *portPane = ssh->findChild<QWidget *>("sshForwardPanel");
+    if (!portPane || !portPane->isVisible() || !perf->isChecked() ||
+        !proc->isChecked() || !ports->isChecked()) return 133;
+    for (auto *name : {"performanceCollapse", "processCollapse", "forwardCollapse"}) {
+        auto *button = ssh->findChild<QToolButton *>(name);
+        if (!button || !button->isVisible()) return 134;
+        button->click();
+    }
+    if (perf->isChecked() || proc->isChecked() || ports->isChecked() ||
+        portPane->isVisible() || performance->isVisible() || processTable->isVisible()) return 135;
+    proc->trigger();
+    ports->trigger();
+    collapse->trigger();
+    if (proc->isChecked() || ports->isChecked() || collapse->isEnabled() ||
+        ssh->findChild<QTermWidget *>()->getShellPID() != pidBeforePanels ||
+        ssh->agentSessionId() != sshId) return 136;
+    QObject::disconnect(received);
     ssh->setInputOwner(QStringLiteral("mcp"));
     if (!input->text().contains(QStringLiteral("AI"))) return 8;
     auto *appearance = window->findChild<QAction *>(QStringLiteral("editTerminalAppearance"));
@@ -441,6 +501,18 @@ int main(int argc, char **argv)
     if (!capture(QStringLiteral("-split")) || !split->isChecked()
         || area->count() != 2 || area->widget(1) != files || !ssh->isVisible()
         || !files->isVisible() || tabs->count() != 2 || files->agentLocalScope().isEmpty()) return 25;
+    perf->trigger();
+    ports->trigger();
+    toggle->trigger();
+    settle();
+    if (!perf->isVisible() || !ports->isVisible() || !performance->isVisible() ||
+        !portPane->isVisible() || !files->isVisible()) return 137;
+    collapse->trigger();
+    settle();
+    if (split->isChecked() || !ssh->isVisible() || tabs->count()!=2 ||
+        perf->isChecked() || ports->isChecked() || files->agentLocalScope().isEmpty()) return 138;
+    split->trigger();
+    settle();
     auto *columns = window->findChild<QAction *>(QStringLiteral("sessionSideBySide"));
     auto *grant = window->findChild<QAction *>(QStringLiteral("splitFileGrantStatus"));
     if (!columns || !columns->isVisible() || columns->isChecked() || !grant || !grant->isVisible() ||
@@ -731,6 +803,13 @@ int main(int argc, char **argv)
     if (follow->isVisible() || follow->isChecked() || ungranted->agentFileAccessAllowed() ||
         QFile::exists(scratch.filePath(QStringLiteral("unexpected-input")))) return 62;
     window->close();
+    // Reopening now must not reuse a session window awaiting deferred deletion.
+    SessionWindow::openSshSession(profile);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const auto reopened = SessionWindow::agentTabs();
+    if (reopened.size() != 1) return 139;
+    const auto reopenedId = QJsonDocument::fromJson(reopened.first().toUtf8()).object()["tab_id"].toString();
+    if (reopenedId.isEmpty() || reopenedId == sshId || !SessionWindow::closeTabById(reopenedId)) return 140;
     settle(220);
     return SessionWindow::agentTabs().isEmpty() ? 0 : 23;
 }
