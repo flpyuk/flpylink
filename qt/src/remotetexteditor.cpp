@@ -275,7 +275,6 @@ RemoteTextEditor::RemoteTextEditor(QWidget *parent)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
     auto *bar = new EditorToolbar(this);
-    WorkspaceChrome::toolbar(bar);
     bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     bar->setIconSize(QSize(18, 18));
     bar->setContentsMargins(6, 3, 6, 3);
@@ -777,7 +776,6 @@ void RemoteTextEditor::compareAgainst(const QString &before, const QString &remo
     layout->setContentsMargins(14, 12, 14, 12);
     layout->setSpacing(10);
     auto *bar = new QToolBar(&preview);
-    WorkspaceChrome::toolbar(bar);
     bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     bar->setIconSize(QSize(16, 16));
     auto *position = new QLabel(bar);

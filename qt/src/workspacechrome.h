@@ -4,7 +4,6 @@
 #include <QLineEdit>
 #include <QScrollBar>
 #include <QStyle>
-#include <QToolBar>
 
 // Styles are scoped to chrome only. In particular no terminal color, menu,
 // clipboard, dialog, or native platform-wide style is replaced.
@@ -26,17 +25,6 @@ inline void scrollBar(QScrollBar *bar)
         "QScrollBar::handle:hover, QScrollBar::handle:pressed { background: palette(highlight); }"
         "QScrollBar::add-line, QScrollBar::sub-line { height: 0px; width: 0px; border: 0px; }"
         "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }"));
-}
-
-inline void toolbar(QToolBar *bar)
-{
-    bar->setStyleSheet(QStringLiteral(
-        "QToolBar { border: none; background: palette(base); padding: 3px; spacing: 3px; }"
-        "QToolBar::separator { width: 1px; margin: 6px 3px; background: palette(midlight); }"
-        "QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 5px 6px; }"
-        "QToolButton:hover { background: palette(alternate-base); border-color: palette(midlight); }"
-        "QToolButton:checked, QToolButton:pressed { background: palette(alternate-base); border-color: palette(highlight); }"
-        "QToolButton:focus { border-color: palette(highlight); }"));
 }
 
 inline void field(QLineEdit *edit)

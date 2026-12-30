@@ -553,7 +553,6 @@ void SftpSessionPage::setupUi()
     root->setSpacing(0);
 
     auto *toolbar = new DirectoryBar(tr("%1 导航").arg(protocolLabel()), this);
-    WorkspaceChrome::toolbar(toolbar);
     toolbar->setMovable(false);
     toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar->setIconSize(QSize(18, 18));

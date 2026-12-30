@@ -22,8 +22,6 @@
 #include "workspaceicons.h"
 #include "sessionpalette.h"
 #include <QClipboard>
-#include "workspacechrome.h"
-#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
@@ -78,22 +76,10 @@ QString fileAccessLabel(const SftpSessionPage *files)
 }
 #endif
 
-// Retain QTabWidget's native ordering, accessibility, close signals and drag
-// machinery. Only customize the paint of its existing close controls.
+// Let the desktop style paint the tabs and their close controls.
 class WorkspaceTabs final : public QTabWidget {
 public:
-    explicit WorkspaceTabs(QWidget *parent) : QTabWidget(parent)
-    {
-        tabBar()->setExpanding(false);
-        tabBar()->setDrawBase(false);
-        tabBar()->setStyleSheet(QStringLiteral(
-            "QTabBar { background: palette(alternate-base); }"
-            "QTabBar::tab { background: transparent; padding: 8px 11px;"
-            " margin: 3px 2px 0px 2px; border: 0px; border-top-left-radius: 7px;"
-            " border-top-right-radius: 7px; border-bottom: 2px solid transparent; }"
-            "QTabBar::tab:hover { background: palette(window); }"
-            "QTabBar::tab:selected { background: palette(base); border-bottom-color: palette(highlight); }"));
-    }
+    using QTabWidget::QTabWidget;
 
 protected:
     void tabInserted(int index) override
@@ -102,27 +88,8 @@ protected:
         for (auto side : {QTabBar::LeftSide, QTabBar::RightSide}) {
             if (auto *button = tabBar()->tabButton(index, side)) {
                 button->setAccessibleName(tr("关闭标签页"));
-                button->installEventFilter(this);
             }
         }
-    }
-
-    bool eventFilter(QObject *watched, QEvent *event) override
-    {
-        auto *button = qobject_cast<QAbstractButton *>(watched);
-        if (!button || event->type() != QEvent::Paint || button->parentWidget() != tabBar())
-            return QTabWidget::eventFilter(watched, event);
-        QPainter p(button);
-        p.setRenderHint(QPainter::Antialiasing);
-        if (button->underMouse() || button->hasFocus()) {
-            auto tint = button->palette().color(QPalette::Text);
-            tint.setAlpha(32);
-            p.setPen(Qt::NoPen);
-            p.setBrush(tint);
-            p.drawRoundedRect(button->rect(), 5, 5);
-        }
-        WorkspaceIcons::draw(p, button->rect(), Glyph::Close, button->palette().color(QPalette::Text));
-        return true;
     }
 };
 
@@ -1279,7 +1246,6 @@ void SessionWindow::setupMenus()
     m_workspace = new WorkspaceBar(tr("会话工作区"), this);
     addToolBar(m_workspace);
     m_workspace->setObjectName(QStringLiteral("sessionWorkspace"));
-    WorkspaceChrome::toolbar(m_workspace);
     m_workspace->setMovable(false);
     m_workspace->setFloatable(false);
     m_workspace->setContextMenuPolicy(Qt::PreventContextMenu);
